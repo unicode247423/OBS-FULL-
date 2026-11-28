@@ -1,0 +1,39 @@
+{
+  "verified": "2026-11-28",
+  "plugin": [
+    {
+      "name": "obs-studio (libobs headers)",
+      "version": "32.0.0",
+      "license": "GPL-2.0-or-later"
+    },
+    {
+      "name": "obs-deps prebuilt",
+      "version": "2025-08-23",
+      "license": "varias"
+    },
+    {
+      "name": "Qt6 prebuilt",
+      "version": "6.8.3 (obs-deps 2025-08-23)",
+      "license": "LGPL-3.0 / GPL-2.0"
+    }
+  ],
+  "tools": [
+    {
+      "name": "CMake",
+      "version": "4.5.1",
+      "sha256": "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c"
+    }
+  ],
+  "lab": [
+    {
+      "name": "OBS Studio portable",
+      "version": "32.2.2",
+      "sha256": "4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1"
+    },
+    {
+      "name": "OBS Studio portable",
+      "version": "33.0.3",
+      "sha256": "18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107"
+    }
+  ]
+}

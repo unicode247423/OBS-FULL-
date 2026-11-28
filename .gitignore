@@ -1,0 +1,10 @@
+/build*/
+/.deps/
+.vs/
+*.user
+*.pdb
+*.ilk
+CMakeUserPresets.json
+__pycache__/
+.venv/
+*.log
