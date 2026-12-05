@@ -25,3 +25,11 @@
 - Plugin: inicia/cierra el panel con OBS (Job Object), menú "Panel del Creador", sin obs_output_set_mixers.
 - Probado en el PC de desarrollo (OBS 32.2.2 portátil): plugin 0.2 carga, panel arranca, clip guardado → motor 0.2 con análisis de
   rostro y NVENC, re-producción 9:16 + 1:1 desde el panel. Publicación: implementada, NO probada (faltan apps de desarrollador).
+
+## 0.2.1 — 2026-12-05
+- Ocultar OBS de la captura de pantalla (WDA_EXCLUDEFROMCAPTURE, activado por defecto): sin efecto espejo.
+- Filtro "AI Viral Clips — Encuadre automático de vídeo": detecta por movimiento el reproductor dentro de una captura de
+  ventana/pantalla y recorta solo el vídeo (16:9, salida fija 1920x1080, suavizado, bloqueo, modo manual).
+- "Añadir vídeo de YouTube": fuente de navegador con el reproductor oficial incrustado (página /player del panel).
+- Probado: el plugin carga y oculta OBS (la captura de pantalla ya no ve la ventana de OBS); el reproductor incrustado
+  carga un vídeo. Pendiente: probar el filtro de encuadre sobre una ventana real de YouTube.

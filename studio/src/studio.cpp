@@ -625,6 +625,9 @@ int studio_main(int argc, char **argv)
 		serve_file(g_web / n, res);
 	});
 
+	// reproductor oficial de YouTube incrustado (para la fuente de navegador de OBS)
+	srv.Get("/player", [](const httplib::Request &, httplib::Response &res) { serve_file(g_web / "player.html", res); });
+
 	// archivos de clips
 	srv.Get(R"(/media/([^/]+)/([^/]+))", [](const httplib::Request &req, httplib::Response &res) {
 		std::string folder = req.matches[1], file = req.matches[2];

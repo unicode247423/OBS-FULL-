@@ -22,6 +22,7 @@
 #include "compat/mingw-msvc-intrin.h"
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include "aivc-capture.h"
 #include <util/platform.h>
 #include <util/dstr.h>
 #include <util/threading.h>
@@ -562,7 +563,7 @@ static void detect_attach(void)
 static void tick_cb(void *param, float seconds)
 {
 	UNUSED_PARAMETER(param);
-	UNUSED_PARAMETER(seconds);
+	aivc_capture_tick(seconds);
 	if (!g || !os_atomic_load_long(&g->trigger_pending))
 		return;
 	uint64_t now = os_gettime_ns();
@@ -587,6 +588,7 @@ static void read_settings(obs_data_t *s)
 		g->clip_dir[sizeof(g->clip_dir) - 1] = 0;
 	} else
 		default_clip_dir(g->clip_dir, sizeof(g->clip_dir));
+	aivc_capture_set_hide(obs_data_get_bool(s, "hide_obs"));
 	g->auto_detect = obs_data_get_bool(s, "auto_detect");
 	strncpy(g->detect_source, obs_data_get_string(s, "detect_source"), sizeof(g->detect_source) - 1);
 	g->sensitivity_db = obs_data_get_double(s, "sensitivity_db");
@@ -626,6 +628,7 @@ static void control_defaults(obs_data_t *s)
 	char dir[1024];
 	default_clip_dir(dir, sizeof(dir));
 	obs_data_set_default_bool(s, "enabled", true);
+	obs_data_set_default_bool(s, "hide_obs", true);
 	obs_data_set_default_int(s, "buffer_seconds", 120);
 	obs_data_set_default_string(s, "clip_dir", dir);
 	obs_data_set_default_bool(s, "auto_detect", true);
@@ -714,6 +717,21 @@ static bool btn_open_folder(obs_properties_t *props, obs_property_t *p, void *da
 	return false;
 }
 
+static bool btn_youtube(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	UNUSED_PARAMETER(data);
+	obs_data_t *s = obs_source_get_settings(g->control);
+	const char *url = obs_data_get_string(s, "yt_url");
+	if (url && *url) {
+		studio_start(); /* el reproductor lo sirve el Panel del Creador */
+		aivc_add_youtube(url);
+	}
+	obs_data_release(s);
+	return false;
+}
+
 static bool btn_studio(obs_properties_t *props, obs_property_t *p, void *data)
 {
 	UNUSED_PARAMETER(props);
@@ -759,6 +777,13 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_path(buf, "clip_dir", T("ClipFolder"), OBS_PATH_DIRECTORY, NULL, NULL);
 	obs_properties_add_button(buf, "btn_restart", T("RestartBuffer"), btn_restart);
 	obs_properties_add_group(props, "grp_buffer", T("Group.Buffer"), OBS_GROUP_NORMAL, buf);
+
+	obs_properties_t *cap = obs_properties_create();
+	obs_properties_add_bool(cap, "hide_obs", T("HideObs"));
+	obs_properties_add_text(cap, "cap_help", T("Capture.Help"), OBS_TEXT_INFO);
+	obs_properties_add_text(cap, "yt_url", T("YouTube.Url"), OBS_TEXT_DEFAULT);
+	obs_properties_add_button(cap, "btn_yt", T("YouTube.Add"), btn_youtube);
+	obs_properties_add_group(props, "grp_capture", T("Group.Capture"), OBS_GROUP_NORMAL, cap);
 
 	obs_properties_t *det = obs_properties_create();
 	obs_properties_add_bool(det, "auto_detect", T("AutoDetect"));
@@ -901,6 +926,7 @@ bool obs_module_load(void)
 	g->fmt_9x16 = true;
 
 	obs_register_source(&control_info);
+	aivc_capture_register();
 	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
 	obs_frontend_add_tools_menu_item("AI Viral Clips", tools_menu_cb, NULL);
 	obs_frontend_add_tools_menu_item(T("Menu.Studio"), studio_menu_cb, NULL);
@@ -921,6 +947,7 @@ void obs_module_unload(void)
 	if (hotkey_save != OBS_INVALID_HOTKEY_ID)
 		obs_hotkey_unregister(hotkey_save);
 	studio_stop();
+	aivc_capture_unload();
 	detect_detach();
 	ring_stop();
 	if (g->control)

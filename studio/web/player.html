@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>AI Viral Clips — Reproductor</title>
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
+#msg{position:fixed;inset:0;display:grid;place-items:center;color:#fff;font:28px "Segoe UI",sans-serif;text-align:center;padding:40px}</style></head>
+<body><div id="msg"></div>
+<script>
+// Reproductor oficial de YouTube (iframe embed). Acepta watch?v=, youtu.be/, /live/, /shorts/, /embed/ e ID directo.
+const u = new URLSearchParams(location.search).get('u') || '';
+function vid(s) {
+  try {
+    if (/^[\w-]{11}$/.test(s)) return s;
+    const x = new URL(s.startsWith('http') ? s : 'https://' + s);
+    if (x.hostname.includes('youtu.be')) return x.pathname.slice(1, 12);
+    if (x.searchParams.get('v')) return x.searchParams.get('v');
+    const m = x.pathname.match(/\/(live|shorts|embed)\/([\w-]{11})/);
+    return m ? m[2] : '';
+  } catch (e) { return ''; }
+}
+const id = vid(u.trim());
+if (!id) {
+  document.getElementById('msg').textContent = 'Enlace de YouTube no reconocido: ' + u;
+} else {
+  const f = document.createElement('iframe');
+  f.src = 'https://www.youtube.com/embed/' + id + '?autoplay=1&playsinline=1&rel=0&controls=0&iv_load_policy=3&origin=' + encodeURIComponent(location.origin);
+  f.allow = 'autoplay; encrypted-media; picture-in-picture';
+  f.referrerPolicy = 'strict-origin-when-cross-origin';
+  document.body.appendChild(f);
+}
+</script></body></html>
