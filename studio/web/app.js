@@ -14,7 +14,7 @@ const toast = (m, ms = 3200) => { const t = $('#toast'); t.textContent = m; t.cl
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms); };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtDur = (s) => { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-const LAY = { split: 'Cámara+juego', face: 'Rostro', blur: 'Difuso', center: 'Centro', wide: '16:9' };
+const LAY = { circle: 'Cámara redonda', split: 'Cámara+vídeo', face: 'Rostro', blur: 'Difuso', center: 'Centro', wide: '16:9' };
 const PLAT = {
   youtube: { n: 'YouTube Shorts', ic: '▶', c: '#ff0033', acc: 'youtube' },
   tiktok: { n: 'TikTok', ic: '♪', c: '#111', acc: 'tiktok' },

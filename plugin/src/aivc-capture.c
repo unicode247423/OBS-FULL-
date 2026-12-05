@@ -633,9 +633,164 @@ bool aivc_add_youtube(const char *url)
 	return ok;
 }
 
+/* ------------------------------------------------------------------ */
+/* 4) Cámara redonda (para reacciones en vertical)                       */
+/* ------------------------------------------------------------------ */
+
+struct rcam {
+	obs_source_t *ctx;
+	gs_effect_t *effect;
+	gs_eparam_t *p_mul, *p_add, *p_corner, *p_border, *p_bcolor, *p_aa;
+	int shape; /* 0 círculo, 1 redondeado, 2 cuadrado */
+	float zoom, offx, offy;
+	int border_px;
+	uint32_t bcolor;
+};
+
+static const char *rcam_name(void *u)
+{
+	UNUSED_PARAMETER(u);
+	return T("SmartCam.Name");
+}
+
+static void rcam_update(void *data, obs_data_t *s)
+{
+	struct rcam *f = data;
+	const char *sh = obs_data_get_string(s, "shape");
+	f->shape = strcmp(sh, "rounded") == 0 ? 1 : strcmp(sh, "square") == 0 ? 2 : 0;
+	f->zoom = (float)obs_data_get_double(s, "zoom");
+	if (f->zoom < 1.0f)
+		f->zoom = 1.0f;
+	f->offx = (float)obs_data_get_double(s, "offx");
+	f->offy = (float)obs_data_get_double(s, "offy");
+	f->border_px = (int)obs_data_get_int(s, "border");
+	f->bcolor = (uint32_t)obs_data_get_int(s, "border_color");
+}
+
+static void rcam_defaults(obs_data_t *s)
+{
+	obs_data_set_default_string(s, "shape", "circle");
+	obs_data_set_default_double(s, "zoom", 1.0);
+	obs_data_set_default_double(s, "offx", 0.0);
+	obs_data_set_default_double(s, "offy", 0.0);
+	obs_data_set_default_int(s, "border", 8);
+	obs_data_set_default_int(s, "border_color", 0xFFFFFFFF);
+}
+
+static void *rcam_create(obs_data_t *s, obs_source_t *ctx)
+{
+	struct rcam *f = bzalloc(sizeof(*f));
+	f->ctx = ctx;
+	char *path = obs_module_file("aivc_cam.effect");
+	obs_enter_graphics();
+	if (path)
+		f->effect = gs_effect_create_from_file(path, NULL);
+	obs_leave_graphics();
+	bfree(path);
+	if (f->effect) {
+		f->p_mul = gs_effect_get_param_by_name(f->effect, "uv_mul");
+		f->p_add = gs_effect_get_param_by_name(f->effect, "uv_add");
+		f->p_corner = gs_effect_get_param_by_name(f->effect, "corner");
+		f->p_border = gs_effect_get_param_by_name(f->effect, "border");
+		f->p_bcolor = gs_effect_get_param_by_name(f->effect, "border_color");
+		f->p_aa = gs_effect_get_param_by_name(f->effect, "aa");
+	} else
+		blog(LOG_ERROR, "[ai-viral-clips] No se pudo cargar aivc_cam.effect");
+	rcam_update(f, s);
+	return f;
+}
+
+static void rcam_destroy(void *data)
+{
+	struct rcam *f = data;
+	obs_enter_graphics();
+	gs_effect_destroy(f->effect);
+	obs_leave_graphics();
+	bfree(f);
+}
+
+static uint32_t rcam_size(struct rcam *f)
+{
+	obs_source_t *t = obs_filter_get_target(f->ctx);
+	uint32_t cx = t ? obs_source_get_base_width(t) : 0, cy = t ? obs_source_get_base_height(t) : 0;
+	return cx < cy ? cx : cy;
+}
+
+static uint32_t rcam_width(void *data)
+{
+	return rcam_size(data);
+}
+
+static void rcam_render(void *data, gs_effect_t *unused)
+{
+	UNUSED_PARAMETER(unused);
+	struct rcam *f = data;
+	obs_source_t *t = obs_filter_get_target(f->ctx);
+	uint32_t cx = t ? obs_source_get_base_width(t) : 0, cy = t ? obs_source_get_base_height(t) : 0;
+	uint32_t side = cx < cy ? cx : cy;
+	if (!f->effect || !side) {
+		obs_source_skip_video_filter(f->ctx);
+		return;
+	}
+	float sw = (float)side / f->zoom;
+	float mx = sw / cx, my = sw / cy;
+	float freex = 1.0f - mx, freey = 1.0f - my;
+	float ax = freex * (0.5f + 0.5f * f->offx), ay = freey * (0.5f + 0.5f * f->offy);
+	if (!obs_source_process_filter_begin(f->ctx, GS_RGBA, OBS_NO_DIRECT_RENDERING))
+		return;
+	struct vec2 mul, add;
+	vec2_set(&mul, mx, my);
+	vec2_set(&add, ax, ay);
+	struct vec4 col;
+	vec4_from_rgba(&col, f->bcolor);
+	gs_effect_set_vec2(f->p_mul, &mul);
+	gs_effect_set_vec2(f->p_add, &add);
+	gs_effect_set_float(f->p_corner, f->shape == 0 ? 0.5f : f->shape == 1 ? 0.12f : 0.0f);
+	gs_effect_set_float(f->p_border, (float)f->border_px / (float)side);
+	gs_effect_set_vec4(f->p_bcolor, &col);
+	gs_effect_set_float(f->p_aa, 1.5f / (float)side);
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+	obs_source_process_filter_end(f->ctx, f->effect, side, side);
+	gs_blend_state_pop();
+}
+
+static obs_properties_t *rcam_props(void *data)
+{
+	UNUSED_PARAMETER(data);
+	obs_properties_t *pp = obs_properties_create();
+	obs_properties_add_text(pp, "help", T("SmartCam.Help"), OBS_TEXT_INFO);
+	obs_property_t *l = obs_properties_add_list(pp, "shape", T("SmartCam.Shape"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(l, T("SmartCam.Circle"), "circle");
+	obs_property_list_add_string(l, T("SmartCam.Rounded"), "rounded");
+	obs_property_list_add_string(l, T("SmartCam.Square"), "square");
+	obs_properties_add_float_slider(pp, "zoom", T("SmartCam.Zoom"), 1.0, 3.0, 0.05);
+	obs_properties_add_float_slider(pp, "offx", T("SmartCam.OffX"), -1.0, 1.0, 0.01);
+	obs_properties_add_float_slider(pp, "offy", T("SmartCam.OffY"), -1.0, 1.0, 0.01);
+	obs_properties_add_int_slider(pp, "border", T("SmartCam.Border"), 0, 60, 1);
+	obs_properties_add_color_alpha(pp, "border_color", T("SmartCam.BorderColor"));
+	return pp;
+}
+
+static struct obs_source_info rcam_info = {
+	.id = "aivc_round_cam",
+	.type = OBS_SOURCE_TYPE_FILTER,
+	.output_flags = OBS_SOURCE_VIDEO,
+	.get_name = rcam_name,
+	.create = rcam_create,
+	.destroy = rcam_destroy,
+	.update = rcam_update,
+	.get_defaults = rcam_defaults,
+	.get_properties = rcam_props,
+	.video_render = rcam_render,
+	.get_width = rcam_width,
+	.get_height = rcam_width,
+};
+
 void aivc_capture_register(void)
 {
 	obs_register_source(&scrop_info);
+	obs_register_source(&rcam_info);
 }
 
 void aivc_capture_unload(void)

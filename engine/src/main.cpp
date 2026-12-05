@@ -643,6 +643,8 @@ static bool write_ass(const fs::path &file, const std::vector<Word> &words,
 	}
 	int hook_font = (int)(h * (vertical ? 0.042 : 0.055));
 	int hook_mv = layout == "split" ? h / 3 + (int)(h * 0.10) : (int)(h * (vertical ? 0.10 : 0.06));
+	if (layout == "circle" && vertical)
+		hook_mv = (int)(h * 0.07 + w * 0.46 + h * 0.03);
 
 	std::ofstream f(file, std::ios::binary);
 	f << "[Script Info]\nScriptType: v4.00+\nPlayResX: " << w << "\nPlayResY: " << h
@@ -854,6 +856,7 @@ struct FaceTrack {
 	std::string layout = "blur"; // blur | face | split
 	std::vector<FaceSample> samples;
 	double cam_x = 0, cam_y = 0, cam_w = 0, cam_h = 0; // caja de la webcam (normalizada) para split
+	double face_cx = 0.5, face_cy = 0.5, face_w = 0;    // rostro mediano (normalizado) para la cámara redonda
 	double found_ratio = 0;
 	std::string reason;
 };
@@ -936,6 +939,9 @@ static FaceTrack analyze_faces(const fs::path &ffmpeg, const fs::path &in, doubl
 		return tr;
 	}
 	double mw = median_of(ws), mcx = median_of(cxs), mcy = median_of(cys);
+	tr.face_cx = mcx;
+	tr.face_cy = mcy;
+	tr.face_w = mw;
 	double dev = 0;
 	for (double c : cxs)
 		dev += std::fabs(c - mcx);
@@ -1100,6 +1106,23 @@ static int even(double v)
 	return std::max(2, (int)std::lround(v / 2.0) * 2);
 }
 
+// Máscara circular con borde suavizado (PGM en escala de grises)
+static void write_circle_mask(const fs::path &p, int size, int)
+{
+	std::ofstream f(p, std::ios::binary);
+	f << "P5\n" << size << " " << size << "\n255\n";
+	double r = size / 2.0, c = (size - 1) / 2.0;
+	std::string row(size, '\0');
+	for (int y = 0; y < size; y++) {
+		for (int x = 0; x < size; x++) {
+			double d = std::hypot(x - c, y - c);
+			double a = std::clamp(r - d, 0.0, 1.0);
+			row[x] = (char)(unsigned char)std::lround(a * 255);
+		}
+		f.write(row.data(), size);
+	}
+}
+
 struct RenderPlan {
 	std::vector<std::pair<double, double>> keep;
 	double td = 0;                 // duración de transición
@@ -1124,6 +1147,7 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 	const auto &keep = pl.keep;
 	double td = pl.td;
 	std::ostringstream fc;
+	std::vector<std::string> vid_inputs; // imágenes auxiliares (máscaras), se añaden tras la entrada 0
 
 	// 1) segmentos
 	for (size_t i = 0; i < keep.size(); i++) {
@@ -1161,6 +1185,8 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		layout = "wide";
 	if (layout == "split" && (fmt != "9x16" || pl.faces.cam_w <= 0))
 		layout = "blur"; // la webcam es pequeña: en 1:1 se muestra la pantalla completa
+	if (layout == "circle" && (pl.faces.found_ratio < 0.2 || pl.faces.face_w <= 0))
+		layout = "blur"; // sin rostro no hay cámara que redondear
 	if (layout == "face" && pl.track_x.empty())
 		layout = "center";
 	layout_used = layout;
@@ -1213,6 +1239,29 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		   << ",setsar=1[top];[c2]crop=" << gw << ":" << sh << ":" << gx << ":0,scale=" << W << ":" << bot_h
 		   << ":flags=lanczos,setsar=1[bot];[top][bot]vstack,drawbox=x=0:y=" << top_h - 3 << ":w=" << W
 		   << ":h=6:color=white@0.9:t=fill[vv];";
+	} else if (layout == "circle") {
+		// vídeo completo sobre fondo difuso + cámara redonda con borde (reacción vertical)
+		bool vert = H > W;
+		int D = even(W * (vert ? 0.46 : 0.30));
+		int B = std::max(4, D / 60);
+		int cs = std::min(sh, even(std::max(pl.faces.face_w * sw * 2.6, 64.0)));
+		int ccx = std::clamp((int)(pl.faces.face_cx * sw) - cs / 2, 0, std::max(0, sw - cs));
+		int ccy = std::clamp((int)(pl.faces.face_cy * sh) - (int)(cs * 0.45), 0, std::max(0, sh - cs));
+		int X = vert ? (W - D) / 2 : W - D - (int)(W * 0.04);
+		int Y = vert ? (int)(H * 0.07) : (int)(H * 0.06);
+		write_circle_mask(dir / ("mask_" + fmt + "_c.pgm"), D, 0);
+		write_circle_mask(dir / ("mask_" + fmt + "_r.pgm"), D + 2 * B, 0);
+		int mi = 1 + (int)vid_inputs.size();
+		vid_inputs.push_back("mask_" + fmt + "_c.pgm");
+		vid_inputs.push_back("mask_" + fmt + "_r.pgm");
+		fc << "[vc]split=3[b1][b2][b3];[b1]scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop=" << W
+		   << ":" << H << ",boxblur=24:2,eq=brightness=-0.1[bgb];[b2]scale=" << W << ":-2:flags=lanczos[fgs];"
+		   << "[bgb][fgs]overlay=(W-w)/2:(H-h)/2" << (vert ? "+" + std::to_string((int)(H * 0.06)) : std::string(""))
+		   << "[base];[b3]crop=" << cs << ":" << cs << ":" << ccx << ":" << ccy << ",scale=" << D << ":" << D
+		   << ",format=yuva420p[cam];[" << mi << ":v]format=gray,scale=" << D << ":" << D << "[m1];[cam][m1]alphamerge[camc];"
+		   << "color=c=white:s=" << D + 2 * B << "x" << D + 2 * B << ":r=30,format=yuva420p[ring0];[" << mi + 1
+		   << ":v]format=gray[m2];[ring0][m2]alphamerge[ring];[base][ring]overlay=" << X - B << ":" << Y - B
+		   << ":shortest=1[t1];[t1][camc]overlay=" << X << ":" << Y << ":shortest=1,setsar=1[vv];";
 	} else { // blur
 		fc << "[vc]split[bg][fg];[bg]scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop="
 		   << W << ":" << H << ",boxblur=24:2,eq=brightness=-0.08[bgb];[fg]scale=" << W
@@ -1276,7 +1325,7 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		for (size_t i = 0; i < evs.size(); i++)
 			by_file[evs[i].file].push_back(i);
 		std::vector<std::string> labels(evs.size());
-		int input_idx = 1;
+		int input_idx = 1 + (int)vid_inputs.size();
 		for (auto &kv : by_file) {
 			extra_inputs.push_back(path_utf8(sfx_dir / kv.first));
 			std::string src = std::to_string(input_idx++) + ":a";
@@ -1315,6 +1364,12 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 	}
 	for (auto &enc : encs) {
 		std::vector<std::string> args = {"-y", "-hide_banner", "-loglevel", "error", "-i", path_utf8(in)};
+		for (auto &x : vid_inputs) {
+			args.push_back("-loop");
+			args.push_back("1");
+			args.push_back("-i");
+			args.push_back(x);
+		}
 		for (auto &x : extra_inputs) {
 			args.push_back("-i");
 			args.push_back(x);
@@ -1610,7 +1665,7 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 	      std::to_string(pl.punches.size()) + " picos, duración final " + fx3(pl.total) + " s");
 
 	// rostro (caché por rango)
-	bool need_faces = ed.layout == "auto" || ed.layout == "face" || ed.layout == "split";
+	bool need_faces = ed.layout == "auto" || ed.layout == "face" || ed.layout == "split" || ed.layout == "circle";
 	if (need_faces) {
 		json fj;
 		fs::path fcache = dir / "faces.json";
@@ -1628,6 +1683,9 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 			pl.faces.cam_y = fj.value("cam_y", 0.0);
 			pl.faces.cam_w = fj.value("cam_w", 0.0);
 			pl.faces.cam_h = fj.value("cam_h", 0.0);
+			pl.faces.face_cx = fj.value("face_cx", 0.5);
+			pl.faces.face_cy = fj.value("face_cy", 0.5);
+			pl.faces.face_w = fj.value("face_w", 0.0);
 			for (auto &s : fj["samples"])
 				pl.faces.samples.push_back({s[0].get<double>(), s[1].get<int>() != 0, s[2].get<double>(),
 							    s[3].get<double>(), s[4].get<double>(), s[5].get<double>()});
@@ -1646,6 +1704,9 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 			      {"cam_y", pl.faces.cam_y},
 			      {"cam_w", pl.faces.cam_w},
 			      {"cam_h", pl.faces.cam_h},
+			      {"face_cx", pl.faces.face_cx},
+			      {"face_cy", pl.faces.face_cy},
+			      {"face_w", pl.faces.face_w},
 			      {"samples", samples}};
 			std::ofstream(fcache, std::ios::binary) << fj.dump();
 			double fsec = std::chrono::duration<double>(std::chrono::steady_clock::now() - f0).count();
@@ -1757,6 +1818,62 @@ static void write_meta(const fs::path &dir, const json &meta)
 	}
 }
 
+// Guarda solo el tramo útil del original (momento ± 15 s) dentro de la carpeta del clip y
+// rebasa todos los tiempos, para que la captura continua no llene el disco.
+static void trim_source(const Tools &t, const fs::path &dir, json &meta, double dur)
+{
+	double a = meta["moment"].value("start", 0.0), b = meta["moment"].value("end", dur);
+	double off = std::max(0.0, a - 15.0), len = std::min(dur, b + 15.0) - off;
+	std::vector<std::vector<std::string>> encs = {{"-c:v", "h264_nvenc", "-preset", "p1", "-cq", "20"},
+						      {"-c:v", "h264_amf", "-quality", "speed"},
+						      {"-c:v", "h264_qsv"},
+						      {"-c:v", "libx264", "-preset", "ultrafast", "-crf", "20"}};
+	bool ok = false;
+	for (auto &enc : encs) {
+		std::vector<std::string> args = {"-y", "-hide_banner", "-loglevel", "error", "-ss", fx3(off), "-i",
+						 meta.value("source_clip", ""), "-t", fx3(len)};
+		args.insert(args.end(), enc.begin(), enc.end());
+		std::vector<std::string> tail = {"-c:a", "aac", "-b:a", "192k", "source.mp4"};
+		args.insert(args.end(), tail.begin(), tail.end());
+		if (run(t.ffmpeg, args, dir, dir / "ffmpeg_source.log") == 0 && fs::exists(dir / "source.mp4")) {
+			ok = true;
+			break;
+		}
+	}
+	if (!ok) {
+		logln("No se pudo guardar el tramo original; se conserva el archivo completo");
+		return;
+	}
+	auto sh = [&](json &v) {
+		if (v.is_number())
+			v = std::max(0.0, v.get<double>() - off);
+	};
+	sh(meta["moment"]["start"]);
+	sh(meta["moment"]["end"]);
+	sh(meta["moment"]["peak"]);
+	for (auto &sg : meta["segments"])
+		for (auto &x : sg)
+			sh(x);
+	if (meta["edit"].value("start", -1.0) >= 0)
+		sh(meta["edit"]["start"]);
+	if (meta["edit"].value("end", -1.0) > 0)
+		sh(meta["edit"]["end"]);
+	meta["source_clip"] = path_utf8(dir / "source.mp4");
+	meta["source_duration"] = len;
+	meta["source_offset"] = off;
+	try {
+		json w = json::parse(read_file(dir / "words.json")), w2 = json::array();
+		for (auto &x : w)
+			if (x[0].get<double>() >= off && x[1].get<double>() <= off + len)
+				w2.push_back({x[0].get<double>() - off, x[1].get<double>() - off, x[2]});
+		std::ofstream(dir / "words.json", std::ios::binary) << w2.dump();
+	} catch (...) {
+	}
+	std::error_code ec;
+	fs::remove(dir / "faces.json", ec); // se recalcula con los nuevos tiempos
+	logln("Tramo original guardado: " + fx3(off) + " s + " + fx3(len) + " s → source.mp4");
+}
+
 static int rerender_main(const fs::path &dir0)
 {
 	fs::path dir = fs::absolute(dir0);
@@ -1817,6 +1934,7 @@ static int engine_main(const std::vector<std::string> &args)
 	Options o;
 	bool check = false;
 	int max_clips = 1;
+	double min_score = 0;
 	EditOpts ed;
 	for (size_t i = 0; i < args.size(); i++) {
 		auto next = [&]() { return i + 1 < args.size() ? args[++i] : std::string(); };
@@ -1843,6 +1961,8 @@ static int engine_main(const std::vector<std::string> &args)
 			return download_model(next());
 		else if (a == "--model-size")
 			o.model_size = next();
+		else if (a == "--min-score")
+			min_score = std::atof(next().c_str());
 		else if (a == "--max-clips")
 			max_clips = std::clamp(std::atoi(next().c_str()), 1, 20);
 		else if (a == "--edit") {
@@ -1939,6 +2059,17 @@ static int engine_main(const std::vector<std::string> &args)
 				   words_masked.end());
 		if (m.score <= 0 && ci > 0)
 			break;
+		if (ci == 0 && o.trigger == "continuo" && m.score < min_score) {
+			// captura continua: no se guarda lo que no llega al mínimo (y se libera el disco)
+			logln("Captura continua: mejor momento " + std::to_string((int)m.score) + " < mínimo " +
+			      std::to_string((int)min_score) + "; se descarta");
+			g_log.close();
+			std::error_code ec;
+			fs::remove_all(work, ec);
+			fs::remove(o.input, ec);
+			std::cout << "descartado\n";
+			return 0;
+		}
 		logln("Momento " + std::to_string(ci + 1) + ": " + fx3(m.start) + "–" + fx3(m.end) + " s (pico " + fx3(m.peak) +
 		      "), puntuación " + std::to_string((int)m.score));
 
@@ -1976,6 +2107,8 @@ static int engine_main(const std::vector<std::string> &args)
 		meta["folder"] = folder;
 		meta["status"] = ok ? "listo" : "error";
 		meta["processing_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+		if (ok && o.trigger == "continuo")
+			trim_source(t, final_dir, meta, an.duration);
 		write_meta(final_dir, meta);
 		update_library(o.outdir, meta);
 		logln("Clip listo: " + path_utf8(final_dir));
@@ -1986,6 +2119,10 @@ static int engine_main(const std::vector<std::string> &args)
 			first_dir = path_utf8(final_dir);
 		if (ci + 1 < max_clips) { // el audio se comparte; copiar el wav no es necesario (energía en memoria)
 		}
+	}
+	if (o.trigger == "continuo" && made) { // el original de 2 minutos ya no hace falta
+		std::error_code ec;
+		fs::remove(o.input, ec);
 	}
 	return made ? 0 : 5;
 }

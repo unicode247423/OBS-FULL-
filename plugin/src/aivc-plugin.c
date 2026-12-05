@@ -69,14 +69,20 @@ struct aivc {
 	bool fmt_9x16, fmt_1x1, fmt_16x9;
 	char engine_path[1024];
 
-	/* detección (escrita desde el hilo de audio) */
-	obs_weak_source_t *det_weak;
+	/* detección (escrita desde el hilo de audio): 0 = micrófono, 1 = audio del escritorio */
+	struct detector {
+		obs_weak_source_t *weak;
+		double baseline_db;
+		double short_db;
+		int above_ms;
+		double extra_db; /* el audio del escritorio necesita un salto mayor */
+	} det[2];
+	bool det_mic, det_desktop;
+	bool continuous;
+	int min_score;
 	volatile long trigger_pending; /* 1 = hay un disparo esperando post-roll */
 	uint64_t trigger_ns;
 	uint64_t last_save_ns;
-	double baseline_db;
-	double short_db;
-	int above_ms;
 	volatile long current_level_x10; /* nivel actual en dBFS*10 para la UI */
 
 	/* estado */
@@ -177,8 +183,8 @@ static void launch_engine(const char *clip_path, const char *trigger)
 		dstr_copy(&formats, "9x16");
 
 	struct dstr cmd = {0};
-	dstr_printf(&cmd, "\"%s\" --input \"%s\" --outdir \"%s\" --formats %s --category %s --lang %s --trigger %s", engine,
-		    clip_path, g->clip_dir, formats.array, g->category, g->language, trigger);
+	dstr_printf(&cmd, "\"%s\" --input \"%s\" --outdir \"%s\" --formats %s --category %s --lang %s --trigger %s --min-score %d",
+		    engine, clip_path, g->clip_dir, formats.array, g->category, g->language, trigger, g->min_score);
 	blog_aivc(LOG_INFO, "Lanzando motor: %s", cmd.array);
 
 #ifdef _WIN32
@@ -461,10 +467,10 @@ static void save_clip(const char *trigger)
 
 static void audio_capture_cb(void *param, obs_source_t *source, const struct audio_data *audio, bool muted)
 {
-	UNUSED_PARAMETER(param);
 	UNUSED_PARAMETER(source);
 	if (!g || muted || !audio->data[0] || !audio->frames)
 		return;
+	struct detector *d = &g->det[(intptr_t)param];
 
 	const float *s = (const float *)audio->data[0];
 	double sum = 0.0;
@@ -480,38 +486,42 @@ static void audio_capture_cb(void *param, obs_source_t *source, const struct aud
 	double a_short = block_ms / 150.0;
 	if (a_short > 1.0)
 		a_short = 1.0;
-	g->short_db += (db - g->short_db) * a_short;
+	d->short_db += (db - d->short_db) * a_short;
 	if (db > -60.0) {
 		double a_base = block_ms / 20000.0;
-		g->baseline_db += (db - g->baseline_db) * a_base;
+		d->baseline_db += (db - d->baseline_db) * a_base;
 	}
-	os_atomic_set_long(&g->current_level_x10, (long)(g->short_db * 10.0));
+	if ((intptr_t)param == 0)
+		os_atomic_set_long(&g->current_level_x10, (long)(d->short_db * 10.0));
 
 	if (!g->auto_detect || os_atomic_load_long(&g->trigger_pending))
 		return;
 
-	bool loud = g->short_db > g->baseline_db + g->sensitivity_db && g->short_db > -35.0;
-	g->above_ms = loud ? g->above_ms + (int)block_ms : 0;
+	bool loud = d->short_db > d->baseline_db + g->sensitivity_db + d->extra_db && d->short_db > -35.0;
+	d->above_ms = loud ? d->above_ms + (int)block_ms : 0;
 
 	uint64_t now = os_gettime_ns();
 	bool cooled = now - g->last_save_ns > (uint64_t)g->cooldown_s * 1000000000ULL;
-	if (g->above_ms >= 400 && cooled) {
+	if (d->above_ms >= 400 && cooled) {
 		g->trigger_ns = now;
-		g->above_ms = 0;
+		d->above_ms = 0;
 		os_atomic_set_long(&g->trigger_pending, 1);
 	}
 }
 
 static void detect_detach(void)
 {
-	if (g->det_weak) {
-		obs_source_t *src = obs_weak_source_get_source(g->det_weak);
+	for (intptr_t i = 0; i < 2; i++) {
+		struct detector *d = &g->det[i];
+		if (!d->weak)
+			continue;
+		obs_source_t *src = obs_weak_source_get_source(d->weak);
 		if (src) {
-			obs_source_remove_audio_capture_callback(src, audio_capture_cb, NULL);
+			obs_source_remove_audio_capture_callback(src, audio_capture_cb, (void *)i);
 			obs_source_release(src);
 		}
-		obs_weak_source_release(g->det_weak);
-		g->det_weak = NULL;
+		obs_weak_source_release(d->weak);
+		d->weak = NULL;
 	}
 }
 
@@ -528,45 +538,88 @@ static bool find_first_mic(void *param, obs_source_t *src)
 	return true;
 }
 
+static bool find_first_desktop(void *param, obs_source_t *src)
+{
+	obs_source_t **out = param;
+	const char *id = obs_source_get_unversioned_id(src);
+	if (id && (strcmp(id, "wasapi_output_capture") == 0 || strcmp(id, "pulse_output_capture") == 0 ||
+		   strcmp(id, "coreaudio_output_capture") == 0)) {
+		*out = obs_source_get_ref(src);
+		return false;
+	}
+	return true;
+}
+
+static obs_source_t *find_global(bool (*finder)(void *, obs_source_t *))
+{
+	obs_source_t *src = NULL;
+	for (uint32_t ch = 1; ch < 7 && !src; ch++) {
+		obs_source_t *s = obs_get_output_source(ch);
+		if (s) {
+			obs_source_t *tmp = NULL;
+			finder(&tmp, s);
+			src = tmp;
+			obs_source_release(s);
+		}
+	}
+	if (!src)
+		obs_enum_sources(finder, &src);
+	return src;
+}
+
+static void attach_one(intptr_t i, obs_source_t *src, double extra)
+{
+	struct detector *d = &g->det[i];
+	d->baseline_db = -45.0;
+	d->short_db = -60.0;
+	d->above_ms = 0;
+	d->extra_db = extra;
+	obs_source_add_audio_capture_callback(src, audio_capture_cb, (void *)i);
+	d->weak = obs_source_get_weak_source(src);
+	blog_aivc(LOG_INFO, "Detección por audio en '%s' (sensibilidad +%.0f dB)", obs_source_get_name(src),
+		  g->sensitivity_db + extra);
+}
+
 static void detect_attach(void)
 {
 	detect_detach();
-	obs_source_t *src = NULL;
-	if (*g->detect_source) {
-		src = obs_get_source_by_name(g->detect_source);
-	} else {
-		/* las fuentes de audio globales (Mic/Aux) están en los canales de salida */
-		for (uint32_t ch = 1; ch < 7 && !src; ch++) {
-			obs_source_t *s = obs_get_output_source(ch);
-			if (s) {
-				obs_source_t *tmp = NULL;
-				find_first_mic(&tmp, s);
-				src = tmp;
-				obs_source_release(s);
-			}
-		}
-		if (!src)
-			obs_enum_sources(find_first_mic, &src);
+	if (g->det_mic) {
+		obs_source_t *src = *g->detect_source ? obs_get_source_by_name(g->detect_source) : find_global(find_first_mic);
+		if (src) {
+			attach_one(0, src, 0.0);
+			obs_source_release(src);
+		} else
+			blog_aivc(LOG_WARNING, "Micrófono para la detección no encontrado");
 	}
-	if (!src) {
-		blog_aivc(LOG_WARNING, "Fuente de detección '%s' no encontrada", *g->detect_source ? g->detect_source : "(micrófono automático)");
-		return;
+	if (g->det_desktop) {
+		obs_source_t *src = find_global(find_first_desktop);
+		if (src) {
+			attach_one(1, src, 4.0);
+			obs_source_release(src);
+		} else
+			blog_aivc(LOG_WARNING, "Audio del escritorio para la detección no encontrado");
 	}
-	g->baseline_db = -45.0;
-	g->short_db = -60.0;
-	obs_source_add_audio_capture_callback(src, audio_capture_cb, NULL);
-	g->det_weak = obs_source_get_weak_source(src);
-	blog_aivc(LOG_INFO, "Detección por audio en '%s' (sensibilidad +%.0f dB)", obs_source_get_name(src), g->sensitivity_db);
-	obs_source_release(src);
 }
 
 static void tick_cb(void *param, float seconds)
 {
 	UNUSED_PARAMETER(param);
 	aivc_capture_tick(seconds);
-	if (!g || !os_atomic_load_long(&g->trigger_pending))
+	if (!g)
 		return;
 	uint64_t now = os_gettime_ns();
+	if (g->continuous && g->ring_active && !os_atomic_load_long(&g->trigger_pending)) {
+		/* captura continua: guardar cada (búfer − 10 s) y dejar que la IA elija o descarte */
+		int every = g->buffer_seconds - 10 < 60 ? 60 : g->buffer_seconds - 10;
+		if (!g->last_save_ns)
+			g->last_save_ns = now;
+		if (now - g->last_save_ns >= (uint64_t)every * 1000000000ULL) {
+			blog_aivc(LOG_INFO, "Captura continua: guardando los últimos %d s para que la IA elija", g->buffer_seconds);
+			save_clip("continuo");
+		}
+	}
+	if (!os_atomic_load_long(&g->trigger_pending))
+		return;
 	if (now - g->trigger_ns >= (uint64_t)g->postroll_s * 1000000000ULL) {
 		os_atomic_set_long(&g->trigger_pending, 0);
 		blog_aivc(LOG_INFO, "Momento detectado por audio; guardando clip");
@@ -590,6 +643,10 @@ static void read_settings(obs_data_t *s)
 		default_clip_dir(g->clip_dir, sizeof(g->clip_dir));
 	aivc_capture_set_hide(obs_data_get_bool(s, "hide_obs"));
 	g->auto_detect = obs_data_get_bool(s, "auto_detect");
+	g->det_mic = obs_data_get_bool(s, "det_mic");
+	g->det_desktop = obs_data_get_bool(s, "det_desktop");
+	g->continuous = obs_data_get_bool(s, "continuous");
+	g->min_score = (int)obs_data_get_int(s, "min_score");
 	strncpy(g->detect_source, obs_data_get_string(s, "detect_source"), sizeof(g->detect_source) - 1);
 	g->sensitivity_db = obs_data_get_double(s, "sensitivity_db");
 	g->cooldown_s = (int)obs_data_get_int(s, "cooldown_s");
@@ -629,6 +686,10 @@ static void control_defaults(obs_data_t *s)
 	default_clip_dir(dir, sizeof(dir));
 	obs_data_set_default_bool(s, "enabled", true);
 	obs_data_set_default_bool(s, "hide_obs", true);
+	obs_data_set_default_bool(s, "det_mic", true);
+	obs_data_set_default_bool(s, "det_desktop", true);
+	obs_data_set_default_bool(s, "continuous", true);
+	obs_data_set_default_int(s, "min_score", 45);
 	obs_data_set_default_int(s, "buffer_seconds", 120);
 	obs_data_set_default_string(s, "clip_dir", dir);
 	obs_data_set_default_bool(s, "auto_detect", true);
@@ -653,13 +714,15 @@ static void apply_settings(obs_data_t *s, bool restart_ring)
 	strncpy(old_dir, g->clip_dir, sizeof(old_dir));
 	char old_src[256];
 	strncpy(old_src, g->detect_source, sizeof(old_src));
+	bool old_mic = g->det_mic, old_desk = g->det_desktop;
 
 	read_settings(s);
 	save_settings_file(s);
 
 	if (restart_ring || old_buf != g->buffer_seconds || old_en != g->enabled || strcmp(old_dir, g->clip_dir) != 0)
 		ring_start();
-	if (strcmp(old_src, g->detect_source) != 0 || !g->det_weak)
+	if (strcmp(old_src, g->detect_source) != 0 || old_mic != g->det_mic || old_desk != g->det_desktop ||
+	    (!g->det[0].weak && !g->det[1].weak))
 		detect_attach();
 }
 
@@ -786,7 +849,11 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_group(props, "grp_capture", T("Group.Capture"), OBS_GROUP_NORMAL, cap);
 
 	obs_properties_t *det = obs_properties_create();
+	obs_properties_add_bool(det, "continuous", T("Continuous"));
+	obs_properties_add_int_slider(det, "min_score", T("MinScore"), 0, 90, 5);
 	obs_properties_add_bool(det, "auto_detect", T("AutoDetect"));
+	obs_properties_add_bool(det, "det_mic", T("DetMic"));
+	obs_properties_add_bool(det, "det_desktop", T("DetDesktop"));
 	obs_property_t *list = obs_properties_add_list(det, "detect_source", T("DetectSource"), OBS_COMBO_TYPE_LIST,
 						       OBS_COMBO_FORMAT_STRING);
 	obs_property_list_add_string(list, T("AutoMic"), "");

@@ -33,3 +33,13 @@
 - "Añadir vídeo de YouTube": fuente de navegador con el reproductor oficial incrustado (página /player del panel).
 - Probado: el plugin carga y oculta OBS (la captura de pantalla ya no ve la ventana de OBS); el reproductor incrustado
   carga un vídeo. Pendiente: probar el filtro de encuadre sobre una ventana real de YouTube.
+
+## 0.2.2 — 2026-12-05
+- Captura continua (activada por defecto): cada (búfer − 10 s) guarda el búfer, la IA elige el mejor momento y descarta
+  lo que no llega a la puntuación mínima (45). Se guarda solo el tramo útil (source.mp4) y se borra el original de 2 min.
+- Detección por audio del escritorio además del micrófono (el vídeo/directo que miras también dispara clips).
+- Filtro OBS "AI Viral Clips — Cámara redonda" (círculo, cuadrado redondeado o cuadrado, zoom, encuadre, borde).
+- Motor: encuadre "Cámara redonda" para reacciones verticales (vídeo sobre fondo difuso + webcam circular con borde).
+- Probado en el PC: con Alofoke de fondo, la captura continua creó sola un clip (113 palabras transcritas, puntuación 90,
+  webcam detectada → cámara arriba + vídeo) y borró el original. Cámara redonda del motor probada en laboratorio;
+  filtro de cámara redonda en OBS sin probar visualmente.

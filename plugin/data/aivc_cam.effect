@@ -1,0 +1,51 @@
+// AI Viral Clips — cámara redonda con borde (GPL-2.0-or-later)
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 uv_mul;
+uniform float2 uv_add;
+uniform float corner;       // 0 = cuadrado, 0.5 = círculo (radio relativo)
+uniform float border;       // grosor relativo
+uniform float4 border_color;
+uniform float aa;           // tamaño de un píxel relativo (suavizado)
+
+sampler_state textureSampler {
+	Filter    = Linear;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSCam(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSCam(VertData v_in) : TARGET
+{
+	float2 p = v_in.uv - float2(0.5, 0.5);
+	float r = corner;
+	float2 q = abs(p) - float2(0.5 - r, 0.5 - r);
+	float d = length(max(q, float2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
+	float outer = saturate(0.5 - d / aa);
+	float inner = saturate(0.5 - (d + border) / aa);
+	float4 c = image.Sample(textureSampler, v_in.uv * uv_mul + uv_add);
+	float4 col = lerp(border_color, c, inner);
+	col.a = col.a * outer;
+	return col;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSCam(v_in);
+		pixel_shader  = PSCam(v_in);
+	}
+}
