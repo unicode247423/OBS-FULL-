@@ -142,9 +142,18 @@
           <label class="tg"><input type="checkbox" id="fxCaps"><span></span><div><b>Subtítulos animados</b><small>Palabra a palabra con la palabra activa resaltada</small></div></label>
           <label class="tg"><input type="checkbox" id="fxTrim"><span></span><div><b>Quitar silencios</b><small>Elimina pausas largas sin voz</small></div></label>
           <label class="tg"><input type="checkbox" id="fxLoud"><span></span><div><b>Volumen para redes</b><small>Normaliza a −14 LUFS</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxVoice"><span></span><div><b>Voz mejorada</b><small>Quita retumbe y ruido, iguala el volumen de la voz</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxHD"><span></span><div><b>Cámara HD</b><small>Nitidez adaptativa y menos ruido en cámaras ampliadas</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxIntro"><span></span><div><b>Entrada con golpe</b><small>Zoom de impacto en el primer segundo</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxBar"><span></span><div><b>Barra de progreso</b><small>Línea amarilla abajo que retiene al espectador</small></div></label>
         </div>
         <h4>Estilo de subtítulos</h4>
-        <div class="seg" id="capSeg"><button data-v="amarillo">🟡 Amarillo</button><button data-v="verde">🟢 Verde</button><button data-v="caja">⬛ Caja</button></div>
+        <div class="seg" id="capSeg">
+          <button data-v="viral" style="font-family:'Arial Black'">🔥 Viral</button><button data-v="hormozi">💚 Hormozi</button>
+          <button data-v="beast">🎉 Beast</button><button data-v="neon">💡 Neón</button><button data-v="impacto">💥 Impacto</button>
+          <button data-v="caja">🟨 Caja</button><button data-v="minimal">✨ Minimal</button></div>
+        <h4>Estilo de transiciones</h4>
+        <div class="seg" id="trSeg"><button data-v="dinamico">⚡ Dinámico</button><button data-v="suave">🌊 Suave</button><button data-v="gaming">🎮 Gaming</button></div>
         <h4>Formatos</h4>
         <div class="checks"><label><input type="checkbox" value="9x16" class="fmtc"> 9:16 (TikTok, Reels, Shorts)</label>
           <label><input type="checkbox" value="1x1" class="fmtc"> 1:1 (feed)</label><label><input type="checkbox" value="16x9" class="fmtc"> 16:9 (YouTube)</label></div>

@@ -12,6 +12,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
 #endif
 #include "compat/mingw-msvc-intrin.h"
 #include <obs-module.h>
@@ -20,6 +21,7 @@
 #include <graphics/vec4.h>
 #include <util/dstr.h>
 #include <util/platform.h>
+#include <util/threading.h>
 #include <math.h>
 #include <string.h>
 
@@ -787,10 +789,692 @@ static struct obs_source_info rcam_info = {
 	.get_height = rcam_width,
 };
 
+
+/* ------------------------------------------------------------------ */
+/* 5) Cámara HD (nitidez adaptativa CAS + viveza)                        */
+/* ------------------------------------------------------------------ */
+
+struct hdcam {
+	obs_source_t *ctx;
+	gs_effect_t *effect;
+	gs_eparam_t *p_texel, *p_sharp, *p_vib;
+	float sharp, vib;
+};
+
+static const char *hdcam_name(void *u)
+{
+	UNUSED_PARAMETER(u);
+	return T("HdCam.Name");
+}
+
+static void hdcam_update(void *data, obs_data_t *s)
+{
+	struct hdcam *f = data;
+	f->sharp = (float)obs_data_get_double(s, "sharpness");
+	f->vib = (float)obs_data_get_double(s, "vibrance");
+}
+
+static void hdcam_defaults(obs_data_t *s)
+{
+	obs_data_set_default_double(s, "sharpness", 0.55);
+	obs_data_set_default_double(s, "vibrance", 0.15);
+}
+
+static void *hdcam_create(obs_data_t *s, obs_source_t *ctx)
+{
+	struct hdcam *f = bzalloc(sizeof(*f));
+	f->ctx = ctx;
+	char *path = obs_module_file("aivc_cas.effect");
+	obs_enter_graphics();
+	if (path)
+		f->effect = gs_effect_create_from_file(path, NULL);
+	obs_leave_graphics();
+	bfree(path);
+	if (f->effect) {
+		f->p_texel = gs_effect_get_param_by_name(f->effect, "texel");
+		f->p_sharp = gs_effect_get_param_by_name(f->effect, "sharpness");
+		f->p_vib = gs_effect_get_param_by_name(f->effect, "vibrance");
+	} else
+		blog(LOG_ERROR, "[ai-viral-clips] No se pudo cargar aivc_cas.effect");
+	hdcam_update(f, s);
+	return f;
+}
+
+static void hdcam_destroy(void *data)
+{
+	struct hdcam *f = data;
+	obs_enter_graphics();
+	gs_effect_destroy(f->effect);
+	obs_leave_graphics();
+	bfree(f);
+}
+
+static void hdcam_render(void *data, gs_effect_t *unused)
+{
+	UNUSED_PARAMETER(unused);
+	struct hdcam *f = data;
+	obs_source_t *t = obs_filter_get_target(f->ctx);
+	uint32_t cx = t ? obs_source_get_base_width(t) : 0, cy = t ? obs_source_get_base_height(t) : 0;
+	if (!f->effect || !cx || !cy) {
+		obs_source_skip_video_filter(f->ctx);
+		return;
+	}
+	if (!obs_source_process_filter_begin(f->ctx, GS_RGBA, OBS_ALLOW_DIRECT_RENDERING))
+		return;
+	struct vec2 tx;
+	vec2_set(&tx, 1.0f / cx, 1.0f / cy);
+	gs_effect_set_vec2(f->p_texel, &tx);
+	gs_effect_set_float(f->p_sharp, f->sharp);
+	gs_effect_set_float(f->p_vib, f->vib);
+	obs_source_process_filter_end(f->ctx, f->effect, cx, cy);
+}
+
+static obs_properties_t *hdcam_props(void *data)
+{
+	UNUSED_PARAMETER(data);
+	obs_properties_t *pp = obs_properties_create();
+	obs_properties_add_text(pp, "help", T("HdCam.Help"), OBS_TEXT_INFO);
+	obs_properties_add_float_slider(pp, "sharpness", T("HdCam.Sharpness"), 0.0, 1.0, 0.01);
+	obs_properties_add_float_slider(pp, "vibrance", T("HdCam.Vibrance"), 0.0, 0.5, 0.01);
+	return pp;
+}
+
+static struct obs_source_info hdcam_info = {
+	.id = "aivc_hd_cam",
+	.type = OBS_SOURCE_TYPE_FILTER,
+	.output_flags = OBS_SOURCE_VIDEO,
+	.get_name = hdcam_name,
+	.create = hdcam_create,
+	.destroy = hdcam_destroy,
+	.update = hdcam_update,
+	.get_defaults = hdcam_defaults,
+	.get_properties = hdcam_props,
+	.video_render = hdcam_render,
+};
+
+/* ------------------------------------------------------------------ */
+/* 6) Optimizar cámaras y micrófono con un clic                          */
+/* ------------------------------------------------------------------ */
+
+struct cam_list {
+	obs_source_t *items[16];
+	int n;
+};
+
+static bool collect_by_id(void *param, obs_source_t *src)
+{
+	struct cam_list *l = param;
+	const char *id = obs_source_get_unversioned_id(src);
+	if (id && strcmp(id, "dshow_input") == 0 && l->n < 15)
+		l->items[l->n++] = obs_source_get_ref(src);
+	return true;
+}
+
+struct item_ctx {
+	obs_source_t *target;
+	int changed;
+};
+
+static bool set_lanczos_cb(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
+{
+	UNUSED_PARAMETER(scene);
+	struct item_ctx *c = param;
+	if (obs_sceneitem_get_source(item) == c->target) {
+		obs_sceneitem_set_scale_filter(item, OBS_SCALE_LANCZOS);
+		c->changed++;
+	}
+	return true;
+}
+
+static void add_filter_once(obs_source_t *src, const char *id, const char *name, obs_data_t *settings)
+{
+	obs_source_t *f = obs_source_get_filter_by_name(src, name);
+	if (f) {
+		obs_source_release(f);
+		return;
+	}
+	f = obs_source_create_private(id, name, settings);
+	if (f) {
+		obs_source_filter_add(src, f);
+		obs_source_release(f);
+	}
+}
+
+void aivc_optimize_cameras(char *report, size_t len)
+{
+	struct cam_list l = {0};
+	obs_enum_sources(collect_by_id, &l);
+	struct dstr r = {0};
+	if (!l.n)
+		dstr_copy(&r, T("Quality.NoCam"));
+	for (int i = 0; i < l.n; i++) {
+		obs_source_t *src = l.items[i];
+		/* 1) la resolución más alta hasta 1920x1080 que ofrezca la cámara, a 30 fps */
+		obs_data_t *s = obs_source_get_settings(src);
+		obs_data_set_int(s, "res_type", 1);
+		obs_source_update(src, s);
+		obs_properties_t *pp = obs_source_properties(src);
+		obs_property_t *rp = pp ? obs_properties_get(pp, "resolution") : NULL;
+		long best_area = 0;
+		char best[32] = "";
+		size_t cnt = rp ? obs_property_list_item_count(rp) : 0;
+		for (size_t k = 0; k < cnt; k++) {
+			const char *v = obs_property_list_item_string(rp, k);
+			int w = 0, h = 0;
+			if (v && sscanf(v, "%dx%d", &w, &h) == 2 && w <= 1920 && h <= 1080 && (long)w * h > best_area) {
+				best_area = (long)w * h;
+				snprintf(best, sizeof(best), "%s", v);
+			}
+		}
+		obs_properties_destroy(pp);
+		if (*best) {
+			obs_data_set_string(s, "resolution", best);
+			obs_data_set_int(s, "frame_interval", 333333); /* 30 fps */
+			obs_source_update(src, s);
+		}
+		obs_data_release(s);
+
+		/* 2) nitidez adaptativa */
+		obs_data_t *fs = obs_data_create();
+		add_filter_once(src, "aivc_hd_cam", T("HdCam.Name"), fs);
+		obs_data_release(fs);
+
+		/* 3) escalado Lanczos en todas las escenas */
+		struct item_ctx c = {src, 0};
+		struct obs_frontend_source_list scenes = {0};
+		obs_frontend_get_scenes(&scenes);
+		for (size_t k = 0; k < scenes.sources.num; k++)
+			obs_scene_enum_items(obs_scene_from_source(scenes.sources.array[k]), set_lanczos_cb, &c);
+		obs_frontend_source_list_free(&scenes);
+
+		dstr_catf(&r, "%s%s: %s, %s, Lanczos (%d)", r.len ? "\n" : "", obs_source_get_name(src),
+			  *best ? best : T("Quality.ResKeep"), T("HdCam.Name"), c.changed);
+		blog(LOG_INFO, "[ai-viral-clips] Cámara optimizada: %s → %s", obs_source_get_name(src), *best ? best : "(sin cambio)");
+		obs_source_release(src);
+	}
+	snprintf(report, len, "%s", r.array ? r.array : "");
+	dstr_free(&r);
+}
+
+static bool find_mic_cb(void *param, obs_source_t *src)
+{
+	obs_source_t **out = param;
+	const char *id = obs_source_get_unversioned_id(src);
+	if (id && strcmp(id, "wasapi_input_capture") == 0) {
+		*out = obs_source_get_ref(src);
+		return false;
+	}
+	return true;
+}
+
+void aivc_enhance_mic(char *report, size_t len)
+{
+	obs_source_t *mic = NULL;
+	for (uint32_t ch = 1; ch < 7 && !mic; ch++) {
+		obs_source_t *s = obs_get_output_source(ch);
+		if (s) {
+			find_mic_cb(&mic, s);
+			obs_source_release(s);
+		}
+	}
+	if (!mic)
+		obs_enum_sources(find_mic_cb, &mic);
+	if (!mic) {
+		snprintf(report, len, "%s", T("Quality.NoMic"));
+		return;
+	}
+	/* cadena de voz profesional: supresión de ruido (RNNoise) → puerta → compresor → limitador */
+	obs_data_t *a = obs_data_create();
+	obs_data_set_string(a, "method", "rnnoise");
+	add_filter_once(mic, "noise_suppress_filter_v2", "AIVC Supresión de ruido", a);
+	obs_data_release(a);
+	obs_data_t *b = obs_data_create();
+	obs_data_set_double(b, "ratio", 4.0);
+	obs_data_set_double(b, "threshold", -45.0);
+	obs_data_set_int(b, "attack_time", 10);
+	obs_data_set_int(b, "release_time", 120);
+	add_filter_once(mic, "expander_filter", "AIVC Puerta de ruido", b);
+	obs_data_release(b);
+	obs_data_t *c = obs_data_create();
+	obs_data_set_double(c, "ratio", 4.0);
+	obs_data_set_double(c, "threshold", -20.0);
+	obs_data_set_int(c, "attack_time", 6);
+	obs_data_set_int(c, "release_time", 80);
+	obs_data_set_double(c, "output_gain", 4.0);
+	add_filter_once(mic, "compressor_filter", "AIVC Compresor", c);
+	obs_data_release(c);
+	obs_data_t *d = obs_data_create();
+	obs_data_set_double(d, "threshold", -1.5);
+	obs_data_set_int(d, "release_time", 60);
+	add_filter_once(mic, "limiter_filter", "AIVC Limitador", d);
+	obs_data_release(d);
+	snprintf(report, len, "%s: %s", obs_source_get_name(mic), T("Quality.MicDone"));
+	blog(LOG_INFO, "[ai-viral-clips] Micrófono mejorado: %s", obs_source_get_name(mic));
+	obs_source_release(mic);
+}
+
+/* ------------------------------------------------------------------ */
+/* 7) Sonidos de aviso                                                   */
+/* ------------------------------------------------------------------ */
+
+void aivc_play_sound(const char *name)
+{
+#ifdef _WIN32
+	struct dstr rel = {0};
+	dstr_printf(&rel, "sounds/%s", name);
+	char *path = obs_module_file(rel.array);
+	dstr_free(&rel);
+	if (!path)
+		return;
+	wchar_t *w = NULL;
+	os_utf8_to_wcs_ptr(path, 0, &w);
+	if (w)
+		PlaySoundW(w, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+	bfree(w);
+	bfree(path);
+#else
+	UNUSED_PARAMETER(name);
+#endif
+}
+
+/* ------------------------------------------------------------------ */
+/* 8) Control por gestos: "zonas mágicas" en la cámara                   */
+/*    Tocar una zona con la mano dispara una acción (zoom, sacudida,    */
+/*    destello, súper impacto, guardar clip, cambiar de escena).        */
+/* ------------------------------------------------------------------ */
+
+#define GW 64
+#define GH 36
+#define NZ 4
+
+enum { ACT_NONE, ACT_ZOOM, ACT_SHAKE, ACT_FLASH, ACT_SUPER, ACT_SAVE, ACT_NEXT, ACT_PREV };
+static const char *ACT_IDS[] = {"none", "zoom", "shake", "flash", "super", "save", "next", "prev"};
+static const char *ZONE_KEYS[NZ] = {"z_tl", "z_tr", "z_bl", "z_br"};
+
+struct gest {
+	obs_source_t *ctx;
+	gs_effect_t *crop;
+	gs_eparam_t *p_mul, *p_add;
+	gs_texrender_t *small;
+	gs_stagesurf_t *stage;
+	bool staged;
+	float t_sample;
+	float bg[GW * GH];
+	bool have_bg;
+	int hits[NZ];
+	bool armed[NZ];
+	float cooldown[NZ];
+	float flash_zone[NZ]; /* resaltar la zona tocada */
+	int action[NZ];
+	bool show_zones, sound;
+	int sensitivity;
+	float zoom_amt;
+	/* efectos en curso (segundos desde que empezaron; <0 = inactivo) */
+	float t_zoom, t_shake, t_flash;
+	volatile long pending_save;
+	volatile long pending_scene; /* +1 siguiente, -1 anterior */
+};
+
+static int act_from(const char *s)
+{
+	for (int i = 0; i < 8; i++)
+		if (strcmp(s, ACT_IDS[i]) == 0)
+			return i;
+	return ACT_NONE;
+}
+
+static const char *gest_name(void *u)
+{
+	UNUSED_PARAMETER(u);
+	return T("Gest.Name");
+}
+
+static void gest_update(void *data, obs_data_t *s)
+{
+	struct gest *f = data;
+	for (int z = 0; z < NZ; z++)
+		f->action[z] = act_from(obs_data_get_string(s, ZONE_KEYS[z]));
+	f->show_zones = obs_data_get_bool(s, "show_zones");
+	f->sound = obs_data_get_bool(s, "sound");
+	f->sensitivity = (int)obs_data_get_int(s, "sensitivity");
+	f->zoom_amt = (float)obs_data_get_double(s, "zoom_amt");
+}
+
+static void gest_defaults(obs_data_t *s)
+{
+	obs_data_set_default_string(s, "z_tl", "zoom");
+	obs_data_set_default_string(s, "z_tr", "flash");
+	obs_data_set_default_string(s, "z_bl", "shake");
+	obs_data_set_default_string(s, "z_br", "super");
+	obs_data_set_default_bool(s, "show_zones", true);
+	obs_data_set_default_bool(s, "sound", false);
+	obs_data_set_default_int(s, "sensitivity", 55);
+	obs_data_set_default_double(s, "zoom_amt", 0.35);
+}
+
+static void *gest_create(obs_data_t *s, obs_source_t *ctx)
+{
+	struct gest *f = bzalloc(sizeof(*f));
+	f->ctx = ctx;
+	f->t_zoom = f->t_shake = f->t_flash = -1;
+	for (int z = 0; z < NZ; z++)
+		f->armed[z] = true;
+	char *path = obs_module_file("aivc_crop.effect");
+	obs_enter_graphics();
+	if (path)
+		f->crop = gs_effect_create_from_file(path, NULL);
+	f->small = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	f->stage = gs_stagesurface_create(GW, GH, GS_RGBA);
+	obs_leave_graphics();
+	bfree(path);
+	if (f->crop) {
+		f->p_mul = gs_effect_get_param_by_name(f->crop, "mul_val");
+		f->p_add = gs_effect_get_param_by_name(f->crop, "add_val");
+	}
+	gest_update(f, s);
+	return f;
+}
+
+static void gest_destroy(void *data)
+{
+	struct gest *f = data;
+	obs_enter_graphics();
+	gs_effect_destroy(f->crop);
+	gs_texrender_destroy(f->small);
+	gs_stagesurface_destroy(f->stage);
+	obs_leave_graphics();
+	bfree(f);
+}
+
+/* zona z en la rejilla pequeña: esquinas de 24 % x 34 % */
+static void zone_rect(int z, int *x0, int *y0, int *x1, int *y1)
+{
+	int zw = GW * 24 / 100, zh = GH * 34 / 100;
+	*x0 = (z % 2) ? GW - zw : 0;
+	*y0 = (z / 2) ? GH - zh : 0;
+	*x1 = *x0 + zw;
+	*y1 = *y0 + zh;
+}
+
+static void fire(struct gest *f, int z)
+{
+	int a = f->action[z];
+	f->flash_zone[z] = 0.5f;
+	switch (a) {
+	case ACT_ZOOM:
+		f->t_zoom = 0;
+		break;
+	case ACT_SHAKE:
+		f->t_shake = 0;
+		break;
+	case ACT_FLASH:
+		f->t_flash = 0;
+		break;
+	case ACT_SUPER:
+		f->t_zoom = f->t_shake = f->t_flash = 0;
+		break;
+	case ACT_SAVE:
+		os_atomic_set_long(&f->pending_save, 1);
+		break;
+	case ACT_NEXT:
+		os_atomic_set_long(&f->pending_scene, 1);
+		break;
+	case ACT_PREV:
+		os_atomic_set_long(&f->pending_scene, -1);
+		break;
+	default:
+		return;
+	}
+	if (f->sound)
+		aivc_play_sound("gesture.wav");
+	blog(LOG_INFO, "[ai-viral-clips] Gesto en zona %d → %s", z, ACT_IDS[a]);
+}
+
+static void gest_analyze(struct gest *f, const uint8_t *d, uint32_t ls)
+{
+	float cur[GW * GH];
+	for (int y = 0; y < GH; y++)
+		for (int x = 0; x < GW; x++) {
+			const uint8_t *p = d + (size_t)y * ls + x * 4;
+			cur[y * GW + x] = (p[0] * 77 + p[1] * 150 + p[2] * 29) / 256.0f;
+		}
+	if (!f->have_bg) {
+		memcpy(f->bg, cur, sizeof(cur));
+		f->have_bg = true;
+		return;
+	}
+	/* movimiento global (cambio de luz, cámara movida): no disparar y reaprender el fondo */
+	int changed = 0;
+	for (int i = 0; i < GW * GH; i++)
+		changed += fabsf(cur[i] - f->bg[i]) > 22.0f;
+	bool global = changed > GW * GH * 0.55f;
+	float thr = 0.55f - f->sensitivity * 0.004f; /* fracción de la zona cubierta por la mano */
+	bool inzone[GW * GH];
+	memset(inzone, 0, sizeof(inzone));
+	for (int z = 0; z < NZ; z++) {
+		int x0, y0, x1, y1;
+		zone_rect(z, &x0, &y0, &x1, &y1);
+		int n = 0, hit = 0;
+		for (int y = y0; y < y1; y++)
+			for (int x = x0; x < x1; x++) {
+				int i = y * GW + x;
+				inzone[i] = true;
+				n++;
+				hit += fabsf(cur[i] - f->bg[i]) > 22.0f;
+			}
+		float frac = n ? (float)hit / n : 0;
+		if (global || f->action[z] == ACT_NONE) {
+			f->hits[z] = 0;
+			continue;
+		}
+		if (frac > thr) {
+			f->hits[z]++;
+			if (f->hits[z] >= 2 && f->armed[z] && f->cooldown[z] <= 0) {
+				fire(f, z);
+				f->armed[z] = false;
+				f->cooldown[z] = 1.2f;
+			}
+		} else {
+			f->hits[z] = 0;
+			if (frac < thr * 0.5f)
+				f->armed[z] = true; /* la mano salió: listo para el siguiente gesto */
+		}
+		/* fondo: solo se actualiza donde no hay mano */
+		for (int y = y0; y < y1; y++)
+			for (int x = x0; x < x1; x++) {
+				int i = y * GW + x;
+				float k = (frac > thr * 0.5f && !global) ? 0.0f : 0.08f;
+				f->bg[i] += (cur[i] - f->bg[i]) * k;
+			}
+	}
+	for (int i = 0; i < GW * GH; i++)
+		if (!inzone[i])
+			f->bg[i] += (cur[i] - f->bg[i]) * (global ? 0.5f : 0.08f);
+}
+
+static void switch_scene_task(void *param)
+{
+	int dir = (int)(intptr_t)param;
+	struct obs_frontend_source_list scenes = {0};
+	obs_frontend_get_scenes(&scenes);
+	obs_source_t *cur = obs_frontend_get_current_scene();
+	size_t n = scenes.sources.num, idx = 0;
+	for (size_t i = 0; i < n; i++)
+		if (scenes.sources.array[i] == cur)
+			idx = i;
+	if (n > 1)
+		obs_frontend_set_current_scene(scenes.sources.array[(idx + n + dir) % n]);
+	obs_source_release(cur);
+	obs_frontend_source_list_free(&scenes);
+}
+
+static void gest_tick(void *data, float sec)
+{
+	struct gest *f = data;
+	f->t_sample += sec;
+	for (int z = 0; z < NZ; z++) {
+		if (f->cooldown[z] > 0)
+			f->cooldown[z] -= sec;
+		if (f->flash_zone[z] > 0)
+			f->flash_zone[z] -= sec;
+	}
+	if (f->t_zoom >= 0 && (f->t_zoom += sec) > 1.6f)
+		f->t_zoom = -1;
+	if (f->t_shake >= 0 && (f->t_shake += sec) > 0.6f)
+		f->t_shake = -1;
+	if (f->t_flash >= 0 && (f->t_flash += sec) > 0.5f)
+		f->t_flash = -1;
+	if (os_atomic_set_long(&f->pending_save, 0))
+		aivc_request_save("gesto");
+	long sc = os_atomic_set_long(&f->pending_scene, 0);
+	if (sc)
+		obs_queue_task(OBS_TASK_UI, switch_scene_task, (void *)(intptr_t)sc, false);
+}
+
+static void draw_rect(float x, float y, float w, float h, float r, float g, float b, float a)
+{
+	gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+	gs_eparam_t *col = gs_effect_get_param_by_name(solid, "color");
+	struct vec4 c;
+	vec4_set(&c, r, g, b, a);
+	gs_effect_set_vec4(col, &c);
+	gs_technique_t *tech = gs_effect_get_technique(solid, "Solid");
+	gs_technique_begin(tech);
+	gs_technique_begin_pass(tech, 0);
+	gs_matrix_push();
+	gs_matrix_translate3f(x, y, 0.0f);
+	gs_draw_sprite(NULL, 0, (uint32_t)w, (uint32_t)h);
+	gs_matrix_pop();
+	gs_technique_end_pass(tech);
+	gs_technique_end(tech);
+}
+
+static void gest_render(void *data, gs_effect_t *unused)
+{
+	UNUSED_PARAMETER(unused);
+	struct gest *f = data;
+	obs_source_t *t = obs_filter_get_target(f->ctx);
+	uint32_t cx = t ? obs_source_get_base_width(t) : 0, cy = t ? obs_source_get_base_height(t) : 0;
+	if (!f->crop || !cx || !cy) {
+		obs_source_skip_video_filter(f->ctx);
+		return;
+	}
+	/* 10 muestras por segundo para detectar las manos */
+	if (f->t_sample >= 0.1f) {
+		f->t_sample = 0;
+		if (f->staged) {
+			uint8_t *d = NULL;
+			uint32_t ls = 0;
+			if (gs_stagesurface_map(f->stage, &d, &ls)) {
+				gest_analyze(f, d, ls);
+				gs_stagesurface_unmap(f->stage);
+			}
+			f->staged = false;
+		}
+		gs_texrender_reset(f->small);
+		if (gs_texrender_begin(f->small, GW, GH)) {
+			struct vec4 clear;
+			vec4_zero(&clear);
+			gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+			gs_ortho(0.0f, (float)GW, 0.0f, (float)GH, -100.0f, 100.0f);
+			if (obs_source_process_filter_begin(f->ctx, GS_RGBA, OBS_NO_DIRECT_RENDERING)) {
+				struct vec2 m1, a0;
+				vec2_set(&m1, 1.0f, 1.0f);
+				vec2_set(&a0, 0.0f, 0.0f);
+				gs_effect_set_vec2(f->p_mul, &m1);
+				gs_effect_set_vec2(f->p_add, &a0);
+				obs_source_process_filter_end(f->ctx, f->crop, GW, GH);
+			}
+			gs_texrender_end(f->small);
+			gs_stage_texture(f->stage, gs_texrender_get_texture(f->small));
+			f->staged = true;
+		}
+	}
+
+	/* efectos: zoom con rebote, sacudida, destello */
+	float z = 1.0f;
+	if (f->t_zoom >= 0) {
+		float tt = f->t_zoom;
+		float env = tt < 0.12f ? tt / 0.12f : (tt < 0.9f ? 1.0f : expf(-(tt - 0.9f) * 6.0f));
+		float overshoot = tt < 0.25f ? sinf(tt / 0.25f * 3.14159f) * 0.08f : 0.0f;
+		z += f->zoom_amt * env + overshoot;
+	}
+	float sx = 0, sy = 0;
+	if (f->t_shake >= 0) {
+		float a = expf(-f->t_shake * 6.0f) * 0.025f;
+		sx = sinf(f->t_shake * 70.0f) * a;
+		sy = cosf(f->t_shake * 53.0f) * a;
+		z += 0.05f;
+	}
+	struct vec2 mul, add;
+	vec2_set(&mul, 1.0f / z, 1.0f / z);
+	vec2_set(&add, (1.0f - 1.0f / z) * 0.5f + sx, (1.0f - 1.0f / z) * 0.5f + sy);
+	if (!obs_source_process_filter_begin(f->ctx, GS_RGBA, OBS_NO_DIRECT_RENDERING))
+		return;
+	gs_effect_set_vec2(f->p_mul, &mul);
+	gs_effect_set_vec2(f->p_add, &add);
+	obs_source_process_filter_end(f->ctx, f->crop, cx, cy);
+
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+	if (f->t_flash >= 0)
+		draw_rect(0, 0, (float)cx, (float)cy, 1, 1, 1, 0.85f * expf(-f->t_flash * 7.0f));
+	if (f->show_zones)
+		for (int k = 0; k < NZ; k++) {
+			if (f->action[k] == ACT_NONE)
+				continue;
+			int x0, y0, x1, y1;
+			zone_rect(k, &x0, &y0, &x1, &y1);
+			float fx = (float)cx / GW, fy = (float)cy / GH;
+			bool lit = f->flash_zone[k] > 0;
+			draw_rect(x0 * fx, y0 * fy, (x1 - x0) * fx, (y1 - y0) * fy, lit ? 0.2f : 0.49f, lit ? 1.0f : 0.36f,
+				  lit ? 0.5f : 1.0f, lit ? 0.35f : 0.12f);
+		}
+	gs_blend_state_pop();
+}
+
+static void add_actions(obs_property_t *l)
+{
+	const char *keys[] = {"Gest.None", "Gest.Zoom", "Gest.Shake", "Gest.Flash", "Gest.Super", "Gest.Save", "Gest.Next", "Gest.Prev"};
+	for (int i = 0; i < 8; i++)
+		obs_property_list_add_string(l, T(keys[i]), ACT_IDS[i]);
+}
+
+static obs_properties_t *gest_props(void *data)
+{
+	UNUSED_PARAMETER(data);
+	obs_properties_t *pp = obs_properties_create();
+	obs_properties_add_text(pp, "help", T("Gest.Help"), OBS_TEXT_INFO);
+	const char *names[NZ] = {"Gest.TL", "Gest.TR", "Gest.BL", "Gest.BR"};
+	for (int z = 0; z < NZ; z++)
+		add_actions(obs_properties_add_list(pp, ZONE_KEYS[z], T(names[z]), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING));
+	obs_properties_add_float_slider(pp, "zoom_amt", T("Gest.ZoomAmt"), 0.1, 1.0, 0.05);
+	obs_properties_add_int_slider(pp, "sensitivity", T("SmartCrop.Sensitivity"), 0, 100, 1);
+	obs_properties_add_bool(pp, "show_zones", T("Gest.ShowZones"));
+	obs_properties_add_bool(pp, "sound", T("Gest.Sound"));
+	return pp;
+}
+
+static struct obs_source_info gest_info = {
+	.id = "aivc_gestures",
+	.type = OBS_SOURCE_TYPE_FILTER,
+	.output_flags = OBS_SOURCE_VIDEO,
+	.get_name = gest_name,
+	.create = gest_create,
+	.destroy = gest_destroy,
+	.update = gest_update,
+	.get_defaults = gest_defaults,
+	.get_properties = gest_props,
+	.video_tick = gest_tick,
+	.video_render = gest_render,
+};
+
 void aivc_capture_register(void)
 {
 	obs_register_source(&scrop_info);
 	obs_register_source(&rcam_info);
+	obs_register_source(&hdcam_info);
+	obs_register_source(&gest_info);
 }
 
 void aivc_capture_unload(void)

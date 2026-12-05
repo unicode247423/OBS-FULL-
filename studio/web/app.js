@@ -124,9 +124,11 @@ function openEditor(id) {
   $('#editor').classList.remove('hidden');
   $('#edTitle').textContent = c.title || 'Clip';
   $('#edSub').textContent = ` · ${c.created || ''} · ${c.category || ''} · origen: ${c.trigger || ''}`;
-  setSeg('layoutSeg', ed.layout || 'auto'); setSeg('capSeg', ed.caption_style || 'amarillo');
-  const map = { fxZoom: 'zoom', fxShake: 'shake', fxTrans: 'transitions', fxSfx: 'sfx', fxHook: 'hook', fxCaps: 'captions', fxTrim: 'trim_silence', fxLoud: 'loudnorm' };
+  setSeg('layoutSeg', ed.layout || 'auto'); setSeg('capSeg', ({amarillo:'viral',verde:'hormozi'})[ed.caption_style] || ed.caption_style || 'viral');
+  const map = { fxVoice: 'voice_enhance', fxHD: 'enhance_video', fxIntro: 'intro_punch', fxZoom: 'zoom', fxShake: 'shake', fxTrans: 'transitions', fxSfx: 'sfx', fxHook: 'hook', fxCaps: 'captions', fxTrim: 'trim_silence', fxLoud: 'loudnorm' };
   for (const [el, k] of Object.entries(map)) $('#' + el).checked = ed[k] !== false;
+  $('#fxBar').checked = !!ed.progress_bar;
+  setSeg('trSeg', ed.transition_style || 'dinamico');
   $$('.fmtc').forEach((x) => (x.checked = (c.formats || ['9x16']).includes(x.value)));
   $('#faceInfo').textContent = c.face?.layout ? `IA: ${c.face.reason || ''} → ${LAY[c.face.layout] || c.face.layout} (${Math.round((c.face.found_ratio || 0) * 100)} % de fotogramas con rostro)` : '';
   $('#txTitle').value = c.title || ''; $('#txHook').value = ed.hook_text || ''; $('#txDesc').value = c.description || '';
@@ -213,7 +215,8 @@ $('#edApply').onclick = async () => {
     layout: getSeg('layoutSeg'), caption_style: getSeg('capSeg'),
     zoom: $('#fxZoom').checked, shake: $('#fxShake').checked, transitions: $('#fxTrans').checked, sfx: $('#fxSfx').checked,
     hook: $('#fxHook').checked, captions: $('#fxCaps').checked, trim_silence: $('#fxTrim').checked, loudnorm: $('#fxLoud').checked,
-    start: a, end: b, hook_text: $('#txHook').value.trim(),
+    start: a, end: b, hook_text: $('#txHook').value.trim(), transition_style: getSeg('trSeg'),
+    progress_bar: $('#fxBar').checked, voice_enhance: $('#fxVoice').checked, enhance_video: $('#fxHD').checked, intro_punch: $('#fxIntro').checked,
   };
   try {
     await api(`/api/clips/${cur.id}/edit`, { method: 'POST', body: { edit, formats, title: $('#txTitle').value,

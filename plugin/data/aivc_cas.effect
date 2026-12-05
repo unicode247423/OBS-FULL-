@@ -1,0 +1,68 @@
+// AI Viral Clips — Cámara HD: nitidez adaptativa al contraste (basada en AMD FidelityFX CAS, licencia MIT)
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 texel;
+uniform float sharpness; // 0..1
+uniform float vibrance;  // 0..0.5
+
+sampler_state textureSampler {
+	Filter    = Point;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSCas(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float4 ce = image.Sample(textureSampler, uv);
+	float3 a = image.Sample(textureSampler, uv + texel * float2(-1.0, -1.0)).rgb;
+	float3 b = image.Sample(textureSampler, uv + texel * float2( 0.0, -1.0)).rgb;
+	float3 c = image.Sample(textureSampler, uv + texel * float2( 1.0, -1.0)).rgb;
+	float3 d = image.Sample(textureSampler, uv + texel * float2(-1.0,  0.0)).rgb;
+	float3 e = ce.rgb;
+	float3 f = image.Sample(textureSampler, uv + texel * float2( 1.0,  0.0)).rgb;
+	float3 g = image.Sample(textureSampler, uv + texel * float2(-1.0,  1.0)).rgb;
+	float3 h = image.Sample(textureSampler, uv + texel * float2( 0.0,  1.0)).rgb;
+	float3 i = image.Sample(textureSampler, uv + texel * float2( 1.0,  1.0)).rgb;
+
+	float3 mn = min(min(min(d, e), min(f, b)), h);
+	float3 mn2 = min(mn, min(min(a, c), min(g, i)));
+	mn = mn + mn2;
+	float3 mx = max(max(max(d, e), max(f, b)), h);
+	float3 mx2 = max(mx, max(max(a, c), max(g, i)));
+	mx = mx + mx2;
+
+	float3 amp = saturate(min(mn, 2.0 - mx) / max(mx, float3(0.0001, 0.0001, 0.0001)));
+	amp = sqrt(amp);
+	float peak = -1.0 / lerp(8.0, 5.0, saturate(sharpness));
+	float3 w = amp * peak;
+	float3 outc = saturate(((b + d + f + h) * w + e) / (1.0 + 4.0 * w));
+
+	// viveza suave: realza colores apagados sin quemar los tonos de piel
+	float l = dot(outc, float3(0.2126, 0.7152, 0.0722));
+	float sat = max(max(outc.r, outc.g), outc.b) - min(min(outc.r, outc.g), outc.b);
+	outc = saturate(lerp(float3(l, l, l), outc, 1.0 + vibrance * (1.0 - sat)));
+	return float4(outc, ce.a);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSCas(v_in);
+	}
+}

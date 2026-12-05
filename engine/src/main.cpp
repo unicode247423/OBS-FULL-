@@ -32,6 +32,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
 #include <bcrypt.h>
 #include <urlmon.h>
 #endif
@@ -556,7 +557,12 @@ struct EditOpts {
 	bool sfx = true;             // efectos de sonido (whoosh, impacto)
 	bool hook = true;            // texto gancho los primeros segundos
 	bool captions = true;        // subtítulos palabra a palabra
-	std::string caption_style = "amarillo"; // amarillo | verde | caja
+	std::string caption_style = "viral"; // viral | hormozi | beast | neon | minimal | impacto | caja (+ antiguos)
+	std::string transition_style = "dinamico"; // dinamico | suave | gaming
+	bool progress_bar = false;   // barra de progreso abajo (retención)
+	bool voice_enhance = true;   // filtro paso alto + reducción de ruido + compresor
+	bool enhance_video = true;   // nitidez adaptativa y reducción de ruido en cámaras ampliadas
+	bool intro_punch = true;     // entrada con golpe de zoom
 	bool trim_silence = true;
 	bool loudnorm = true;        // volumen estándar para redes (-14 LUFS)
 	double start = -1, end = -1; // recorte manual (tiempo del clip original)
@@ -568,7 +574,8 @@ struct EditOpts {
 			{"transitions", transitions}, {"sfx", sfx},         {"hook", hook},
 			{"captions", captions},   {"caption_style", caption_style}, {"trim_silence", trim_silence},
 			{"loudnorm", loudnorm},   {"start", start},       {"end", end},
-			{"hook_text", hook_text}};
+			{"hook_text", hook_text},  {"transition_style", transition_style}, {"progress_bar", progress_bar},
+			{"voice_enhance", voice_enhance}, {"enhance_video", enhance_video}, {"intro_punch", intro_punch}};
 	}
 	void from_json(const json &j)
 	{
@@ -587,8 +594,50 @@ struct EditOpts {
 		start = j.value("start", start);
 		end = j.value("end", end);
 		hook_text = j.value("hook_text", hook_text);
+		transition_style = j.value("transition_style", transition_style);
+		progress_bar = j.value("progress_bar", progress_bar);
+		voice_enhance = j.value("voice_enhance", voice_enhance);
+		enhance_video = j.value("enhance_video", enhance_video);
+		intro_punch = j.value("intro_punch", intro_punch);
 	}
 };
+
+// Estilos de subtítulos (fuentes incluidas con licencia libre para uso comercial: OFL / Apache 2.0)
+struct CapStyle {
+	const char *font;
+	double size;          // relativo a la altura
+	const char *primary;  // color base (ASS BGR)
+	const char *hi;       // palabra activa
+	const char *outline;
+	int border_style;     // 1 contorno, 3 caja
+	double outline_w;     // relativo al tamaño de letra
+	int shadow;
+	int blur;             // brillo / suavizado del contorno
+	int max_words;
+	int max_chars;
+	bool upper;
+	int pop;              // % de escala de la palabra activa
+	const char *hi_box;   // caja detrás de la palabra activa (vacío = no)
+};
+
+static CapStyle cap_style(const std::string &n)
+{
+	// font, size, primary, hi, outline, bstyle, outline_w, shadow, blur, words, chars, upper, pop, hi_box
+	if (n == "hormozi" || n == "verde")
+		return {"Montserrat Black", 0.050, "&H00FFFFFF", "&H0040FF5C", "&H00000000", 1, 0.11, 0, 0, 3, 18, true, 115, ""};
+	if (n == "beast")
+		return {"Luckiest Guy", 0.058, "&H00FFFFFF", "&H0000D7FF", "&H00000000", 1, 0.13, 3, 0, 2, 14, true, 125, ""};
+	if (n == "neon")
+		return {"Bebas Neue", 0.066, "&H00FFFFFF", "&H00FFF200", "&H00FF8A00", 1, 0.07, 0, 6, 3, 20, true, 112, ""};
+	if (n == "minimal")
+		return {"Poppins ExtraBold", 0.040, "&H00FFFFFF", "&H00FFFFFF", "&H00101010", 1, 0.0, 4, 2, 4, 26, false, 104, ""};
+	if (n == "impacto")
+		return {"Anton", 0.075, "&H00FFFFFF", "&H000AD5FF", "&H00000000", 1, 0.10, 2, 0, 2, 12, true, 120, ""};
+	if (n == "caja")
+		return {"Montserrat ExtraBold", 0.044, "&H00FFFFFF", "&H00000000", "&H00000000", 1, 0.0, 0, 0, 3, 20, true, 108, "&H0000D7FF"};
+	// viral (por defecto) y "amarillo"
+	return {"Montserrat Black", 0.050, "&H00FFFFFF", "&H0000E1FF", "&H00000000", 1, 0.12, 2, 0, 3, 18, true, 118, ""};
+}
 
 // Mayúsculas con soporte para letras latinas en UTF-8 (á é í ó ú ñ ü ç ...)
 static std::string upper_ascii(std::string t)
@@ -624,52 +673,46 @@ static bool write_ass(const fs::path &file, const std::vector<Word> &words,
 	if (mapped.empty() && !want_hook)
 		return false;
 
+	CapStyle cs = cap_style(ed.caption_style);
 	bool vertical = w < h;
-	int font = (int)(h * (vertical ? 0.045 : 0.06));
+	double ref = vertical ? h : h * 1.25;
+	int font = (int)(ref * cs.size * (vertical ? 1.0 : 0.85));
 	int align = 2, marginv = (int)(h * (vertical ? 0.22 : 0.08));
 	if (layout == "split") { // justo debajo de la cámara
 		align = 8;
 		marginv = h / 3 + (int)(h * 0.02);
 	}
-	std::string hi = "&H00E1FF&"; // BGR: amarillo
-	int border = 1;
-	std::string back = "&H64000000";
-	if (ed.caption_style == "verde")
-		hi = "&H3CFF3C&";
-	else if (ed.caption_style == "caja") {
-		hi = "&H00E1FF&";
-		border = 3;
-		back = "&HA0000000";
-	}
-	int hook_font = (int)(h * (vertical ? 0.042 : 0.055));
+	int outline = (int)std::lround(font * cs.outline_w);
+	int hook_font = (int)(h * (vertical ? 0.040 : 0.052));
 	int hook_mv = layout == "split" ? h / 3 + (int)(h * 0.10) : (int)(h * (vertical ? 0.10 : 0.06));
 	if (layout == "circle" && vertical)
 		hook_mv = (int)(h * 0.07 + w * 0.46 + h * 0.03);
 
 	std::ofstream f(file, std::ios::binary);
 	f << "[Script Info]\nScriptType: v4.00+\nPlayResX: " << w << "\nPlayResY: " << h
-	  << "\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
+	  << "\nWrapStyle: 0\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\n[V4+ Styles]\n"
 	  << "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
 	     "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
 	     "MarginL, MarginR, MarginV, Encoding\n"
-	  << "Style: Clip,Arial Black," << font << ",&H00FFFFFF,&H0000E1FF," << (border == 3 ? "&HA0000000" : "&H00000000")
-	  << "," << back << ",1,0,0,0,100,100,0,0," << border << "," << std::max(4, font / 12) << ",2," << align
-	  << ",60,60," << marginv << ",1\n"
-	  << "Style: Hook,Arial Black," << hook_font
-	  << ",&H00FFFFFF,&H0000E1FF,&H00141414,&H00000000,1,0,0,0,100,100,0,0,3," << std::max(8, hook_font / 4)
+	  << "Style: Clip," << cs.font << "," << font << "," << cs.primary << ",&H0000E1FF," << cs.outline
+	  << ",&H96000000,0,0,0,0,100,100," << (cs.upper ? 1 : 0) << ",0," << cs.border_style << "," << outline << ","
+	  << cs.shadow << "," << align << ",70,70," << marginv << ",1\n"
+	  << "Style: Hook,Montserrat Black," << hook_font
+	  << ",&H00FFFFFF,&H0000E1FF,&H00141414,&H00000000,0,0,0,0,100,100,1,0,3," << std::max(10, hook_font / 3)
 	  << ",0,8,80,80," << hook_mv << ",1\n\n[Events]\n"
 	  << "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
 
 	if (want_hook)
-		f << "Dialogue: 1,0:00:00.00," << ass_time(3.2)
-		  << ",Hook,,0,0,0,,{\\fad(120,250)\\fscx80\\fscy80\\t(0,180,\\fscx108\\fscy108)\\t(180,320,\\fscx100\\fscy100)}"
+		f << "Dialogue: 2,0:00:00.00," << ass_time(3.2)
+		  << ",Hook,,0,0,0,,{\\fad(120,250)\\fscx70\\fscy70\\t(0,160,\\fscx108\\fscy108)\\t(160,300,\\fscx100\\fscy100)}"
 		  << ass_escape(upper_ascii(hook)) << "\n";
 
+	std::string blur = cs.blur ? "\\blur" + std::to_string(cs.blur) : "";
 	size_t i = 0;
 	while (i < mapped.size()) {
 		size_t j = i;
 		size_t chars = 0;
-		while (j < mapped.size() && j - i < 3 && chars + mapped[j].text.size() <= 20) {
+		while (j < mapped.size() && (int)(j - i) < cs.max_words && (int)(chars + mapped[j].text.size()) <= cs.max_chars) {
 			chars += mapped[j].text.size() + 1;
 			j++;
 			if (j < mapped.size() && mapped[j].start - mapped[j - 1].end > 0.6)
@@ -680,12 +723,23 @@ static bool write_ass(const fs::path &file, const std::vector<Word> &words,
 		for (size_t k = i; k < j; k++) {
 			double a = mapped[k].start;
 			double b = (k + 1 < j) ? mapped[k + 1].start : mapped[k].end + 0.15;
-			std::string line = k == i ? "{\\fscx90\\fscy90\\t(0,90,\\fscx100\\fscy100)}" : "";
+			// entrada del grupo: aparece con un pequeño rebote
+			std::string line = "{" + blur + (k == i ? "\\fscx85\\fscy85\\t(0,80,\\fscx104\\fscy104)\\t(80,140,\\fscx100\\fscy100)" : "") + "}";
 			for (size_t q = i; q < j; q++) {
-				std::string t = upper_ascii(ass_escape(mapped[q].text));
-				if (q == k)
-					line += "{\\c" + hi + "\\fscx112\\fscy112}" + t + "{\\c&HFFFFFF&\\fscx100\\fscy100}";
-				else
+				std::string t = ass_escape(mapped[q].text);
+				if (cs.upper)
+					t = upper_ascii(t);
+				if (q == k) {
+					std::string pop = std::to_string(cs.pop);
+					if (*cs.hi_box) // palabra activa en una caja de color (estilo "caja")
+						line += "{\\bord" + std::to_string(std::max(6, font / 7)) + "\\3c" + std::string(cs.hi_box) +
+							"&\\c" + cs.hi + "&\\fscx" + pop + "\\fscy" + pop + "}" + t + "{\\bord" +
+							std::to_string(outline) + "\\3c" + cs.outline + "&\\c" + cs.primary +
+							"&\\fscx100\\fscy100}";
+					else
+						line += "{\\c" + std::string(cs.hi) + "&\\fscx" + pop + "\\fscy" + pop + "}" + t + "{\\c" +
+							cs.primary + "&\\fscx100\\fscy100}";
+				} else
 					line += t;
 				if (q + 1 < j)
 					line += " ";
@@ -1074,6 +1128,20 @@ static fs::path ensure_sfx(const fs::path &dir)
 		}
 		write_wav(dir / "impact.wav", s, R);
 	}
+	if (!fs::exists(dir / "riser.wav")) { // tensión creciente: ruido filtrado + tono que sube
+		int n = (int)(1.3 * R);
+		std::vector<float> s(n);
+		double ph = 0, lp = 0;
+		for (int i = 0; i < n; i++) {
+			double t = (double)i / n;
+			ph += 2 * PI * (180 + 900 * t * t) / R;
+			double cut = 0.02 + 0.3 * t;
+			lp += cut * (rnd() - lp);
+			double env = std::pow(t, 1.8) * (t > 0.97 ? (1 - t) / 0.03 : 1.0);
+			s[i] = (float)((std::sin(ph) * 0.35 + lp * 1.2) * env);
+		}
+		write_wav(dir / "riser.wav", s, R);
+	}
 	if (!fs::exists(dir / "pop.wav")) {
 		int n = (int)(0.14 * R);
 		std::vector<float> s(n);
@@ -1133,7 +1201,41 @@ struct RenderPlan {
 	std::vector<double> track_x;   // trayectoria suavizada
 };
 
-static const char *TRANSITIONS[] = {"smoothleft", "zoomin", "fadewhite", "slideup", "circleopen", "smoothright"};
+static std::vector<std::string> transitions_for(const std::string &style)
+{
+	if (style == "suave")
+		return {"fade", "dissolve", "smoothup", "fadeblack"};
+	if (style == "gaming")
+		return {"pixelize", "hblur", "squeezeh", "wipetl", "radial", "fadewhite"};
+	return {"zoomin", "smoothleft", "slideup", "fadewhite", "smoothright", "circleopen"};
+}
+
+// Mejora de imagen para zonas ampliadas (cámaras): reducción de ruido suave + nitidez adaptativa (CAS)
+static std::string enhance_chain(const EditOpts &ed, double upscale)
+{
+	if (!ed.enhance_video)
+		return "";
+	double s = std::clamp(0.25 + 0.18 * (upscale - 1.0), 0.25, 0.85);
+	std::ostringstream o;
+	if (upscale > 1.3)
+		o << ",hqdn3d=1.5:1.5:5:5";
+	o << ",cas=" << std::fixed << std::setprecision(2) << s;
+	return o.str();
+}
+
+// Ruta para opciones de filtros de FFmpeg (Windows: escapar los dos puntos de la unidad)
+static std::string filter_path(const fs::path &p)
+{
+	std::string s = path_utf8(p);
+	std::replace(s.begin(), s.end(), '\\', '/');
+	std::string o;
+	for (char c : s) {
+		if (c == ':' || c == '\'' || c == ',' || c == '[' || c == ']' || c == ';')
+			o += '\\';
+		o += c;
+	}
+	return o;
+}
 
 static bool render_format(const Tools &t, const fs::path &in, const fs::path &dir, const std::string &fmt,
 			  const RenderPlan &pl, const EditOpts &ed, bool has_subs, int sw, int sh, const fs::path &sfx_dir,
@@ -1165,7 +1267,8 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 			off += keep[i - 1].second - keep[i - 1].first - td;
 			std::string nv = i + 1 == keep.size() ? "vc" : "xv" + std::to_string(i);
 			std::string na = i + 1 == keep.size() ? "ac" : "xa" + std::to_string(i);
-			fc << "[" << pv << "][v" << i << "]xfade=transition=" << TRANSITIONS[(i - 1) % 6]
+			auto tl = transitions_for(ed.transition_style);
+			fc << "[" << pv << "][v" << i << "]xfade=transition=" << tl[(i - 1) % tl.size()]
 			   << ":duration=" << fx3(td) << ":offset=" << fx3(off) << "[" << nv << "];";
 			fc << "[" << pa << "][a" << i << "]acrossfade=d=" << fx3(td) << "[" << na << "];";
 			pv = nv;
@@ -1190,6 +1293,24 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 	if (layout == "face" && pl.track_x.empty())
 		layout = "center";
 	layout_used = layout;
+
+	// Tapa (difumina) la webcam original dentro del contenido para que no salga dos veces
+	auto cover_cam = [&](const std::string &in, const std::string &out) {
+		if (pl.faces.cam_w <= 0) {
+			fc << "[" << in << "]null[" << out << "];";
+			return;
+		}
+		double mx = pl.faces.cam_w * 0.06, my = pl.faces.cam_h * 0.06;
+		int bx = std::max(0, (int)((pl.faces.cam_x - mx) * sw));
+		int by = std::max(0, (int)((pl.faces.cam_y - my) * sh));
+		int bw = std::min(sw - bx, even((pl.faces.cam_w + 2 * mx) * sw));
+		int bh = std::min(sh - by, even((pl.faces.cam_h + 2 * my) * sh));
+		int r = std::max(2, std::min(bw, bh) / 8);
+		fc << "[" << in << "]split[" << out << "k1][" << out << "k2];[" << out << "k2]crop=" << bw << ":" << bh << ":" << bx
+		   << ":" << by << ",boxblur=luma_radius=" << r << ":luma_power=3:chroma_radius=" << std::max(1, r / 2)
+		   << ":chroma_power=3,eq=brightness=-0.06:saturation=0.7[" << out << "k3];[" << out << "k1][" << out << "k3]overlay="
+		   << bx << ":" << by << "[" << out << "];";
+	};
 
 	if (layout == "wide") {
 		fc << "[vc]scale=" << W << ":" << H << ":force_original_aspect_ratio=decrease,pad=" << W << ":" << H
@@ -1223,10 +1344,10 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 				cmd << fx3(pts.back().first) << " crop@fc x '" << fx3(pts.back().second) << "';\n";
 			cmd.close();
 			fc << "[vc]sendcmd=f=facecmd_" << fmt << ".txt,crop@fc=" << cw << ":" << sh << ":" << x0
-			   << ":0,scale=" << W << ":" << H << ":flags=lanczos,setsar=1[vv];";
+			   << ":0,scale=" << W << ":" << H << ":flags=lanczos" << enhance_chain(ed, (double)H / sh) << ",setsar=1[vv];";
 		} else {
 			fc << "[vc]crop=" << cw << ":" << sh << ":" << x0 << ":0,scale=" << W << ":" << H
-			   << ":flags=lanczos,setsar=1[vv];";
+			   << ":flags=lanczos" << enhance_chain(ed, (double)H / sh) << ",setsar=1[vv];";
 		}
 	} else if (layout == "split") {
 		int top_h = H / 3, bot_h = H - top_h;
@@ -1234,10 +1355,12 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		int cw = std::min(sw - cx, even(pl.faces.cam_w * sw)), ch = std::min(sh - cy, even(pl.faces.cam_h * sh));
 		int gw = std::min(sw, even((double)sh * W / bot_h));
 		int gx = (sw - gw) / 2;
-		fc << "[vc]split[c1][c2];[c1]crop=" << cw << ":" << ch << ":" << cx << ":" << cy << ",scale=" << W << ":"
-		   << top_h << ":force_original_aspect_ratio=increase,crop=" << W << ":" << top_h
-		   << ",setsar=1[top];[c2]crop=" << gw << ":" << sh << ":" << gx << ":0,scale=" << W << ":" << bot_h
-		   << ":flags=lanczos,setsar=1[bot];[top][bot]vstack,drawbox=x=0:y=" << top_h - 3 << ":w=" << W
+		fc << "[vc]split[c1][c2raw];";
+		cover_cam("c2raw", "c2");
+		fc << "[c1]crop=" << cw << ":" << ch << ":" << cx << ":" << cy << ",scale=" << W << ":"
+		   << top_h << ":force_original_aspect_ratio=increase:flags=lanczos,crop=" << W << ":" << top_h
+		   << enhance_chain(ed, (double)W / std::max(1, cw)) << ",setsar=1[top];[c2]crop=" << gw << ":" << sh << ":" << gx
+		   << ":0,scale=" << W << ":" << bot_h << ":flags=lanczos" << enhance_chain(ed, (double)bot_h / sh) << ",setsar=1[bot];[top][bot]vstack,drawbox=x=0:y=" << top_h - 3 << ":w=" << W
 		   << ":h=6:color=white@0.9:t=fill[vv];";
 	} else if (layout == "circle") {
 		// vídeo completo sobre fondo difuso + cámara redonda con borde (reacción vertical)
@@ -1254,18 +1377,20 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		int mi = 1 + (int)vid_inputs.size();
 		vid_inputs.push_back("mask_" + fmt + "_c.pgm");
 		vid_inputs.push_back("mask_" + fmt + "_r.pgm");
-		fc << "[vc]split=3[b1][b2][b3];[b1]scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop=" << W
+		fc << "[vc]split[b3][cvraw];";
+		cover_cam("cvraw", "cvc");
+		fc << "[cvc]split[b1][b2];[b1]scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop=" << W
 		   << ":" << H << ",boxblur=24:2,eq=brightness=-0.1[bgb];[b2]scale=" << W << ":-2:flags=lanczos[fgs];"
 		   << "[bgb][fgs]overlay=(W-w)/2:(H-h)/2" << (vert ? "+" + std::to_string((int)(H * 0.06)) : std::string(""))
 		   << "[base];[b3]crop=" << cs << ":" << cs << ":" << ccx << ":" << ccy << ",scale=" << D << ":" << D
-		   << ",format=yuva420p[cam];[" << mi << ":v]format=gray,scale=" << D << ":" << D << "[m1];[cam][m1]alphamerge[camc];"
+		   << ":flags=lanczos" << enhance_chain(ed, (double)D / std::max(1, cs)) << ",format=yuva420p[cam];[" << mi << ":v]format=gray,scale=" << D << ":" << D << "[m1];[cam][m1]alphamerge[camc];"
 		   << "color=c=white:s=" << D + 2 * B << "x" << D + 2 * B << ":r=30,format=yuva420p[ring0];[" << mi + 1
 		   << ":v]format=gray[m2];[ring0][m2]alphamerge[ring];[base][ring]overlay=" << X - B << ":" << Y - B
 		   << ":shortest=1[t1];[t1][camc]overlay=" << X << ":" << Y << ":shortest=1,setsar=1[vv];";
 	} else { // blur
 		fc << "[vc]split[bg][fg];[bg]scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop="
 		   << W << ":" << H << ",boxblur=24:2,eq=brightness=-0.08[bgb];[fg]scale=" << W
-		   << ":-2:flags=lanczos[fgs];[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1[vv];";
+		   << ":-2:flags=lanczos" << (ed.enhance_video ? ",cas=0.30" : "") << "[fgs];[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1[vv];";
 	}
 
 	// 3) movimiento de cámara: empuje lento + zoom de impacto + sacudida
@@ -1275,6 +1400,8 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		z << "1.0";
 		if (ed.zoom) {
 			z << "+0.05*it/" << fx3(std::max(1.0, pl.total));
+			if (ed.intro_punch)
+				z << "+0.12*exp(-it*it/0.04)";
 			for (double p : pl.punches)
 				z << "+0.13*exp(-(it-" << fx3(p) << ")*(it-" << fx3(p) << ")/0.09)";
 		}
@@ -1289,16 +1416,30 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		cur = "vz";
 	}
 	std::string subs = "subs_" + fmt + ".ass";
-	if (has_subs)
-		fc << "[" << cur << "]subtitles=" << subs << ",format=yuv420p[vout];";
-	else
-		fc << "[" << cur << "]format=yuv420p[vout];";
+	if (has_subs) {
+		fs::path fonts = exe_dir() / "fonts";
+		fc << "[" << cur << "]subtitles=" << subs
+		   << (fs::exists(fonts) ? ":fontsdir='" + filter_path(fonts) + "'" : std::string()) << "[vsub];";
+		cur = "vsub";
+	}
+	if (ed.progress_bar) { // barra que avanza de izquierda a derecha
+		int bh = std::max(6, H / 160);
+		fc << "color=c=0xFFD000:s=" << W << "x" << bh << ":r=30[pbar];[" << cur << "][pbar]overlay=x='-w+w*t/"
+		   << fx3(std::max(1.0, pl.total)) << "':y=" << H - bh << ":shortest=1[vbar];";
+		cur = "vbar";
+	}
+	fc << "[" << cur << "]format=yuv420p[vout];";
 
 	// 4) audio: volumen estándar + efectos
 	std::vector<std::string> extra_inputs;
 	std::string acur = "ac";
+	if (ed.voice_enhance) { // voz más limpia y presente: sin retumbe, menos ruido, nivel parejo
+		fc << "[" << acur << "]highpass=f=70,afftdn=nr=8:nf=-42:tn=1,acompressor=threshold=0.125:ratio=3:attack=6:"
+		      "release=160:makeup=1.6[avx];";
+		acur = "avx";
+	}
 	if (ed.loudnorm) {
-		fc << "[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[an];";
+		fc << "[" << acur << "]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[an];";
 		acur = "an";
 	}
 	struct Ev {
@@ -1319,6 +1460,8 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 			evs.push_back({0.0, "pop.wav", 0.45});
 		for (double p : pl.punches)
 			evs.push_back({std::max(0.0, p - 0.05), "impact.wav", p == pl.main_peak ? 0.7 : 0.4});
+		if (pl.main_peak > 1.6) // subida de tensión antes del momento fuerte
+			evs.push_back({pl.main_peak - 1.25, "riser.wav", 0.35});
 	}
 	if (!evs.empty()) {
 		std::map<std::string, std::vector<size_t>> by_file;
@@ -1354,10 +1497,11 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 
 	out_name = "clip_" + fmt + ".mp4";
 	std::vector<std::vector<std::string>> encs = {
-		{"-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21", "-b:v", "0"},
-		{"-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "21", "-qp_p", "23"},
-		{"-c:v", "h264_qsv", "-global_quality", "22"},
-		{"-c:v", "libx264", "-preset", "veryfast", "-crf", "21"}};
+		{"-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-maxrate", "30M",
+		 "-bufsize", "60M", "-spatial-aq", "1", "-aq-strength", "8", "-profile:v", "high"},
+		{"-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "19", "-qp_p", "21"},
+		{"-c:v", "h264_qsv", "-global_quality", "20"},
+		{"-c:v", "libx264", "-preset", "medium", "-crf", "19", "-profile:v", "high"}};
 	{
 		std::ofstream gf(dir / ("filtergraph_" + fmt + ".txt"), std::ios::binary);
 		gf << fc.str();
@@ -1378,10 +1522,11 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 						"-map", "[aout]"};
 		args.insert(args.end(), mid.begin(), mid.end());
 		args.insert(args.end(), enc.begin(), enc.end());
-		std::vector<std::string> tail = {"-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k",
+		std::vector<std::string> tail = {"-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
+						 "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
 						 "-movflags", "+faststart", out_name};
 		args.insert(args.end(), tail.begin(), tail.end());
-		int rc = run(t.ffmpeg, args, dir, dir / ("ffmpeg_" + fmt + ".log"));
+		int rc = run(t.ffmpeg, args, dir, dir / ("ffmpeg_" + fmt + "_" + enc[1] + ".log"));
 		g_encoders_tried.push_back(enc[1] + (rc == 0 ? ":ok" : ":fallo"));
 		if (rc == 0 && fs::exists(dir / out_name) && fs::file_size(dir / out_name) > 1000) {
 			logln("Render " + fmt + " (" + layout + ") con " + enc[1]);
@@ -1396,21 +1541,72 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 // Texto para redes
 // ---------------------------------------------------------------------------
 
+// Título corto y con gancho: la frase completa más llamativa cerca del pico (3–7 palabras)
 static std::string make_title(const std::vector<Word> &words, const Moment &m, const std::string &cat)
 {
-	// frase alrededor del pico, hasta 70 caracteres
-	std::string s;
+	struct Sent {
+		std::string text;
+		double t;
+		int nw;
+	};
+	std::vector<Sent> sents;
+	Sent cur{"", 0, 0};
 	for (auto &w : words) {
-		if (w.end < m.peak - 4 || w.start > m.peak + 3)
+		if (w.end < m.peak - 8 || w.start > m.peak + 5)
 			continue;
-		if (s.size() + w.text.size() > 70)
-			break;
-		s += (s.empty() ? "" : " ") + w.text;
+		std::string t = trim(w.text);
+		while (!t.empty() && (t[0] == '-' || t[0] == '"' || t[0] == '\''))
+			t.erase(0, 1);
+		while (!t.empty() && (t.back() == '"' || t.back() == '\''))
+			t.pop_back();
+		if (t.empty())
+			continue;
+		if (cur.nw == 0)
+			cur.t = w.start;
+		cur.text += (cur.text.empty() ? "" : " ") + t;
+		cur.nw++;
+		char last = t.back();
+		if (last == '.' || last == '?' || last == '!' || cur.nw >= 9) {
+			sents.push_back(cur);
+			cur = {"", 0, 0};
+		}
 	}
-	s = trim(s);
-	if (s.size() >= 12) {
-		s[0] = (char)std::toupper((unsigned char)s[0]);
-		return s;
+	if (cur.nw)
+		sents.push_back(cur);
+	double best = -1e9;
+	std::string pick;
+	for (auto &st : sents) {
+		if (st.nw < 2 || st.text.size() > 48)
+			continue;
+		double sc = 0;
+		sc -= std::fabs(st.nw - 5) * 1.5;            // 3–7 palabras
+		sc -= std::fabs(st.t - m.peak) * 0.6;        // cerca del momento fuerte
+		if (st.text.find('?') != std::string::npos)
+			sc += 3;
+		if (st.text.find('!') != std::string::npos)
+			sc += 4;
+		// evitar repeticiones tipo "no, no, no"
+		std::set<std::string> uniq;
+		{
+			std::istringstream is(st.text);
+			std::string tok;
+			while (is >> tok)
+				uniq.insert(tok);
+		}
+		if ((int)uniq.size() * 2 < st.nw)
+			sc -= 6;
+		if (sc > best) {
+			best = sc;
+			pick = st.text;
+		}
+	}
+	pick = trim(pick);
+	while (!pick.empty() && (pick.back() == '.' || pick.back() == ','))
+		pick.pop_back();
+	if (pick.size() >= 8) {
+		if ((unsigned char)pick[0] < 0x80)
+			pick[0] = (char)std::toupper((unsigned char)pick[0]);
+		return pick;
 	}
 	if (cat == "gaming")
 		return "Este momento no lo vi venir";
@@ -1648,7 +1844,8 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 	for (auto &k : pl.keep)
 		if (k.second - k.first < 0.9)
 			short_seg = true;
-	pl.td = (ed.transitions && pl.keep.size() > 1 && !short_seg) ? 0.30 : 0.0;
+	double tdur = ed.transition_style == "suave" ? 0.45 : ed.transition_style == "gaming" ? 0.25 : 0.30;
+	pl.td = (ed.transitions && pl.keep.size() > 1 && !short_seg) ? tdur : 0.0;
 	pl.total = 0;
 	for (size_t i = 0; i < pl.keep.size(); i++)
 		pl.total += pl.keep[i].second - pl.keep[i].first - (i + 1 < pl.keep.size() ? pl.td : 0);
@@ -1935,6 +2132,7 @@ static int engine_main(const std::vector<std::string> &args)
 	bool check = false;
 	int max_clips = 1;
 	double min_score = 0;
+	std::string notify;
 	EditOpts ed;
 	for (size_t i = 0; i < args.size(); i++) {
 		auto next = [&]() { return i + 1 < args.size() ? args[++i] : std::string(); };
@@ -1961,6 +2159,8 @@ static int engine_main(const std::vector<std::string> &args)
 			return download_model(next());
 		else if (a == "--model-size")
 			o.model_size = next();
+		else if (a == "--notify")
+			notify = next();
 		else if (a == "--min-score")
 			min_score = std::atof(next().c_str());
 		else if (a == "--max-clips")
@@ -2120,6 +2320,12 @@ static int engine_main(const std::vector<std::string> &args)
 		if (ci + 1 < max_clips) { // el audio se comparte; copiar el wav no es necesario (energía en memoria)
 		}
 	}
+#ifdef _WIN32
+	if (made && !notify.empty()) { // aviso sonoro: clip listo en la biblioteca
+		std::wstring w = utf8_path(notify).wstring();
+		PlaySoundW(w.c_str(), NULL, SND_FILENAME | SND_SYNC | SND_NODEFAULT);
+	}
+#endif
 	if (o.trigger == "continuo" && made) { // el original de 2 minutos ya no hace falta
 		std::error_code ec;
 		fs::remove(o.input, ec);

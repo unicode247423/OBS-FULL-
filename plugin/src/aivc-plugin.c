@@ -53,6 +53,10 @@ struct aivc {
 	obs_encoder_t *aenc;
 	char venc_id[64];
 	bool ring_active;
+	obs_view_t *view;      /* vista propia a la resolución del lienzo (máxima calidad) */
+	video_t *view_video;
+	bool full_res;
+	uint32_t ring_w, ring_h;
 
 	/* ajustes vigentes */
 	bool enabled;
@@ -80,6 +84,8 @@ struct aivc {
 	bool det_mic, det_desktop;
 	bool continuous;
 	int min_score;
+	bool notify_detect, notify_ready;
+	bool beeped;
 	volatile long trigger_pending; /* 1 = hay un disparo esperando post-roll */
 	uint64_t trigger_ns;
 	uint64_t last_save_ns;
@@ -185,6 +191,12 @@ static void launch_engine(const char *clip_path, const char *trigger)
 	struct dstr cmd = {0};
 	dstr_printf(&cmd, "\"%s\" --input \"%s\" --outdir \"%s\" --formats %s --category %s --lang %s --trigger %s --min-score %d",
 		    engine, clip_path, g->clip_dir, formats.array, g->category, g->language, trigger, g->min_score);
+	if (g->notify_ready) {
+		char *snd = obs_module_file("sounds/ready.wav");
+		if (snd)
+			dstr_catf(&cmd, " --notify \"%s\"", snd);
+		bfree(snd);
+	}
 	blog_aivc(LOG_INFO, "Lanzando motor: %s", cmd.array);
 
 #ifdef _WIN32
@@ -364,6 +376,14 @@ static void ring_stop(void)
 	obs_encoder_release(g->aenc);
 	g->venc = NULL;
 	g->aenc = NULL;
+	if (g->view) {
+		if (g->view_video)
+			obs_view_remove(g->view);
+		obs_view_set_source(g->view, 0, NULL);
+		obs_view_destroy(g->view);
+		g->view = NULL;
+		g->view_video = NULL;
+	}
 	g->ring_active = false;
 }
 
@@ -380,14 +400,45 @@ static bool ring_start(void)
 	}
 	strncpy(g->venc_id, vid, sizeof(g->venc_id) - 1);
 
+	/* resolución del búfer: lienzo completo (vista propia) o la salida de OBS */
+	struct obs_video_info ovi = {0};
+	obs_get_video_info(&ovi);
+	video_t *vsrc = obs_get_video();
+	g->ring_w = ovi.output_width;
+	g->ring_h = ovi.output_height;
+	if (g->full_res && (ovi.base_width != ovi.output_width || ovi.base_height != ovi.output_height)) {
+		struct obs_video_info vi = ovi;
+		vi.output_width = ovi.base_width;
+		vi.output_height = ovi.base_height;
+		g->view = obs_view_create();
+		obs_source_t *main = obs_get_output_source(0);
+		obs_view_set_source(g->view, 0, main);
+		obs_source_release(main);
+		g->view_video = obs_view_add2(g->view, &vi);
+		if (g->view_video) {
+			vsrc = g->view_video;
+			g->ring_w = vi.output_width;
+			g->ring_h = vi.output_height;
+		} else {
+			blog_aivc(LOG_WARNING, "No se pudo crear la vista a resolución completa; se usa la salida de OBS");
+		}
+	}
+	double mpx = (double)g->ring_w * g->ring_h / (1280.0 * 720.0);
+	int kbps = (int)(9000 * mpx);
+	if (kbps < 9000)
+		kbps = 9000;
+	if (kbps > 30000)
+		kbps = 30000;
+
 	obs_data_t *vs = obs_data_create();
 	if (strcmp(vid, "obs_x264") == 0) {
 		obs_data_set_string(vs, "rate_control", "CBR");
-		obs_data_set_int(vs, "bitrate", 8000);
+		obs_data_set_int(vs, "bitrate", kbps * 2 / 3);
 		obs_data_set_string(vs, "preset", "veryfast");
 	} else {
 		obs_data_set_string(vs, "rate_control", "CBR");
-		obs_data_set_int(vs, "bitrate", 12000);
+		obs_data_set_int(vs, "bitrate", kbps);
+		obs_data_set_string(vs, "preset2", "p5");
 	}
 	obs_data_set_int(vs, "keyint_sec", 2);
 	g->venc = obs_video_encoder_create(vid, "aivc_video", vs, NULL);
@@ -403,7 +454,7 @@ static bool ring_start(void)
 		ring_stop();
 		return false;
 	}
-	obs_encoder_set_video(g->venc, obs_get_video());
+	obs_encoder_set_video(g->venc, vsrc);
 	obs_encoder_set_audio(g->aenc, obs_get_audio());
 
 	os_mkdirs(g->clip_dir);
@@ -440,7 +491,8 @@ static bool ring_start(void)
 		ring_stop();
 		return false;
 	}
-	blog_aivc(LOG_INFO, "Búfer activo: %d s, codificador %s, carpeta %s", g->buffer_seconds, vid, g->clip_dir);
+	blog_aivc(LOG_INFO, "Búfer activo: %d s, %ux%u a %d kbps, codificador %s, carpeta %s", g->buffer_seconds, g->ring_w,
+		  g->ring_h, kbps, vid, g->clip_dir);
 	return true;
 }
 
@@ -618,8 +670,15 @@ static void tick_cb(void *param, float seconds)
 			save_clip("continuo");
 		}
 	}
-	if (!os_atomic_load_long(&g->trigger_pending))
+	if (!os_atomic_load_long(&g->trigger_pending)) {
+		g->beeped = false;
 		return;
+	}
+	if (!g->beeped) { /* aviso al instante de detectar: tiempo para reaccionar */
+		g->beeped = true;
+		if (g->notify_detect)
+			aivc_play_sound("detect.wav");
+	}
 	if (now - g->trigger_ns >= (uint64_t)g->postroll_s * 1000000000ULL) {
 		os_atomic_set_long(&g->trigger_pending, 0);
 		blog_aivc(LOG_INFO, "Momento detectado por audio; guardando clip");
@@ -646,6 +705,9 @@ static void read_settings(obs_data_t *s)
 	g->det_mic = obs_data_get_bool(s, "det_mic");
 	g->det_desktop = obs_data_get_bool(s, "det_desktop");
 	g->continuous = obs_data_get_bool(s, "continuous");
+	g->full_res = obs_data_get_bool(s, "full_res");
+	g->notify_detect = obs_data_get_bool(s, "notify_detect");
+	g->notify_ready = obs_data_get_bool(s, "notify_ready");
 	g->min_score = (int)obs_data_get_int(s, "min_score");
 	strncpy(g->detect_source, obs_data_get_string(s, "detect_source"), sizeof(g->detect_source) - 1);
 	g->sensitivity_db = obs_data_get_double(s, "sensitivity_db");
@@ -689,7 +751,10 @@ static void control_defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "det_mic", true);
 	obs_data_set_default_bool(s, "det_desktop", true);
 	obs_data_set_default_bool(s, "continuous", true);
-	obs_data_set_default_int(s, "min_score", 45);
+	obs_data_set_default_bool(s, "full_res", true);
+	obs_data_set_default_bool(s, "notify_detect", true);
+	obs_data_set_default_bool(s, "notify_ready", true);
+	obs_data_set_default_int(s, "min_score", 75);
 	obs_data_set_default_int(s, "buffer_seconds", 120);
 	obs_data_set_default_string(s, "clip_dir", dir);
 	obs_data_set_default_bool(s, "auto_detect", true);
@@ -714,12 +779,13 @@ static void apply_settings(obs_data_t *s, bool restart_ring)
 	strncpy(old_dir, g->clip_dir, sizeof(old_dir));
 	char old_src[256];
 	strncpy(old_src, g->detect_source, sizeof(old_src));
-	bool old_mic = g->det_mic, old_desk = g->det_desktop;
+	bool old_mic = g->det_mic, old_desk = g->det_desktop, old_full = g->full_res;
 
 	read_settings(s);
 	save_settings_file(s);
 
-	if (restart_ring || old_buf != g->buffer_seconds || old_en != g->enabled || strcmp(old_dir, g->clip_dir) != 0)
+	if (restart_ring || old_buf != g->buffer_seconds || old_en != g->enabled || strcmp(old_dir, g->clip_dir) != 0 ||
+	    old_full != g->full_res)
 		ring_start();
 	if (strcmp(old_src, g->detect_source) != 0 || old_mic != g->det_mic || old_desk != g->det_desktop ||
 	    (!g->det[0].weak && !g->det[1].weak))
@@ -780,6 +846,32 @@ static bool btn_open_folder(obs_properties_t *props, obs_property_t *p, void *da
 	return false;
 }
 
+static char quality_report[1024];
+
+void aivc_request_save(const char *trigger)
+{
+	if (g && g->ring_active)
+		save_clip(trigger);
+}
+
+static bool btn_cam(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	UNUSED_PARAMETER(data);
+	aivc_optimize_cameras(quality_report, sizeof(quality_report));
+	return true; /* refrescar para mostrar el informe */
+}
+
+static bool btn_mic(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	UNUSED_PARAMETER(data);
+	aivc_enhance_mic(quality_report, sizeof(quality_report));
+	return true;
+}
+
 static bool btn_youtube(obs_properties_t *props, obs_property_t *p, void *data)
 {
 	UNUSED_PARAMETER(props);
@@ -836,10 +928,19 @@ static obs_properties_t *control_properties(void *data)
 
 	obs_properties_t *buf = obs_properties_create();
 	obs_properties_add_bool(buf, "enabled", T("BufferEnabled"));
+	obs_properties_add_bool(buf, "full_res", T("FullRes"));
 	obs_properties_add_int_slider(buf, "buffer_seconds", T("BufferSeconds"), 30, 600, 10);
 	obs_properties_add_path(buf, "clip_dir", T("ClipFolder"), OBS_PATH_DIRECTORY, NULL, NULL);
 	obs_properties_add_button(buf, "btn_restart", T("RestartBuffer"), btn_restart);
 	obs_properties_add_group(props, "grp_buffer", T("Group.Buffer"), OBS_GROUP_NORMAL, buf);
+
+	obs_properties_t *q = obs_properties_create();
+	obs_properties_add_text(q, "q_help", T("Quality.Help"), OBS_TEXT_INFO);
+	obs_properties_add_button(q, "btn_cam", T("Quality.Cam"), btn_cam);
+	obs_properties_add_button(q, "btn_mic", T("Quality.Mic"), btn_mic);
+	if (*quality_report)
+		obs_properties_add_text(q, "q_report", quality_report, OBS_TEXT_INFO);
+	obs_properties_add_group(props, "grp_quality", T("Group.Quality"), OBS_GROUP_NORMAL, q);
 
 	obs_properties_t *cap = obs_properties_create();
 	obs_properties_add_bool(cap, "hide_obs", T("HideObs"));
@@ -849,6 +950,8 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_group(props, "grp_capture", T("Group.Capture"), OBS_GROUP_NORMAL, cap);
 
 	obs_properties_t *det = obs_properties_create();
+	obs_properties_add_bool(det, "notify_detect", T("NotifyDetect"));
+	obs_properties_add_bool(det, "notify_ready", T("NotifyReady"));
 	obs_properties_add_bool(det, "continuous", T("Continuous"));
 	obs_properties_add_int_slider(det, "min_score", T("MinScore"), 0, 90, 5);
 	obs_properties_add_bool(det, "auto_detect", T("AutoDetect"));

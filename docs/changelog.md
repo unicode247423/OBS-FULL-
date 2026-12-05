@@ -43,3 +43,17 @@
 - Probado en el PC: con Alofoke de fondo, la captura continua creó sola un clip (113 palabras transcritas, puntuación 90,
   webcam detectada → cámara arriba + vídeo) y borró el original. Cámara redonda del motor probada en laboratorio;
   filtro de cámara redonda en OBS sin probar visualmente.
+
+## 0.2.3 / 0.2.4 — 2026-12-05
+- Sin cámara duplicada: en "cámara arriba + vídeo" y "cámara redonda" se difumina la webcam original dentro del contenido.
+- Calidad: búfer a la resolución del lienzo (vista propia, bitrate según resolución); render NVENC p6/hq CQ 19 con AQ
+  espacial; Lanczos + CAS + hqdn3d en cámaras ampliadas; audio AAC 256 kbps; voz mejorada (paso alto, afftdn, compresor).
+- 7 estilos de subtítulos con fuentes OFL/Apache incluidas (Montserrat, Luckiest Guy, Bebas Neue, Anton, Poppins...),
+  3 estilos de transición, barra de progreso, entrada con golpe de zoom, efecto "riser" antes del pico.
+- Títulos cortos: la frase completa más llamativa cerca del pico (3–7 palabras).
+- OBS: filtro "Cámara HD" (CAS), botones "Optimizar cámaras" y "Mejorar micrófono" (RNNoise, puerta, compresor, limitador).
+- Avisos sonoros: al detectar un momento (plugin) y cuando el clip está listo (motor).
+- Filtro "Control por gestos": 4 zonas mágicas en la cámara → zoom, sacudida, destello, súper impacto, guardar clip,
+  escena siguiente/anterior.
+- Probado en el PC: búfer 1920x1080 a 20 Mbps; clips continuos con títulos cortos y NVENC; re-producción con las
+  fuentes nuevas. Sin probar visualmente: filtros Cámara HD, cámara redonda, gestos y botones de optimización.
