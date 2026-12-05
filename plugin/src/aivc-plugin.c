@@ -407,22 +407,49 @@ static void detect_detach(void)
 	}
 }
 
+/* Si no se eligió fuente, se usa el primer micrófono (captura de entrada de audio) */
+static bool find_first_mic(void *param, obs_source_t *src)
+{
+	obs_source_t **out = param;
+	const char *id = obs_source_get_unversioned_id(src);
+	if (id && (strcmp(id, "wasapi_input_capture") == 0 || strcmp(id, "pulse_input_capture") == 0 ||
+		   strcmp(id, "coreaudio_input_capture") == 0)) {
+		*out = obs_source_get_ref(src);
+		return false;
+	}
+	return true;
+}
+
 static void detect_attach(void)
 {
 	detect_detach();
-	if (!*g->detect_source)
-		return;
-	obs_source_t *src = obs_get_source_by_name(g->detect_source);
+	obs_source_t *src = NULL;
+	if (*g->detect_source) {
+		src = obs_get_source_by_name(g->detect_source);
+	} else {
+		/* las fuentes de audio globales (Mic/Aux) están en los canales de salida */
+		for (uint32_t ch = 1; ch < 7 && !src; ch++) {
+			obs_source_t *s = obs_get_output_source(ch);
+			if (s) {
+				obs_source_t *tmp = NULL;
+				find_first_mic(&tmp, s);
+				src = tmp;
+				obs_source_release(s);
+			}
+		}
+		if (!src)
+			obs_enum_sources(find_first_mic, &src);
+	}
 	if (!src) {
-		blog_aivc(LOG_WARNING, "Fuente de detección '%s' no encontrada", g->detect_source);
+		blog_aivc(LOG_WARNING, "Fuente de detección '%s' no encontrada", *g->detect_source ? g->detect_source : "(micrófono automático)");
 		return;
 	}
 	g->baseline_db = -45.0;
 	g->short_db = -60.0;
 	obs_source_add_audio_capture_callback(src, audio_capture_cb, NULL);
 	g->det_weak = obs_source_get_weak_source(src);
+	blog_aivc(LOG_INFO, "Detección por audio en '%s' (sensibilidad +%.0f dB)", obs_source_get_name(src), g->sensitivity_db);
 	obs_source_release(src);
-	blog_aivc(LOG_INFO, "Detección por audio en '%s' (sensibilidad +%.0f dB)", g->detect_source, g->sensitivity_db);
 }
 
 static void tick_cb(void *param, float seconds)
@@ -494,7 +521,7 @@ static void control_defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "enabled", true);
 	obs_data_set_default_int(s, "buffer_seconds", 120);
 	obs_data_set_default_string(s, "clip_dir", dir);
-	obs_data_set_default_bool(s, "auto_detect", false);
+	obs_data_set_default_bool(s, "auto_detect", true);
 	obs_data_set_default_string(s, "detect_source", "");
 	obs_data_set_default_double(s, "sensitivity_db", 14.0);
 	obs_data_set_default_int(s, "cooldown_s", 60);
@@ -620,7 +647,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_bool(det, "auto_detect", T("AutoDetect"));
 	obs_property_t *list = obs_properties_add_list(det, "detect_source", T("DetectSource"), OBS_COMBO_TYPE_LIST,
 						       OBS_COMBO_FORMAT_STRING);
-	obs_property_list_add_string(list, T("None"), "");
+	obs_property_list_add_string(list, T("AutoMic"), "");
 	obs_enum_sources(add_audio_source, list);
 	obs_properties_add_float_slider(det, "sensitivity_db", T("Sensitivity"), 6.0, 30.0, 1.0);
 	obs_properties_add_int_slider(det, "cooldown_s", T("Cooldown"), 10, 600, 5);
