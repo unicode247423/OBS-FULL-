@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "json.hpp"
+#include "facedetectcnn.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -38,7 +39,7 @@
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
-static const char *ENGINE_VERSION = "0.1.0";
+static const char *ENGINE_VERSION = "0.2.0";
 
 // ---------------------------------------------------------------------------
 // Utilidades de texto y rutas
@@ -503,16 +504,18 @@ static std::vector<std::pair<double, double>> keep_segments(const std::vector<do
 	return keep;
 }
 
-// Convierte un tiempo del clip original al tiempo del clip editado
-static double map_time(double t, const std::vector<std::pair<double, double>> &keep, bool &inside)
+// Convierte un tiempo del clip original al tiempo del clip editado.
+// td = duración de las transiciones entre segmentos (se solapan td segundos).
+static double map_time(double t, const std::vector<std::pair<double, double>> &keep, bool &inside, double td = 0)
 {
 	double acc = 0;
-	for (auto &k : keep) {
+	for (size_t i = 0; i < keep.size(); i++) {
+		auto &k = keep[i];
 		if (t >= k.first && t <= k.second) {
 			inside = true;
 			return acc + (t - k.first);
 		}
-		acc += k.second - k.first;
+		acc += k.second - k.first - (i + 1 < keep.size() ? td : 0);
 	}
 	inside = false;
 	return acc;
@@ -544,34 +547,122 @@ static std::string ass_escape(std::string s)
 	return out;
 }
 
+// Ajustes de edición automática (se guardan en meta.json → "edit" y el panel los cambia)
+struct EditOpts {
+	std::string layout = "auto"; // auto | blur | face | split | center
+	bool zoom = true;            // zoom de impacto en los picos + empuje lento
+	bool shake = true;           // sacudida de cámara en el pico principal
+	bool transitions = true;     // transiciones entre cortes
+	bool sfx = true;             // efectos de sonido (whoosh, impacto)
+	bool hook = true;            // texto gancho los primeros segundos
+	bool captions = true;        // subtítulos palabra a palabra
+	std::string caption_style = "amarillo"; // amarillo | verde | caja
+	bool trim_silence = true;
+	bool loudnorm = true;        // volumen estándar para redes (-14 LUFS)
+	double start = -1, end = -1; // recorte manual (tiempo del clip original)
+	std::string hook_text;       // vacío = título automático
+
+	json to_json() const
+	{
+		return {{"layout", layout},       {"zoom", zoom},         {"shake", shake},
+			{"transitions", transitions}, {"sfx", sfx},         {"hook", hook},
+			{"captions", captions},   {"caption_style", caption_style}, {"trim_silence", trim_silence},
+			{"loudnorm", loudnorm},   {"start", start},       {"end", end},
+			{"hook_text", hook_text}};
+	}
+	void from_json(const json &j)
+	{
+		if (!j.is_object())
+			return;
+		layout = j.value("layout", layout);
+		zoom = j.value("zoom", zoom);
+		shake = j.value("shake", shake);
+		transitions = j.value("transitions", transitions);
+		sfx = j.value("sfx", sfx);
+		hook = j.value("hook", hook);
+		captions = j.value("captions", captions);
+		caption_style = j.value("caption_style", caption_style);
+		trim_silence = j.value("trim_silence", trim_silence);
+		loudnorm = j.value("loudnorm", loudnorm);
+		start = j.value("start", start);
+		end = j.value("end", end);
+		hook_text = j.value("hook_text", hook_text);
+	}
+};
+
+// Mayúsculas con soporte para letras latinas en UTF-8 (á é í ó ú ñ ü ç ...)
+static std::string upper_ascii(std::string t)
+{
+	for (size_t i = 0; i < t.size(); i++) {
+		unsigned char c = (unsigned char)t[i];
+		if (c == 0xC3 && i + 1 < t.size()) {
+			unsigned char d = (unsigned char)t[i + 1];
+			if (d >= 0xA0 && d <= 0xBE && d != 0xB7)
+				t[i + 1] = (char)(d - 0x20);
+			i++;
+		} else if (c < 0x80)
+			t[i] = (char)std::toupper(c);
+	}
+	return t;
+}
+
+// Escribe subtítulos y texto gancho. Devuelve true si escribió algo.
 static bool write_ass(const fs::path &file, const std::vector<Word> &words,
-		      const std::vector<std::pair<double, double>> &keep, int w, int h)
+		      const std::vector<std::pair<double, double>> &keep, int w, int h, const EditOpts &ed,
+		      const std::string &hook, const std::string &layout, double td)
 {
 	std::vector<Word> mapped;
-	for (auto &wd : words) {
-		bool in1 = false, in2 = false;
-		double a = map_time(wd.start, keep, in1), b = map_time(wd.end, keep, in2);
-		if (!in1 && !in2)
-			continue;
-		mapped.push_back({a, std::max(b, a + 0.08), wd.text});
-	}
-	if (mapped.empty())
+	if (ed.captions)
+		for (auto &wd : words) {
+			bool in1 = false, in2 = false;
+			double a = map_time(wd.start, keep, in1, td), b = map_time(wd.end, keep, in2, td);
+			if (!in1 && !in2)
+				continue;
+			mapped.push_back({a, std::max(b, a + 0.08), wd.text});
+		}
+	bool want_hook = ed.hook && !hook.empty();
+	if (mapped.empty() && !want_hook)
 		return false;
 
-	int font = (int)(h * (w < h ? 0.045 : 0.06));
-	int marginv = (int)(h * (w < h ? 0.22 : 0.08));
+	bool vertical = w < h;
+	int font = (int)(h * (vertical ? 0.045 : 0.06));
+	int align = 2, marginv = (int)(h * (vertical ? 0.22 : 0.08));
+	if (layout == "split") { // justo debajo de la cámara
+		align = 8;
+		marginv = h / 3 + (int)(h * 0.02);
+	}
+	std::string hi = "&H00E1FF&"; // BGR: amarillo
+	int border = 1;
+	std::string back = "&H64000000";
+	if (ed.caption_style == "verde")
+		hi = "&H3CFF3C&";
+	else if (ed.caption_style == "caja") {
+		hi = "&H00E1FF&";
+		border = 3;
+		back = "&HA0000000";
+	}
+	int hook_font = (int)(h * (vertical ? 0.042 : 0.055));
+	int hook_mv = layout == "split" ? h / 3 + (int)(h * 0.10) : (int)(h * (vertical ? 0.10 : 0.06));
+
 	std::ofstream f(file, std::ios::binary);
 	f << "[Script Info]\nScriptType: v4.00+\nPlayResX: " << w << "\nPlayResY: " << h
 	  << "\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
 	  << "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
 	     "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
 	     "MarginL, MarginR, MarginV, Encoding\n"
-	  << "Style: Clip,Arial Black," << font
-	  << ",&H00FFFFFF,&H0000E1FF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1," << std::max(4, font / 12)
-	  << ",2,2,60,60," << marginv << ",1\n\n[Events]\n"
+	  << "Style: Clip,Arial Black," << font << ",&H00FFFFFF,&H0000E1FF," << (border == 3 ? "&HA0000000" : "&H00000000")
+	  << "," << back << ",1,0,0,0,100,100,0,0," << border << "," << std::max(4, font / 12) << ",2," << align
+	  << ",60,60," << marginv << ",1\n"
+	  << "Style: Hook,Arial Black," << hook_font
+	  << ",&H00FFFFFF,&H0000E1FF,&H00141414,&H00000000,1,0,0,0,100,100,0,0,3," << std::max(8, hook_font / 4)
+	  << ",0,8,80,80," << hook_mv << ",1\n\n[Events]\n"
 	  << "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
 
-	// grupos de hasta 3 palabras / 20 caracteres
+	if (want_hook)
+		f << "Dialogue: 1,0:00:00.00," << ass_time(3.2)
+		  << ",Hook,,0,0,0,,{\\fad(120,250)\\fscx80\\fscy80\\t(0,180,\\fscx108\\fscy108)\\t(180,320,\\fscx100\\fscy100)}"
+		  << ass_escape(upper_ascii(hook)) << "\n";
+
 	size_t i = 0;
 	while (i < mapped.size()) {
 		size_t j = i;
@@ -587,13 +678,11 @@ static bool write_ass(const fs::path &file, const std::vector<Word> &words,
 		for (size_t k = i; k < j; k++) {
 			double a = mapped[k].start;
 			double b = (k + 1 < j) ? mapped[k + 1].start : mapped[k].end + 0.15;
-			std::string line;
+			std::string line = k == i ? "{\\fscx90\\fscy90\\t(0,90,\\fscx100\\fscy100)}" : "";
 			for (size_t q = i; q < j; q++) {
-				std::string t = ass_escape(mapped[q].text);
-				std::transform(t.begin(), t.end(), t.begin(),
-					       [](unsigned char c) { return (char)std::toupper(c); });
+				std::string t = upper_ascii(ass_escape(mapped[q].text));
 				if (q == k)
-					line += "{\\c&H00E1FF&\\fscx110\\fscy110}" + t + "{\\c&HFFFFFF&\\fscx100\\fscy100}";
+					line += "{\\c" + hi + "\\fscx112\\fscy112}" + t + "{\\c&HFFFFFF&\\fscx100\\fscy100}";
 				else
 					line += t;
 				if (q + 1 < j)
@@ -750,50 +839,469 @@ static double probe_duration(const Tools &t, const fs::path &in, const fs::path 
 	}
 }
 
-static std::string seg_filter(const std::vector<std::pair<double, double>> &keep)
+// ---------------------------------------------------------------------------
+// Seguimiento de rostro (libfacedetection, BSD-3, CPU) y decisión de encuadre
+// ---------------------------------------------------------------------------
+
+struct FaceSample {
+	double t = 0;            // tiempo del clip original
+	bool found = false;
+	double cx = 0, cy = 0;   // centro normalizado 0..1
+	double fw = 0, fh = 0;   // tamaño normalizado
+};
+
+struct FaceTrack {
+	std::string layout = "blur"; // blur | face | split
+	std::vector<FaceSample> samples;
+	double cam_x = 0, cam_y = 0, cam_w = 0, cam_h = 0; // caja de la webcam (normalizada) para split
+	double found_ratio = 0;
+	std::string reason;
+};
+
+static double median_of(std::vector<double> v)
 {
-	std::ostringstream f;
-	f << std::fixed << std::setprecision(3);
-	for (size_t i = 0; i < keep.size(); i++) {
-		f << "[0:v]trim=start=" << keep[i].first << ":end=" << keep[i].second << ",setpts=PTS-STARTPTS[v" << i
-		  << "];";
-		f << "[0:a]atrim=start=" << keep[i].first << ":end=" << keep[i].second << ",asetpts=PTS-STARTPTS[a"
-		  << i << "];";
-	}
-	for (size_t i = 0; i < keep.size(); i++)
-		f << "[v" << i << "][a" << i << "]";
-	f << "concat=n=" << keep.size() << ":v=1:a=1[vc][ac];";
-	return f.str();
+	if (v.empty())
+		return 0;
+	std::sort(v.begin(), v.end());
+	return v[v.size() / 2];
 }
+
+static FaceTrack analyze_faces(const fs::path &ffmpeg, const fs::path &in, double a, double b, int sw, int sh,
+			       const fs::path &work)
+{
+	FaceTrack tr;
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+	if (!__builtin_cpu_supports("avx2")) {
+		tr.reason = "CPU sin AVX2: seguimiento de rostro desactivado";
+		return tr;
+	}
+#endif
+	const int AW = 640;
+	int ah = (int)std::lround(AW * (double)sh / std::max(1, sw) / 2.0) * 2;
+	const double FPS = 3.0;
+	fs::path raw = work / "faces.raw";
+	std::ostringstream ss, dd, vf;
+	ss << std::fixed << std::setprecision(3) << a;
+	dd << std::fixed << std::setprecision(3) << (b - a);
+	vf << "fps=" << FPS << ",scale=" << AW << ":" << ah;
+	if (run(ffmpeg, {"-y", "-hide_banner", "-loglevel", "error", "-ss", ss.str(), "-t", dd.str(), "-i", path_utf8(in),
+			 "-an", "-vf", vf.str(), "-pix_fmt", "bgr24", "-f", "rawvideo", path_utf8(raw)},
+		{}, work / "ffmpeg_faces.log") != 0) {
+		tr.reason = "no se pudieron extraer fotogramas";
+		return tr;
+	}
+	std::string data = read_file(raw);
+	std::error_code ec;
+	fs::remove(raw, ec);
+	size_t fsz = (size_t)AW * ah * 3;
+	size_t nframes = fsz ? data.size() / fsz : 0;
+	std::vector<unsigned char> buf(FACEDETECTION_RESULT_BUFFER_SIZE);
+	std::vector<double> ws, cxs, cys;
+	for (size_t i = 0; i < nframes; i++) {
+		FaceSample fsmp;
+		fsmp.t = a + i / FPS;
+		int *res = facedetect_cnn(buf.data(), (unsigned char *)data.data() + i * fsz, AW, ah, AW * 3);
+		int n = res ? *res : 0;
+		double best = 0;
+		for (int k = 0; k < n; k++) {
+			short *p = ((short *)(res + 1)) + FACEDETECTION_RESULT_STRIDE_SHORTS * k;
+			int conf = p[0], x = p[1], y = p[2], w = p[3], h = p[4];
+			if (conf < 70 || w < 8)
+				continue;
+			double score = (double)w * h * conf;
+			if (score > best) {
+				best = score;
+				fsmp.found = true;
+				fsmp.cx = (x + w / 2.0) / AW;
+				fsmp.cy = (y + h / 2.0) / ah;
+				fsmp.fw = (double)w / AW;
+				fsmp.fh = (double)h / ah;
+			}
+		}
+		if (fsmp.found) {
+			ws.push_back(fsmp.fw);
+			cxs.push_back(fsmp.cx);
+			cys.push_back(fsmp.cy);
+		}
+		tr.samples.push_back(fsmp);
+	}
+	if (tr.samples.empty()) {
+		tr.reason = "sin fotogramas";
+		return tr;
+	}
+	tr.found_ratio = (double)ws.size() / tr.samples.size();
+	if (tr.found_ratio < 0.35) {
+		tr.layout = "blur";
+		tr.reason = "no hay un rostro estable";
+		return tr;
+	}
+	double mw = median_of(ws), mcx = median_of(cxs), mcy = median_of(cys);
+	double dev = 0;
+	for (double c : cxs)
+		dev += std::fabs(c - mcx);
+	dev /= cxs.size();
+	if (mw < 0.13 && dev < 0.04) {
+		// rostro pequeño y quieto: webcam superpuesta sobre el juego → pantalla dividida
+		tr.layout = "split";
+		double faceh = median_of([&] {
+			std::vector<double> v;
+			for (auto &s : tr.samples)
+				if (s.found)
+					v.push_back(s.fh);
+			return v;
+		}());
+		double aspect_src = (double)sw / sh;
+		double cw = std::min(0.45, mw * 3.4);                 // ancho normalizado
+		double ch = cw * aspect_src / (1080.0 / 640.0);         // alto normalizado para 1080x640
+		ch = std::max(ch, faceh * 2.2);
+		cw = ch * (1080.0 / 640.0) / aspect_src;
+		tr.cam_w = std::min(cw, 1.0);
+		tr.cam_h = std::min(ch, 1.0);
+		tr.cam_x = std::clamp(mcx - tr.cam_w / 2, 0.0, 1.0 - tr.cam_w);
+		tr.cam_y = std::clamp(mcy - tr.cam_h * 0.42, 0.0, 1.0 - tr.cam_h);
+		tr.reason = "webcam detectada sobre la pantalla";
+	} else {
+		tr.layout = "face";
+		tr.reason = "rostro principal en cámara";
+	}
+	return tr;
+}
+
+// Trayectoria suave de la cámara virtual (centro x normalizado) con zona muerta
+static std::vector<double> smooth_track(const FaceTrack &tr)
+{
+	std::vector<double> x(tr.samples.size(), 0.5);
+	double last = 0.5;
+	bool any = false;
+	for (auto &s : tr.samples)
+		if (s.found) {
+			last = s.cx;
+			any = true;
+			break;
+		}
+	for (size_t i = 0; i < tr.samples.size(); i++) {
+		if (tr.samples[i].found)
+			last = tr.samples[i].cx;
+		x[i] = any ? last : 0.5;
+	}
+	// zona muerta: la cámara solo se mueve si el rostro se aleja > 6 % del ancho
+	double cur = x.empty() ? 0.5 : x[0];
+	for (auto &v : x) {
+		if (v - cur > 0.06)
+			cur = v - 0.06;
+		else if (cur - v > 0.06)
+			cur = v + 0.06;
+		v = cur;
+	}
+	// suavizado de fase cero (EMA ida y vuelta)
+	for (int pass = 0; pass < 2; pass++) {
+		for (size_t i = 1; i < x.size(); i++)
+			x[i] = x[i - 1] + 0.35 * (x[i] - x[i - 1]);
+		for (size_t i = x.size(); i-- > 1;)
+			x[i - 1] = x[i] + 0.35 * (x[i - 1] - x[i]);
+	}
+	return x;
+}
+
+// ---------------------------------------------------------------------------
+// Efectos de sonido sintetizados (propios, sin licencias de terceros)
+// ---------------------------------------------------------------------------
+
+static void write_wav(const fs::path &p, const std::vector<float> &s, int rate)
+{
+	std::ofstream f(p, std::ios::binary);
+	auto u32 = [&](uint32_t v) { f.write((const char *)&v, 4); };
+	auto u16 = [&](uint16_t v) { f.write((const char *)&v, 2); };
+	f.write("RIFF", 4);
+	u32(36 + (uint32_t)s.size() * 2);
+	f.write("WAVEfmt ", 8);
+	u32(16);
+	u16(1);
+	u16(1);
+	u32(rate);
+	u32(rate * 2);
+	u16(2);
+	u16(16);
+	f.write("data", 4);
+	u32((uint32_t)s.size() * 2);
+	for (float v : s) {
+		int16_t q = (int16_t)std::clamp(v * 32767.0f, -32767.0f, 32767.0f);
+		f.write((const char *)&q, 2);
+	}
+}
+
+static fs::path ensure_sfx(const fs::path &dir)
+{
+	fs::create_directories(dir);
+	const int R = 48000;
+	const double PI = 3.14159265358979;
+	uint32_t seed = 12345;
+	auto rnd = [&]() {
+		seed = seed * 1664525u + 1013904223u;
+		return ((seed >> 8) & 0xFFFF) / 32768.0 - 1.0;
+	};
+	if (!fs::exists(dir / "whoosh.wav")) { // ruido filtrado con barrido
+		int n = (int)(0.5 * R);
+		std::vector<float> s(n);
+		double lp = 0, lp2 = 0;
+		for (int i = 0; i < n; i++) {
+			double t = (double)i / n;
+			double env = std::sin(PI * std::pow(t, 0.7));
+			double cut = 0.02 + 0.25 * std::sin(PI * t);
+			lp += cut * (rnd() - lp);
+			lp2 += cut * (lp - lp2);
+			s[i] = (float)(lp2 * env * 2.2);
+		}
+		write_wav(dir / "whoosh.wav", s, R);
+	}
+	if (!fs::exists(dir / "impact.wav")) { // golpe grave con caída de tono
+		int n = (int)(0.9 * R);
+		std::vector<float> s(n);
+		double ph = 0;
+		for (int i = 0; i < n; i++) {
+			double t = (double)i / R;
+			double f0 = 38 + 60 * std::exp(-t * 9);
+			ph += 2 * PI * f0 / R;
+			double body = std::sin(ph) * std::exp(-t * 4.5);
+			double click = rnd() * std::exp(-t * 60) * 0.5;
+			s[i] = (float)std::tanh((body + click) * 1.6) * 0.85f;
+		}
+		write_wav(dir / "impact.wav", s, R);
+	}
+	if (!fs::exists(dir / "pop.wav")) {
+		int n = (int)(0.14 * R);
+		std::vector<float> s(n);
+		double ph = 0;
+		for (int i = 0; i < n; i++) {
+			double t = (double)i / R;
+			ph += 2 * PI * (950 - 2500 * t) / R;
+			s[i] = (float)(std::sin(ph) * std::exp(-t * 32) * 0.6);
+		}
+		write_wav(dir / "pop.wav", s, R);
+	}
+	return dir;
+}
+
+// ---------------------------------------------------------------------------
+// Render con edición automática
+// ---------------------------------------------------------------------------
 
 static std::vector<std::string> g_encoders_tried;
 
+static std::string fx3(double v)
+{
+	std::ostringstream o;
+	o << std::fixed << std::setprecision(3) << v;
+	return o.str();
+}
+
+static int even(double v)
+{
+	return std::max(2, (int)std::lround(v / 2.0) * 2);
+}
+
+struct RenderPlan {
+	std::vector<std::pair<double, double>> keep;
+	double td = 0;                 // duración de transición
+	std::vector<double> punches;   // tiempos (editados) para zoom/sonido de impacto
+	double main_peak = -1;         // tiempo editado del pico principal
+	double total = 0;              // duración final
+	FaceTrack faces;
+	std::vector<double> track_x;   // trayectoria suavizada
+};
+
+static const char *TRANSITIONS[] = {"smoothleft", "zoomin", "fadewhite", "slideup", "circleopen", "smoothright"};
+
 static bool render_format(const Tools &t, const fs::path &in, const fs::path &dir, const std::string &fmt,
-			  const std::vector<std::pair<double, double>> &keep, bool has_subs, std::string &out_name)
+			  const RenderPlan &pl, const EditOpts &ed, bool has_subs, int sw, int sh, const fs::path &sfx_dir,
+			  std::string &out_name, std::string &layout_used)
 {
 	int W = 1080, H = 1920;
-	if (fmt == "1x1") {
-		W = 1080;
-		H = 1080;
-	} else if (fmt == "16x9") {
-		W = 1920;
-		H = 1080;
-	}
+	if (fmt == "1x1")
+		W = H = 1080;
+	else if (fmt == "16x9")
+		W = 1920, H = 1080;
+	const auto &keep = pl.keep;
+	double td = pl.td;
 	std::ostringstream fc;
-	fc << seg_filter(keep);
-	if (fmt == "16x9") {
+
+	// 1) segmentos
+	for (size_t i = 0; i < keep.size(); i++) {
+		fc << "[0:v]trim=start=" << fx3(keep[i].first) << ":end=" << fx3(keep[i].second)
+		   << ",setpts=PTS-STARTPTS,fps=30,format=yuv420p[v" << i << "];";
+		fc << "[0:a]atrim=start=" << fx3(keep[i].first) << ":end=" << fx3(keep[i].second)
+		   << ",asetpts=PTS-STARTPTS,aresample=48000[a" << i << "];";
+	}
+	if (keep.size() == 1) {
+		fc << "[v0]null[vc];[a0]anull[ac];";
+	} else if (td > 0) {
+		double off = 0;
+		std::string pv = "v0", pa = "a0";
+		for (size_t i = 1; i < keep.size(); i++) {
+			off += keep[i - 1].second - keep[i - 1].first - td;
+			std::string nv = i + 1 == keep.size() ? "vc" : "xv" + std::to_string(i);
+			std::string na = i + 1 == keep.size() ? "ac" : "xa" + std::to_string(i);
+			fc << "[" << pv << "][v" << i << "]xfade=transition=" << TRANSITIONS[(i - 1) % 6]
+			   << ":duration=" << fx3(td) << ":offset=" << fx3(off) << "[" << nv << "];";
+			fc << "[" << pa << "][a" << i << "]acrossfade=d=" << fx3(td) << "[" << na << "];";
+			pv = nv;
+			pa = na;
+		}
+	} else {
+		for (size_t i = 0; i < keep.size(); i++)
+			fc << "[v" << i << "][a" << i << "]";
+		fc << "concat=n=" << keep.size() << ":v=1:a=1[vc][ac];";
+	}
+
+	// 2) encuadre
+	std::string layout = ed.layout;
+	if (layout == "auto")
+		layout = pl.faces.layout;
+	if (fmt == "16x9")
+		layout = "wide";
+	if (layout == "split" && (fmt != "9x16" || pl.faces.cam_w <= 0))
+		layout = "blur"; // la webcam es pequeña: en 1:1 se muestra la pantalla completa
+	if (layout == "face" && pl.track_x.empty())
+		layout = "center";
+	layout_used = layout;
+
+	if (layout == "wide") {
 		fc << "[vc]scale=" << W << ":" << H << ":force_original_aspect_ratio=decrease,pad=" << W << ":" << H
 		   << ":(ow-iw)/2:(oh-ih)/2,setsar=1[vv];";
-	} else {
+	} else if (layout == "face" || layout == "center") {
+		int cw = std::min(sw, even((double)sh * W / H));
+		int x0 = (sw - cw) / 2;
+		if (layout == "face") {
+			// comandos en tiempo editado: interpolación lineal entre muestras
+			std::ofstream cmd(dir / ("facecmd_" + fmt + ".txt"), std::ios::binary);
+			std::vector<std::pair<double, double>> pts; // (t editado, x en píxeles)
+			for (size_t i = 0; i < pl.faces.samples.size(); i++) {
+				bool inside = false;
+				double te = map_time(pl.faces.samples[i].t, keep, inside, td);
+				if (!inside)
+					continue;
+				double px = std::clamp(pl.track_x[i] * sw - cw / 2.0, 0.0, (double)(sw - cw));
+				if (!pts.empty() && te <= pts.back().first)
+					continue;
+				pts.push_back({te, px});
+			}
+			if (!pts.empty())
+				x0 = (int)pts[0].second;
+			for (size_t i = 0; i + 1 < pts.size(); i++) {
+				double t0 = pts[i].first, t1 = pts[i + 1].first;
+				double a0 = pts[i].second, a1 = pts[i + 1].second;
+				cmd << fx3(t0) << " crop@fc x '" << fx3(a0) << "+(" << fx3(a1 - a0) << ")*(t-" << fx3(t0)
+				    << ")/" << fx3(std::max(0.01, t1 - t0)) << "';\n";
+			}
+			if (pts.size() >= 2)
+				cmd << fx3(pts.back().first) << " crop@fc x '" << fx3(pts.back().second) << "';\n";
+			cmd.close();
+			fc << "[vc]sendcmd=f=facecmd_" << fmt << ".txt,crop@fc=" << cw << ":" << sh << ":" << x0
+			   << ":0,scale=" << W << ":" << H << ":flags=lanczos,setsar=1[vv];";
+		} else {
+			fc << "[vc]crop=" << cw << ":" << sh << ":" << x0 << ":0,scale=" << W << ":" << H
+			   << ":flags=lanczos,setsar=1[vv];";
+		}
+	} else if (layout == "split") {
+		int top_h = H / 3, bot_h = H - top_h;
+		int cx = even(pl.faces.cam_x * sw), cy = even(pl.faces.cam_y * sh);
+		int cw = std::min(sw - cx, even(pl.faces.cam_w * sw)), ch = std::min(sh - cy, even(pl.faces.cam_h * sh));
+		int gw = std::min(sw, even((double)sh * W / bot_h));
+		int gx = (sw - gw) / 2;
+		fc << "[vc]split[c1][c2];[c1]crop=" << cw << ":" << ch << ":" << cx << ":" << cy << ",scale=" << W << ":"
+		   << top_h << ":force_original_aspect_ratio=increase,crop=" << W << ":" << top_h
+		   << ",setsar=1[top];[c2]crop=" << gw << ":" << sh << ":" << gx << ":0,scale=" << W << ":" << bot_h
+		   << ":flags=lanczos,setsar=1[bot];[top][bot]vstack,drawbox=x=0:y=" << top_h - 3 << ":w=" << W
+		   << ":h=6:color=white@0.9:t=fill[vv];";
+	} else { // blur
 		fc << "[vc]split[bg][fg];[bg]scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop="
 		   << W << ":" << H << ",boxblur=24:2,eq=brightness=-0.08[bgb];[fg]scale=" << W
 		   << ":-2:flags=lanczos[fgs];[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1[vv];";
 	}
+
+	// 3) movimiento de cámara: empuje lento + zoom de impacto + sacudida
+	std::string cur = "vv";
+	if (ed.zoom || ed.shake) {
+		std::ostringstream z, sx;
+		z << "1.0";
+		if (ed.zoom) {
+			z << "+0.05*it/" << fx3(std::max(1.0, pl.total));
+			for (double p : pl.punches)
+				z << "+0.13*exp(-(it-" << fx3(p) << ")*(it-" << fx3(p) << ")/0.09)";
+		}
+		sx << "0";
+		if (ed.shake && pl.main_peak >= 0) {
+			z << "+0.03";
+			sx << "+" << (int)(W * 0.012) << "*sin(it*57)*exp(-(it-" << fx3(pl.main_peak) << ")*(it-"
+			   << fx3(pl.main_peak) << ")/0.05)";
+		}
+		fc << "[vv]zoompan=z='" << z.str() << "':x='iw/2-(iw/zoom/2)+" << sx.str()
+		   << "':y='ih/2-(ih/zoom/2)':d=1:s=" << W << "x" << H << ":fps=30[vz];";
+		cur = "vz";
+	}
 	std::string subs = "subs_" + fmt + ".ass";
 	if (has_subs)
-		fc << "[vv]subtitles=" << subs << "[vout]";
+		fc << "[" << cur << "]subtitles=" << subs << ",format=yuv420p[vout];";
 	else
-		fc << "[vv]null[vout]";
+		fc << "[" << cur << "]format=yuv420p[vout];";
+
+	// 4) audio: volumen estándar + efectos
+	std::vector<std::string> extra_inputs;
+	std::string acur = "ac";
+	if (ed.loudnorm) {
+		fc << "[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[an];";
+		acur = "an";
+	}
+	struct Ev {
+		double t;
+		std::string file;
+		double vol;
+	};
+	std::vector<Ev> evs;
+	if (ed.sfx) {
+		if (keep.size() > 1 && td > 0) {
+			double off = 0;
+			for (size_t i = 1; i < keep.size(); i++) {
+				off += keep[i - 1].second - keep[i - 1].first - td;
+				evs.push_back({std::max(0.0, off - 0.15), "whoosh.wav", 0.55});
+			}
+		}
+		if (ed.hook)
+			evs.push_back({0.0, "pop.wav", 0.45});
+		for (double p : pl.punches)
+			evs.push_back({std::max(0.0, p - 0.05), "impact.wav", p == pl.main_peak ? 0.7 : 0.4});
+	}
+	if (!evs.empty()) {
+		std::map<std::string, std::vector<size_t>> by_file;
+		for (size_t i = 0; i < evs.size(); i++)
+			by_file[evs[i].file].push_back(i);
+		std::vector<std::string> labels(evs.size());
+		int input_idx = 1;
+		for (auto &kv : by_file) {
+			extra_inputs.push_back(path_utf8(sfx_dir / kv.first));
+			std::string src = std::to_string(input_idx++) + ":a";
+			if (kv.second.size() > 1) {
+				fc << "[" << src << "]asplit=" << kv.second.size();
+				for (size_t k = 0; k < kv.second.size(); k++)
+					fc << "[" << kv.first.substr(0, 3) << k << "]";
+				fc << ";";
+			}
+			for (size_t k = 0; k < kv.second.size(); k++) {
+				size_t ei = kv.second[k];
+				std::string in_l = kv.second.size() > 1 ? kv.first.substr(0, 3) + std::to_string(k) : src;
+				long ms = std::lround(evs[ei].t * 1000);
+				labels[ei] = "fx" + std::to_string(ei);
+				fc << "[" << in_l << "]aresample=48000,aformat=channel_layouts=stereo,adelay=" << ms << "|" << ms
+				   << ",volume=" << fx3(evs[ei].vol) << "[" << labels[ei] << "];";
+			}
+		}
+		fc << "[" << acur << "]aformat=channel_layouts=stereo[am];[am]";
+		for (auto &l : labels)
+			fc << "[" << l << "]";
+		fc << "amix=inputs=" << labels.size() + 1 << ":normalize=0:duration=first,alimiter=limit=0.95[aout]";
+	} else {
+		fc << "[" << acur << "]anull[aout]";
+	}
 
 	out_name = "clip_" + fmt + ".mp4";
 	std::vector<std::vector<std::string>> encs = {
@@ -801,17 +1309,27 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		{"-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "21", "-qp_p", "23"},
 		{"-c:v", "h264_qsv", "-global_quality", "22"},
 		{"-c:v", "libx264", "-preset", "veryfast", "-crf", "21"}};
+	{
+		std::ofstream gf(dir / ("filtergraph_" + fmt + ".txt"), std::ios::binary);
+		gf << fc.str();
+	}
 	for (auto &enc : encs) {
-		std::vector<std::string> args = {"-y", "-hide_banner", "-loglevel", "error", "-i", path_utf8(in),
-						 "-filter_complex", fc.str(), "-map", "[vout]", "-map", "[ac]"};
+		std::vector<std::string> args = {"-y", "-hide_banner", "-loglevel", "error", "-i", path_utf8(in)};
+		for (auto &x : extra_inputs) {
+			args.push_back("-i");
+			args.push_back(x);
+		}
+		std::vector<std::string> mid = {"-filter_complex", fc.str(), "-map", "[vout]",
+						"-map", "[aout]"};
+		args.insert(args.end(), mid.begin(), mid.end());
 		args.insert(args.end(), enc.begin(), enc.end());
-		std::vector<std::string> tail = {"-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "160k",
+		std::vector<std::string> tail = {"-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k",
 						 "-movflags", "+faststart", out_name};
 		args.insert(args.end(), tail.begin(), tail.end());
 		int rc = run(t.ffmpeg, args, dir, dir / ("ffmpeg_" + fmt + ".log"));
 		g_encoders_tried.push_back(enc[1] + (rc == 0 ? ":ok" : ":fallo"));
 		if (rc == 0 && fs::exists(dir / out_name) && fs::file_size(dir / out_name) > 1000) {
-			logln("Render " + fmt + " con " + enc[1]);
+			logln("Render " + fmt + " (" + layout + ") con " + enc[1]);
 			return true;
 		}
 	}
@@ -916,6 +1434,11 @@ static void update_library(const fs::path &outdir, const json &entry)
 			fs::copy_file(lib, outdir / "library.corrupt.json", fs::copy_options::overwrite_existing);
 		}
 	}
+	json keep_arr = json::array();
+	for (auto &c : arr)
+		if (c.value("id", "") != entry.value("id", "") && fs::exists(outdir / "clips" / c.value("folder", "")))
+			keep_arr.push_back(c);
+	arr = keep_arr;
 	arr.push_back(entry);
 	fs::path tmp = outdir / "library.json.tmp";
 	{
@@ -973,7 +1496,9 @@ static void usage()
 {
 	std::cerr << "aivc-engine " << ENGINE_VERSION
 		  << "\nUso: aivc-engine --input CLIP --outdir CARPETA [--formats 9x16,1x1,16x9] [--category gaming]\n"
-		     "                   [--lang auto|es|en|pt] [--trigger manual|auto|hotkey] [--keep-temp]\n"
+		     "                   [--lang auto|es|en|pt] [--trigger manual|auto|hotkey|import] [--keep-temp]\n"
+		     "                   [--max-clips N] [--edit '{\"zoom\":false,...}']\n"
+		     "       aivc-engine --rerender CARPETA_DEL_CLIP   (vuelve a producir con meta.json → edit)\n"
 		     "       aivc-engine --check   (comprueba herramientas y modelo)\n"
 		     "       aivc-engine --download-model tiny|base|small|large-v3-turbo\n";
 }
@@ -989,10 +1514,310 @@ static std::vector<std::string> split(const std::string &s, char d)
 	return out;
 }
 
+// Picos secundarios para zoom/impacto (tiempos del clip original)
+static std::vector<double> find_punches(const std::vector<double> &e, double a, double b, double main_peak)
+{
+	std::vector<double> out = {main_peak};
+	if (e.empty())
+		return out;
+	double floor_db = percentile(e, 0.2), loud_db = percentile(e, 0.97);
+	double thr = floor_db + 0.75 * std::max(6.0, loud_db - floor_db);
+	std::vector<std::pair<double, double>> cands;
+	for (size_t i = 2; i + 2 < e.size(); i++) {
+		double t = i * 0.1;
+		if (t < a + 1 || t > b - 1)
+			continue;
+		if (e[i] >= thr && e[i] >= e[i - 1] && e[i] >= e[i + 1] && e[i] >= e[i - 2] && e[i] >= e[i + 2])
+			cands.push_back({e[i], t});
+	}
+	std::sort(cands.rbegin(), cands.rend());
+	for (auto &c : cands) {
+		bool ok = true;
+		for (double p : out)
+			if (std::fabs(p - c.second) < 4.0)
+				ok = false;
+		if (ok)
+			out.push_back(c.second);
+		if (out.size() >= 3)
+			break;
+	}
+	return out;
+}
+
+struct Analysis {
+	fs::path input;
+	double duration = 0;
+	int sw = 1920, sh = 1080;
+	std::vector<double> e;
+	std::vector<Word> words;
+	std::string asr = "sin_modelo";
+};
+
+static json words_to_json(const std::vector<Word> &w)
+{
+	json a = json::array();
+	for (auto &x : w)
+		a.push_back({x.start, x.end, x.text});
+	return a;
+}
+
+static std::vector<Word> words_from_json(const json &a)
+{
+	std::vector<Word> w;
+	if (a.is_array())
+		for (auto &x : a)
+			if (x.is_array() && x.size() == 3)
+				w.push_back({x[0].get<double>(), x[1].get<double>(), x[2].get<std::string>()});
+	return w;
+}
+
+// Produce (o vuelve a producir) un clip en 'dir'. 'meta' trae datos previos (rerender) o vacío.
+static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir, Moment m, EditOpts ed,
+			 const std::vector<std::string> &formats, const CategoryProfile &pr, json &meta)
+{
+	double a = ed.start >= 0 ? std::clamp(ed.start, 0.0, an.duration) : m.start;
+	double b = ed.end > 0 ? std::clamp(ed.end, a + 1.0, an.duration) : m.end;
+	if (m.peak < a || m.peak > b)
+		m.peak = (a + b) / 2;
+	RenderPlan pl;
+	pl.keep = ed.trim_silence ? keep_segments(an.e, an.words, a, b) : std::vector<std::pair<double, double>>{{a, b}};
+	double edited = 0;
+	for (auto &k : pl.keep)
+		edited += k.second - k.first;
+	if (edited < std::min(pr.min_len, b - a) * 0.6) {
+		logln("Recorte de silencios descartado (dejaría solo " + std::to_string(edited) + " s)");
+		pl.keep = {{a, b}};
+	}
+	// segmentos muy cortos: sin transiciones (xfade necesita > duración)
+	bool short_seg = false;
+	for (auto &k : pl.keep)
+		if (k.second - k.first < 0.9)
+			short_seg = true;
+	pl.td = (ed.transitions && pl.keep.size() > 1 && !short_seg) ? 0.30 : 0.0;
+	pl.total = 0;
+	for (size_t i = 0; i < pl.keep.size(); i++)
+		pl.total += pl.keep[i].second - pl.keep[i].first - (i + 1 < pl.keep.size() ? pl.td : 0);
+	for (double p : find_punches(an.e, a, b, m.peak)) {
+		bool inside = false;
+		double te = map_time(p, pl.keep, inside, pl.td);
+		if (inside) {
+			pl.punches.push_back(te);
+			if (p == m.peak)
+				pl.main_peak = te;
+		}
+	}
+	logln("Corte " + fx3(a) + "–" + fx3(b) + " s, " + std::to_string(pl.keep.size()) + " segmentos, " +
+	      std::to_string(pl.punches.size()) + " picos, duración final " + fx3(pl.total) + " s");
+
+	// rostro (caché por rango)
+	bool need_faces = ed.layout == "auto" || ed.layout == "face" || ed.layout == "split";
+	if (need_faces) {
+		json fj;
+		fs::path fcache = dir / "faces.json";
+		if (fs::exists(fcache)) {
+			try {
+				fj = json::parse(read_file(fcache));
+			} catch (...) {
+			}
+		}
+		if (fj.is_object() && std::fabs(fj.value("a", -1.0) - a) < 0.01 && std::fabs(fj.value("b", -1.0) - b) < 0.01) {
+			pl.faces.layout = fj.value("layout", "blur");
+			pl.faces.reason = fj.value("reason", "");
+			pl.faces.found_ratio = fj.value("found_ratio", 0.0);
+			pl.faces.cam_x = fj.value("cam_x", 0.0);
+			pl.faces.cam_y = fj.value("cam_y", 0.0);
+			pl.faces.cam_w = fj.value("cam_w", 0.0);
+			pl.faces.cam_h = fj.value("cam_h", 0.0);
+			for (auto &s : fj["samples"])
+				pl.faces.samples.push_back({s[0].get<double>(), s[1].get<int>() != 0, s[2].get<double>(),
+							    s[3].get<double>(), s[4].get<double>(), s[5].get<double>()});
+		} else {
+			auto f0 = std::chrono::steady_clock::now();
+			pl.faces = analyze_faces(t.ffmpeg, an.input, a, b, an.sw, an.sh, dir);
+			json samples = json::array();
+			for (auto &s : pl.faces.samples)
+				samples.push_back({s.t, s.found ? 1 : 0, s.cx, s.cy, s.fw, s.fh});
+			fj = {{"a", a},
+			      {"b", b},
+			      {"layout", pl.faces.layout},
+			      {"reason", pl.faces.reason},
+			      {"found_ratio", pl.faces.found_ratio},
+			      {"cam_x", pl.faces.cam_x},
+			      {"cam_y", pl.faces.cam_y},
+			      {"cam_w", pl.faces.cam_w},
+			      {"cam_h", pl.faces.cam_h},
+			      {"samples", samples}};
+			std::ofstream(fcache, std::ios::binary) << fj.dump();
+			double fsec = std::chrono::duration<double>(std::chrono::steady_clock::now() - f0).count();
+			logln("Rostros: " + std::to_string(pl.faces.samples.size()) + " fotogramas, " +
+			      std::to_string((int)std::lround(pl.faces.found_ratio * 100)) + " % con rostro → " +
+			      pl.faces.layout + " (" + pl.faces.reason + ") en " + fx3(fsec) + " s");
+		}
+		pl.track_x = smooth_track(pl.faces);
+	}
+
+	// texto
+	std::string title = meta.value("title", "");
+	if (title.empty())
+		title = make_title(an.words, m, meta.value("category", "gaming"));
+	std::string hook = ed.hook_text.empty() ? title : ed.hook_text;
+	fs::path sfx_dir;
+	try {
+		sfx_dir = ensure_sfx(exe_dir() / "sfx");
+	} catch (...) { // carpeta del programa sin permiso de escritura
+		sfx_dir = ensure_sfx(fs::temp_directory_path() / "aivc-sfx");
+	}
+
+	json outputs = json::array(), layouts = json::object();
+	for (auto &fmt : formats) {
+		int W = fmt == "16x9" ? 1920 : 1080, H = fmt == "16x9" ? 1080 : (fmt == "1x1" ? 1080 : 1920);
+		std::string lay = ed.layout == "auto" ? pl.faces.layout : ed.layout;
+		if (fmt != "9x16" && lay == "split")
+			lay = "blur";
+		bool subs = write_ass(dir / ("subs_" + fmt + ".ass"), an.words, pl.keep, W, H, ed, hook, lay, pl.td);
+		std::string name, used;
+		if (render_format(t, an.input, dir, fmt, pl, ed, subs, an.sw, an.sh, sfx_dir, name, used)) {
+			outputs.push_back(name);
+			layouts[fmt] = used;
+		}
+	}
+	if (!outputs.empty()) {
+		double tt = pl.main_peak >= 0 ? std::max(0.0, pl.main_peak - 0.3) : pl.total / 2;
+		run(t.ffmpeg, {"-y", "-hide_banner", "-loglevel", "error", "-ss", fx3(tt), "-i", outputs[0].get<std::string>(),
+			       "-frames:v", "1", "-q:v", "3", "thumb.jpg"},
+		    dir, dir / "ffmpeg_thumb.log");
+	}
+
+	std::string transcript_txt;
+	for (auto &w : an.words)
+		if (w.start >= a && w.end <= b)
+			transcript_txt += (transcript_txt.empty() ? "" : " ") + w.text;
+	std::string hashtags = meta.value("hashtags", "");
+	if (hashtags.empty()) {
+		for (auto &h : pr.hashtags)
+			hashtags += h + " ";
+		hashtags += "#viral #shorts";
+	}
+	std::string description = meta.value("description", "");
+	if (description.empty()) {
+		description = transcript_txt.size() > 180 ? transcript_txt.substr(0, 177) + "..." : transcript_txt;
+		if (!description.empty())
+			description += "\n\n";
+		description += hashtags;
+	}
+	ed.start = a;
+	ed.end = b;
+	meta["title"] = title;
+	meta["description"] = description;
+	meta["hashtags"] = hashtags;
+	meta["transcript"] = transcript_txt;
+	meta["moment"] = {{"start", a}, {"end", b}, {"peak", m.peak}};
+	meta["segments"] = pl.keep;
+	meta["duration_final"] = pl.total;
+	meta["outputs"] = outputs;
+	meta["layouts"] = layouts;
+	meta["face"] = {{"layout", pl.faces.layout}, {"reason", pl.faces.reason}, {"found_ratio", pl.faces.found_ratio}};
+	meta["edit"] = ed.to_json();
+	meta["formats"] = formats;
+	meta["source_duration"] = an.duration;
+	meta["encoders_tried"] = g_encoders_tried;
+	meta["engine_version"] = ENGINE_VERSION;
+	meta["updated"] = now_stamp("%Y-%m-%d %H:%M:%S");
+	if (!meta.contains("publish"))
+		meta["publish"] = json::object();
+	std::ofstream(dir / "words.json", std::ios::binary) << words_to_json(an.words).dump();
+	return !outputs.empty();
+}
+
+static bool load_energy(const Tools &t, Analysis &an, const fs::path &work)
+{
+	fs::path wav = work / "audio16k.wav";
+	if (run(t.ffmpeg, {"-y", "-hide_banner", "-loglevel", "error", "-i", path_utf8(an.input), "-vn", "-ac", "1", "-ar",
+			   "16000", "-c:a", "pcm_s16le", path_utf8(wav)},
+		{}, work / "ffmpeg_audio.log") != 0)
+		return false;
+	int rate = 16000;
+	auto pcm = read_wav_s16_mono(wav, rate);
+	an.e = energy_frames(pcm, rate);
+	return true;
+}
+
+static void write_meta(const fs::path &dir, const json &meta)
+{
+	fs::path tmp = dir / "meta.json.tmp";
+	{
+		std::ofstream f(tmp, std::ios::binary);
+		f << meta.dump(2);
+	}
+	std::error_code ec;
+	fs::rename(tmp, dir / "meta.json", ec);
+	if (ec) {
+		fs::remove(dir / "meta.json", ec);
+		fs::rename(tmp, dir / "meta.json", ec);
+	}
+}
+
+static int rerender_main(const fs::path &dir0)
+{
+	fs::path dir = fs::absolute(dir0);
+	json meta;
+	try {
+		meta = json::parse(read_file(dir / "meta.json"));
+	} catch (...) {
+		std::cerr << "meta.json ilegible en " << path_utf8(dir) << "\n";
+		return 2;
+	}
+	g_log.open(dir / "engine.log", std::ios::app);
+	logln(std::string("aivc-engine ") + ENGINE_VERSION + " · re-producción de " + path_utf8(dir));
+	meta["status"] = "procesando";
+	write_meta(dir, meta);
+	Tools t = find_tools();
+	Analysis an;
+	an.input = utf8_path(meta.value("source_clip", ""));
+	if (!fs::exists(an.input)) {
+		logln("El vídeo original ya no existe: " + path_utf8(an.input));
+		meta["status"] = "error";
+		meta["error"] = "Falta el vídeo original";
+		write_meta(dir, meta);
+		return 3;
+	}
+	an.duration = probe_duration(t, an.input, dir, an.sw, an.sh);
+	if (!load_energy(t, an, dir)) {
+		meta["status"] = "error";
+		write_meta(dir, meta);
+		return 4;
+	}
+	try {
+		an.words = words_from_json(json::parse(read_file(dir / "words.json")));
+	} catch (...) {
+		an.words = parse_whisper_json(dir / "transcript.json");
+	}
+	EditOpts ed;
+	ed.from_json(meta.value("edit", json::object()));
+	Moment m;
+	m.start = meta["moment"].value("start", 0.0);
+	m.end = meta["moment"].value("end", an.duration);
+	m.peak = meta["moment"].value("peak", (m.start + m.end) / 2);
+	std::vector<std::string> formats = meta.value("formats", std::vector<std::string>{"9x16"});
+	auto t0 = std::chrono::steady_clock::now();
+	bool ok = produce_clip(t, an, dir, m, ed, formats, profile_for(meta.value("category", "gaming")), meta);
+	std::error_code ec;
+	fs::remove(dir / "audio16k.wav", ec);
+	fs::remove(dir / "probe.json", ec);
+	meta["processing_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	meta["status"] = ok ? "listo" : "error";
+	write_meta(dir, meta);
+	update_library(dir.parent_path().parent_path(), meta);
+	logln(ok ? "Re-producción lista" : "Re-producción falló");
+	return ok ? 0 : 5;
+}
+
 static int engine_main(const std::vector<std::string> &args)
 {
 	Options o;
 	bool check = false;
+	int max_clips = 1;
+	EditOpts ed;
 	for (size_t i = 0; i < args.size(); i++) {
 		auto next = [&]() { return i + 1 < args.size() ? args[++i] : std::string(); };
 		const std::string &a = args[i];
@@ -1018,6 +1843,17 @@ static int engine_main(const std::vector<std::string> &args)
 			return download_model(next());
 		else if (a == "--model-size")
 			o.model_size = next();
+		else if (a == "--max-clips")
+			max_clips = std::clamp(std::atoi(next().c_str()), 1, 20);
+		else if (a == "--edit") {
+			try {
+				ed.from_json(json::parse(next()));
+			} catch (...) {
+				std::cerr << "--edit: JSON no válido\n";
+				return 2;
+			}
+		} else if (a == "--rerender")
+			return rerender_main(utf8_path(next()));
 		else if (a == "--version") {
 			std::cout << ENGINE_VERSION << "\n";
 			return 0;
@@ -1048,157 +1884,110 @@ static int engine_main(const std::vector<std::string> &args)
 	g_log.open(work / "engine.log", std::ios::app);
 	logln(std::string("aivc-engine ") + ENGINE_VERSION + " · entrada: " + path_utf8(o.input));
 
-	int vw = 0, vh = 0;
-	double duration = probe_duration(t, o.input, work, vw, vh);
-	if (duration <= 0.5) {
+	Analysis an;
+	an.input = o.input;
+	an.duration = probe_duration(t, o.input, work, an.sw, an.sh);
+	if (an.duration <= 0.5) {
 		logln("No se pudo leer la duración del clip (¿ffprobe disponible?)");
 		return 3;
 	}
-	logln("Duración " + std::to_string(duration) + " s, " + std::to_string(vw) + "x" + std::to_string(vh));
-
-	// 1) audio a 16 kHz mono
-	fs::path wav = work / "audio16k.wav";
-	if (run(t.ffmpeg, {"-y", "-hide_banner", "-loglevel", "error", "-i", path_utf8(o.input), "-vn", "-ac", "1", "-ar",
-			   "16000", "-c:a", "pcm_s16le", path_utf8(wav)},
-		{}, work / "ffmpeg_audio.log") != 0) {
+	logln("Duración " + fx3(an.duration) + " s, " + std::to_string(an.sw) + "x" + std::to_string(an.sh));
+	if (!load_energy(t, an, work)) {
 		logln("Extracción de audio falló");
 		return 4;
 	}
-	int rate = 16000;
-	auto pcm = read_wav_s16_mono(wav, rate);
-	auto e = energy_frames(pcm, rate);
-	logln("Audio analizado: " + std::to_string(e.size()) + " ventanas de 100 ms");
+	logln("Audio analizado: " + std::to_string(an.e.size()) + " ventanas de 100 ms");
 
-	// 2) transcripción local
-	std::vector<Word> words;
-	std::string asr_status = "sin_modelo";
 	if (!o.transcript_override.empty()) {
-		words = parse_whisper_json(o.transcript_override);
-		asr_status = "transcripcion_externa";
+		an.words = parse_whisper_json(o.transcript_override);
+		an.asr = "transcripcion_externa";
 	} else if (t.model.empty() && o.model_size != "none") {
 		logln("No hay modelo de voz; se descarga '" + o.model_size + "' una sola vez");
 		if (download_model(o.model_size) == 0)
 			t = find_tools();
 	}
 	if (o.transcript_override.empty() && !t.model.empty()) {
-		std::vector<std::string> wargs = {"-m", path_utf8(t.model), "-f", path_utf8(wav), "-ml", "1", "-sow",
-						  "-oj", "-of", path_utf8(work / "transcript"), "-np"};
-		if (o.lang != "auto") {
-			wargs.push_back("-l");
-			wargs.push_back(o.lang);
-		} else {
-			wargs.push_back("-l");
-			wargs.push_back("auto");
-		}
+		std::vector<std::string> wargs = {"-m", path_utf8(t.model), "-f", path_utf8(work / "audio16k.wav"), "-ml", "1",
+						  "-sow", "-oj", "-of", path_utf8(work / "transcript"), "-np", "-l",
+						  o.lang == "" ? "auto" : o.lang};
 		int rc = run(t.whisper, wargs, {}, work / "whisper.log");
 		if (rc == 0 && fs::exists(work / "transcript.json")) {
-			words = parse_whisper_json(work / "transcript.json");
-			asr_status = "ok";
+			an.words = parse_whisper_json(work / "transcript.json");
+			an.asr = "ok";
 		} else {
-			asr_status = "fallo";
+			an.asr = "fallo";
 			logln("Transcripción falló (código " + std::to_string(rc) + "); se continúa sin subtítulos");
 		}
 	}
-	logln("Palabras transcritas: " + std::to_string(words.size()) + " (" + asr_status + ")");
+	logln("Palabras transcritas: " + std::to_string(an.words.size()) + " (" + an.asr + ")");
 
-	// 3) momento, silencios, subtítulos
 	CategoryProfile pr = profile_for(o.category);
-	Moment m = select_moment(e, words, duration, pr, o.trigger);
-	auto keep = keep_segments(e, words, m.start, m.end);
-	double edited = 0;
-	for (auto &k : keep)
-		edited += k.second - k.first;
-	if (edited < std::min(pr.min_len, m.end - m.start) * 0.6) {
-		// demasiado recorte: el "silencio" probablemente es ambiente; se conserva el momento completo
-		logln("Recorte de silencios descartado (dejaría solo " + std::to_string(edited) + " s)");
-		keep = {{m.start, m.end}};
-		edited = m.end - m.start;
-	}
-	logln("Momento " + std::to_string(m.start) + "–" + std::to_string(m.end) + " s (pico " + std::to_string(m.peak) +
-	      "), puntuación " + std::to_string((int)m.score) + ", " + std::to_string(keep.size()) +
-	      " segmentos, duración final " + std::to_string(edited) + " s");
+	std::vector<double> e_masked = an.e;
+	double floor_db = percentile(an.e, 0.1);
+	std::vector<Word> words_masked = an.words;
+	int made = 0;
+	std::string first_dir;
+	for (int ci = 0; ci < max_clips; ci++) {
+		Moment m = select_moment(e_masked, words_masked, an.duration, pr, ci == 0 ? o.trigger : "import");
+		if (ci > 0 && m.score < 20)
+			break;
+		// excluir esta zona para el siguiente clip
+		for (size_t i = (size_t)std::max(0.0, m.start / 0.1); i < e_masked.size() && i * 0.1 < m.end; i++)
+			e_masked[i] = floor_db - 20;
+		words_masked.erase(std::remove_if(words_masked.begin(), words_masked.end(),
+						  [&](const Word &w) { return w.start >= m.start && w.end <= m.end; }),
+				   words_masked.end());
+		if (m.score <= 0 && ci > 0)
+			break;
+		logln("Momento " + std::to_string(ci + 1) + ": " + fx3(m.start) + "–" + fx3(m.end) + " s (pico " + fx3(m.peak) +
+		      "), puntuación " + std::to_string((int)m.score));
 
-	json outputs = json::array();
-	for (auto &fmt : o.formats) {
-		int W = fmt == "16x9" ? 1920 : 1080, H = fmt == "16x9" ? 1080 : (fmt == "1x1" ? 1080 : 1920);
-		bool subs = !words.empty() && write_ass(work / ("subs_" + fmt + ".ass"), words, keep, W, H);
-		std::string name;
-		if (render_format(t, o.input, work, fmt, keep, subs, name))
-			outputs.push_back(name);
+		std::string cstamp = max_clips > 1 ? stamp + "-" + std::to_string(ci + 1) : stamp;
+		fs::path cdir = ci == 0 ? work : o.outdir / "clips" / (cstamp + "_tmp");
+		fs::create_directories(cdir);
+		if (ci > 0) {
+			g_log.close();
+			g_log.open(cdir / "engine.log", std::ios::app);
+		}
+		json meta = {{"id", cstamp},
+			     {"created", now_stamp("%Y-%m-%d %H:%M:%S")},
+			     {"source_clip", path_utf8(o.input)},
+			     {"trigger", o.trigger},
+			     {"category", o.category},
+			     {"language", o.lang},
+			     {"score", m.score},
+			     {"score_note", "Estimación explicable basada en audio, voz y expresiones; no predice visualizaciones."},
+			     {"reasons", m.reasons},
+			     {"asr", an.asr},
+			     {"status", "procesando"}};
+		bool ok = produce_clip(t, an, cdir, m, ed, o.formats, pr, meta);
+		std::string folder = cstamp + "_" + slugify(meta.value("title", "clip"));
+		fs::path final_dir = o.outdir / "clips" / folder;
+		g_log.close();
+		std::error_code ec;
+		fs::rename(cdir, final_dir, ec);
+		if (ec)
+			final_dir = cdir, folder = cdir.filename().string();
+		g_log.open(final_dir / "engine.log", std::ios::app);
+		if (!o.keep_temp) {
+			fs::remove(final_dir / "audio16k.wav", ec);
+			fs::remove(final_dir / "probe.json", ec);
+		}
+		meta["folder"] = folder;
+		meta["status"] = ok ? "listo" : "error";
+		meta["processing_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+		write_meta(final_dir, meta);
+		update_library(o.outdir, meta);
+		logln("Clip listo: " + path_utf8(final_dir));
+		std::cout << path_utf8(final_dir / "meta.json") << "\n";
+		if (ok)
+			made++;
+		if (first_dir.empty())
+			first_dir = path_utf8(final_dir);
+		if (ci + 1 < max_clips) { // el audio se comparte; copiar el wav no es necesario (energía en memoria)
+		}
 	}
-
-	// 4) miniatura en el pico
-	bool inside = false;
-	double peak_edit = map_time(m.peak, keep, inside);
-	if (!outputs.empty()) {
-		std::ostringstream ts;
-		ts << std::fixed << std::setprecision(2) << std::max(0.0, peak_edit - 0.3);
-		run(t.ffmpeg, {"-y", "-hide_banner", "-loglevel", "error", "-ss", ts.str(), "-i",
-			       outputs[0].get<std::string>(), "-frames:v", "1", "-q:v", "3", "thumb.jpg"},
-		    work, work / "ffmpeg_thumb.log");
-	}
-
-	// 5) texto para redes
-	std::string title = make_title(words, m, o.category);
-	std::string transcript_txt;
-	for (auto &w : words)
-		if (w.start >= m.start && w.end <= m.end)
-			transcript_txt += (transcript_txt.empty() ? "" : " ") + w.text;
-	std::string hashtags;
-	for (auto &h : pr.hashtags)
-		hashtags += h + " ";
-	hashtags += "#viral #shorts";
-	std::string description = (transcript_txt.size() > 180 ? transcript_txt.substr(0, 177) + "..." : transcript_txt);
-	if (!description.empty())
-		description += "\n\n";
-	description += hashtags;
-
-	// 6) carpeta final y metadatos
-	std::string folder = stamp + "_" + slugify(title);
-	fs::path final_dir = o.outdir / "clips" / folder;
-	g_log.close();
-	std::error_code ec;
-	fs::rename(work, final_dir, ec);
-	if (ec)
-		final_dir = work, folder = work.filename().string();
-	g_log.open(final_dir / "engine.log", std::ios::app);
-	if (!o.keep_temp) {
-		fs::remove(final_dir / "audio16k.wav", ec);
-		fs::remove(final_dir / "probe.json", ec);
-	}
-
-	double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-	json entry = {{"id", stamp},
-		      {"folder", folder},
-		      {"created", now_stamp("%Y-%m-%d %H:%M:%S")},
-		      {"source_clip", path_utf8(o.input)},
-		      {"trigger", o.trigger},
-		      {"category", o.category},
-		      {"language", o.lang},
-		      {"moment", {{"start", m.start}, {"end", m.end}, {"peak", m.peak}}},
-		      {"segments", keep},
-		      {"duration_final", edited},
-		      {"score", m.score},
-		      {"score_note", "Estimación explicable basada en audio, voz y expresiones; no predice visualizaciones."},
-		      {"reasons", m.reasons},
-		      {"title", title},
-		      {"description", description},
-		      {"hashtags", hashtags},
-		      {"transcript", transcript_txt},
-		      {"asr", asr_status},
-		      {"outputs", outputs},
-		      {"encoders_tried", g_encoders_tried},
-		      {"publish_status", "sin_publicar"},
-		      {"engine_version", ENGINE_VERSION},
-		      {"processing_seconds", secs}};
-	{
-		std::ofstream f(final_dir / "meta.json", std::ios::binary);
-		f << entry.dump(2);
-	}
-	update_library(o.outdir, entry);
-	logln("Listo en " + std::to_string((int)secs) + " s: " + path_utf8(final_dir));
-	std::cout << path_utf8(final_dir / "meta.json") << "\n";
-	return outputs.empty() ? 5 : 0;
+	return made ? 0 : 5;
 }
 
 #ifdef _WIN32

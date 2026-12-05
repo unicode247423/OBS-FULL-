@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compilación cruzada (Linux -> Windows x64) usada para v0.1.0.
+# Compilación cruzada (Linux -> Windows x64) usada para v0.1.0 y v0.2.0.
 # Requisitos: mingw-w64, python3 + pefile, git; cabeceras de OBS 32.0.0; obs.dll y obs-frontend-api.dll de OBS 32.2.2
 # (solo para generar las bibliotecas de importación). El plugin se compila contra libobs 32.0.0.
 set -euo pipefail
@@ -11,6 +11,16 @@ printf '#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n' > b
 x86_64-w64-mingw32-gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -shared \
   -o "$OUT/ai-viral-clips.dll" plugin/src/aivc-plugin.c -I build/inc -I "$OBS_HDR/libobs" -I "$OBS_HDR/frontend/api" \
   -L "$IMPLIB" -lobs -lobs-frontend-api -lshell32 -static-libgcc -Wl,-Bstatic -lpthread -Wl,--exclude-libs,ALL
-x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -municode -o "$OUT/aivc-engine.exe" engine/src/main.cpp \
-  -static -static-libgcc -static-libstdc++ -lbcrypt -lurlmon
+# detector de rostros con AVX2 (el motor comprueba la CPU antes de usarlo)
+mkdir -p build/fd
+for f in engine/src/facedetect/*.cpp; do
+  x86_64-w64-mingw32-g++ -std=c++17 -O3 -mavx2 -mfma -D_ENABLE_AVX2 -c "$f" -o "build/fd/$(basename "$f" .cpp).o"
+done
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -municode -I engine/src/facedetect -o "$OUT/aivc-engine.exe" \
+  engine/src/main.cpp build/fd/*.o -static -static-libgcc -static-libstdc++ -lbcrypt -lurlmon
+# Panel del Creador (servidor local + interfaz web)
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -D_WIN32_WINNT=0x0A00 -o "$OUT/aivc-studio.exe" \
+  studio/src/studio.cpp studio/src/net.cpp studio/src/publish.cpp -static -static-libgcc -static-libstdc++ \
+  -lws2_32 -lwinhttp -lcrypt32 -lbcrypt -lcomdlg32 -lshell32 -lole32 -luuid
+rm -rf "$OUT/web" && cp -r studio/web "$OUT/web"
 echo "Listo: $OUT"

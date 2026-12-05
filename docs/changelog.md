@@ -14,3 +14,14 @@
   título, descripción, hashtags, biblioteca JSON y galería HTML.
 - Pruebas en Linux del motor: clip de 60 s con voz sintética → pico en 42,3 s, momento 22,8–52,8 s, puntuación 73,
   salidas 1080x1920, 1080x1080 y 1920x1080 de 30 s con subtítulos; clip con silencio de 5 s → recortado a 7,95 s.
+
+## 0.2.0 — 2026-12-05
+- Motor: seguimiento de rostro (libfacedetection, BSD-3), encuadre automático (seguir rostro / cámara+juego / difuso / centro),
+  zoom de impacto y empuje lento, sacudida en el pico, transiciones xfade entre cortes, efectos de sonido sintetizados propios,
+  texto gancho, estilos de subtítulos, volumen -14 LUFS, varios clips por vídeo importado (--max-clips), re-producción (--rerender).
+- Panel del Creador (aivc-studio.exe, 127.0.0.1:17860): biblioteca con vídeos, editor de efectos y corte, texto, importar vídeo,
+  cuentas (OAuth oficial con PKCE) y publicación en YouTube, TikTok, Facebook Reels e Instagram Reels (APIs oficiales, WinHTTP,
+  tokens cifrados con DPAPI). Se integra en OBS como panel de navegador y desde Herramientas.
+- Plugin: inicia/cierra el panel con OBS (Job Object), menú "Panel del Creador", sin obs_output_set_mixers.
+- Probado en el PC de desarrollo (OBS 32.2.2 portátil): plugin 0.2 carga, panel arranca, clip guardado → motor 0.2 con análisis de
+  rostro y NVENC, re-producción 9:16 + 1:1 desde el panel. Publicación: implementada, NO probada (faltan apps de desarrollador).

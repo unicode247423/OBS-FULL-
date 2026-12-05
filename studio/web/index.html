@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Viral Clips Studio</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><div class="logo">▶</div><div><b>AI Viral Clips</b><small>Panel del Creador</small></div></div>
+  <nav>
+    <a href="#clips" data-view="clips" class="on"><span>🎬</span>Clips</a>
+    <a href="#activity" data-view="activity"><span>⏱</span>Actividad</a>
+    <a href="#accounts" data-view="accounts"><span>🔗</span>Cuentas</a>
+    <a href="#settings" data-view="settings"><span>⚙</span>Ajustes</a>
+  </nav>
+  <div class="side-foot" id="engineState">Comprobando motor…</div>
+</aside>
+
+<main>
+  <!-- CLIPS -->
+  <section id="v-clips" class="view on">
+    <header class="top">
+      <div>
+        <h1>Tus clips</h1>
+        <p class="muted" id="clipCount">Cargando…</p>
+      </div>
+      <div class="top-actions">
+        <input id="search" type="search" placeholder="Buscar por título o texto…">
+        <select id="filter">
+          <option value="all">Todos</option><option value="listo">Listos</option>
+          <option value="procesando">Procesando</option><option value="pub">Publicados</option>
+          <option value="nopub">Sin publicar</option>
+        </select>
+        <button class="btn" id="btnFolder">📁 Carpeta</button>
+        <button class="btn primary" id="btnImport">＋ Importar vídeo</button>
+      </div>
+    </header>
+    <div id="jobsBar" class="jobs"></div>
+    <div id="grid" class="grid"></div>
+    <div id="empty" class="empty hidden">
+      <div class="big">🎮</div>
+      <h2>Aún no hay clips</h2>
+      <p>Pulsa <b>Guardar clip ahora</b> en OBS (Herramientas → AI Viral Clips), grita en un momento épico para que se guarde solo,
+        o importa una grabación larga y la IA sacará los mejores momentos.</p>
+      <button class="btn primary" onclick="importVideo()">＋ Importar vídeo</button>
+    </div>
+  </section>
+
+  <!-- ACTIVIDAD -->
+  <section id="v-activity" class="view">
+    <header class="top"><div><h1>Actividad</h1><p class="muted">Procesos y publicaciones de esta sesión</p></div></header>
+    <div id="activity" class="list"></div>
+  </section>
+
+  <!-- CUENTAS -->
+  <section id="v-accounts" class="view">
+    <header class="top"><div><h1>Cuentas</h1><p class="muted">Conecta tus redes con su inicio de sesión oficial. Tus contraseñas nunca pasan por aquí; los accesos se guardan cifrados en este equipo.</p></div></header>
+    <div class="acc-grid" id="accounts"></div>
+  </section>
+
+  <!-- AJUSTES -->
+  <section id="v-settings" class="view">
+    <header class="top"><div><h1>Ajustes</h1><p class="muted">Valores para clips importados y conexión con las plataformas</p></div></header>
+    <div class="card form">
+      <h3>Producción por defecto (importar)</h3>
+      <div class="row">
+        <label>Categoría<select id="defCat">
+          <option value="gaming">Gaming</option><option value="podcast">Podcast / entrevista</option>
+          <option value="reaction">Reacción</option><option value="education">Educación / negocio</option>
+          <option value="sports">Deportes / eventos</option></select></label>
+        <label>Idioma<select id="defLang"><option value="auto">Automático</option><option value="es">Español</option>
+          <option value="en">Inglés</option><option value="pt">Portugués</option><option value="fr">Francés</option></select></label>
+        <label>Formatos<select id="defFmt"><option value="9x16">9:16</option><option value="9x16,1x1">9:16 + 1:1</option>
+          <option value="9x16,1x1,16x9">9:16 + 1:1 + 16:9</option></select></label>
+      </div>
+      <button class="btn primary" id="saveDefaults">Guardar</button>
+    </div>
+    <div class="card form">
+      <h3>Apps de desarrollador <span class="pill">propietario del producto</span></h3>
+      <p class="muted">Para publicar, cada plataforma exige una app registrada por el propietario de la herramienta.
+        Los creadores solo pulsan <b>Conectar</b>. Si el producto ya incluye las apps (apps.json), no hace falta tocar esto.
+        Sin auditoría de la plataforma, YouTube y TikTok dejan los vídeos en <b>privado</b>.</p>
+      <h4>YouTube (Google Cloud → OAuth "App de escritorio", API YouTube Data v3)</h4>
+      <div class="row"><label>Client ID<input id="ytId"></label><label>Client secret<input id="ytSecret" type="password"></label></div>
+      <p class="hint" id="ytRedir"></p>
+      <h4>TikTok (TikTok for Developers → Login Kit Desktop + Content Posting API)</h4>
+      <div class="row"><label>Client key<input id="ttKey"></label><label>Client secret<input id="ttSecret" type="password"></label></div>
+      <p class="hint" id="ttRedir"></p>
+      <h4>Facebook + Instagram (Meta for Developers → Facebook Login)</h4>
+      <div class="row"><label>App ID<input id="fbId"></label><label>App secret<input id="fbSecret" type="password"></label>
+        <label>Versión Graph<input id="fbVer" placeholder="v26.0"></label></div>
+      <p class="hint" id="fbRedir"></p>
+      <button class="btn primary" id="saveApps">Guardar credenciales</button>
+    </div>
+    <div class="card"><h3>Información</h3><div id="info" class="muted mono"></div></div>
+  </section>
+</main>
+
+<!-- EDITOR -->
+<div id="editor" class="editor hidden">
+  <div class="ed-head">
+    <button class="btn ghost" id="edClose">← Volver</button>
+    <div class="ed-title"><b id="edTitle">Clip</b><span class="muted" id="edSub"></span></div>
+    <div class="ed-actions">
+      <button class="btn" id="edOpen">📁 Mostrar archivo</button>
+      <a class="btn" id="edDownload" download>⬇ Descargar</a>
+      <button class="btn danger" id="edDelete">🗑 Eliminar</button>
+    </div>
+  </div>
+  <div class="ed-body">
+    <div class="ed-left">
+      <div class="fmt-tabs" id="fmtTabs"></div>
+      <div class="phone"><video id="edVideo" controls playsinline></video>
+        <div class="busy hidden" id="edBusy"><div class="spin"></div><b>Produciendo…</b><span>Aplicando cortes, cámara, efectos y subtítulos</span></div>
+      </div>
+      <div class="score-box" id="edScore"></div>
+    </div>
+    <div class="ed-right">
+      <div class="tabs">
+        <button data-tab="edit" class="on">✨ Edición</button>
+        <button data-tab="cut">✂ Corte</button>
+        <button data-tab="text">📝 Texto</button>
+        <button data-tab="publish">🚀 Publicar</button>
+      </div>
+
+      <div class="tab on" id="t-edit">
+        <h4>Encuadre y cámara</h4>
+        <div class="seg" id="layoutSeg">
+          <button data-v="auto">🤖 Auto</button><button data-v="face">🙂 Seguir rostro</button>
+          <button data-v="split">🎮 Cámara + juego</button><button data-v="blur">🌫 Fondo difuso</button>
+          <button data-v="center">⬛ Centro</button>
+        </div>
+        <p class="hint" id="faceInfo"></p>
+        <div class="toggles">
+          <label class="tg"><input type="checkbox" id="fxZoom"><span></span><div><b>Zoom de impacto</b><small>Acerca la cámara en los picos y empuja suave todo el clip</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxShake"><span></span><div><b>Sacudida de cámara</b><small>Temblor corto en el momento más fuerte</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxTrans"><span></span><div><b>Transiciones</b><small>Entre cortes: deslizar, zoom, destello…</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxSfx"><span></span><div><b>Efectos de sonido</b><small>Whoosh en cortes, impacto en picos, pop en el gancho</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxHook"><span></span><div><b>Texto gancho</b><small>Frase grande los primeros 3 segundos</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxCaps"><span></span><div><b>Subtítulos animados</b><small>Palabra a palabra con la palabra activa resaltada</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxTrim"><span></span><div><b>Quitar silencios</b><small>Elimina pausas largas sin voz</small></div></label>
+          <label class="tg"><input type="checkbox" id="fxLoud"><span></span><div><b>Volumen para redes</b><small>Normaliza a −14 LUFS</small></div></label>
+        </div>
+        <h4>Estilo de subtítulos</h4>
+        <div class="seg" id="capSeg"><button data-v="amarillo">🟡 Amarillo</button><button data-v="verde">🟢 Verde</button><button data-v="caja">⬛ Caja</button></div>
+        <h4>Formatos</h4>
+        <div class="checks"><label><input type="checkbox" value="9x16" class="fmtc"> 9:16 (TikTok, Reels, Shorts)</label>
+          <label><input type="checkbox" value="1x1" class="fmtc"> 1:1 (feed)</label><label><input type="checkbox" value="16x9" class="fmtc"> 16:9 (YouTube)</label></div>
+      </div>
+
+      <div class="tab" id="t-cut">
+        <h4>Momento elegido</h4>
+        <p class="muted">Mueve el inicio y el fin sobre el vídeo original. Las barras de color son los tramos que se conservan.</p>
+        <video id="srcVideo" class="src" controls preload="metadata"></video>
+        <div class="timeline" id="timeline"><div class="tl-win" id="tlWin"></div><div class="tl-head" id="tlHead"></div></div>
+        <div class="row">
+          <label>Inicio (s)<input type="number" step="0.1" id="cutStart"></label>
+          <label>Fin (s)<input type="number" step="0.1" id="cutEnd"></label>
+          <label>Duración<input id="cutLen" disabled></label>
+        </div>
+        <div class="row">
+          <button class="btn" id="markIn">⟦ Marcar inicio aquí</button>
+          <button class="btn" id="markOut">Marcar fin aquí ⟧</button>
+          <button class="btn ghost" id="cutReset">Restablecer</button>
+        </div>
+      </div>
+
+      <div class="tab" id="t-text">
+        <label>Título<input id="txTitle" maxlength="100"></label>
+        <label>Texto gancho (vacío = el título)<input id="txHook" maxlength="80"></label>
+        <label>Descripción<textarea id="txDesc" rows="5"></textarea></label>
+        <label>Hashtags<input id="txTags"></label>
+        <div class="row"><button class="btn" id="txSave">Guardar texto</button><button class="btn ghost" id="txCopy">Copiar título + descripción</button></div>
+        <h4>Transcripción</h4>
+        <p class="muted small" id="txTranscript"></p>
+      </div>
+
+      <div class="tab" id="t-publish">
+        <p class="muted">Se publica la versión 9:16 con el título y la descripción de la pestaña Texto.</p>
+        <div id="pubTargets" class="pub-targets"></div>
+        <label>Privacidad<select id="pubPrivacy"><option value="public">Público</option><option value="unlisted">No listado (YouTube)</option>
+          <option value="friends">Amigos (TikTok)</option><option value="private">Privado</option></select></label>
+        <button class="btn primary wide" id="pubGo">🚀 Publicar en las redes marcadas</button>
+        <div id="pubStatus" class="pub-status"></div>
+      </div>
+
+      <div class="apply">
+        <button class="btn primary wide" id="edApply">✨ Aplicar y volver a producir</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/web/app.js"></script>
+</body>
+</html>

@@ -37,7 +37,8 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.1.0"
+#define PLUGIN_VERSION "0.2.0"
+#define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)
 #define blog_aivc(level, fmt, ...) blog(level, "[ai-viral-clips] " fmt, ##__VA_ARGS__)
@@ -203,6 +204,113 @@ static void launch_engine(const char *clip_path, const char *trigger)
 }
 
 /* ------------------------------------------------------------------ */
+/* Panel del Creador (aivc-studio.exe, servidor local 127.0.0.1)       */
+/* ------------------------------------------------------------------ */
+
+#ifdef _WIN32
+static HANDLE studio_job = NULL;
+static HANDLE studio_proc = NULL;
+#endif
+
+static void studio_start(void)
+{
+#ifdef _WIN32
+	if (studio_proc) {
+		DWORD code = 0;
+		if (GetExitCodeProcess(studio_proc, &code) && code == STILL_ACTIVE)
+			return;
+		CloseHandle(studio_proc);
+		studio_proc = NULL;
+	}
+	char *engine = find_engine();
+	if (!engine) {
+		blog_aivc(LOG_WARNING, "Panel del Creador no iniciado: falta el motor");
+		return;
+	}
+	struct dstr studio = {0};
+	dstr_copy(&studio, engine);
+	char *slash = strrchr(studio.array, '\\');
+	char *slash2 = strrchr(studio.array, '/');
+	if (slash2 > slash)
+		slash = slash2;
+	if (slash)
+		dstr_resize(&studio, (size_t)(slash - studio.array) + 1);
+	dstr_cat(&studio, "aivc-studio.exe");
+	if (!os_file_exists(studio.array)) {
+		blog_aivc(LOG_WARNING, "Panel del Creador no encontrado: %s", studio.array);
+		dstr_free(&studio);
+		bfree(engine);
+		return;
+	}
+	struct dstr cmd = {0};
+	dstr_printf(&cmd, "\"%s\" --clips \"%s\" --engine \"%s\"", studio.array, g->clip_dir, engine);
+	wchar_t *wcmd = NULL;
+	os_utf8_to_wcs_ptr(cmd.array, 0, &wcmd);
+	if (!studio_job) {
+		/* el panel se cierra junto con OBS */
+		studio_job = CreateJobObjectW(NULL, NULL);
+		JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {0};
+		li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+		if (studio_job)
+			SetInformationJobObject(studio_job, JobObjectExtendedLimitInformation, &li, sizeof(li));
+	}
+	STARTUPINFOW si = {0};
+	PROCESS_INFORMATION pi = {0};
+	si.cb = sizeof(si);
+	if (wcmd && CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS |
+						       CREATE_BREAKAWAY_FROM_JOB,
+				   NULL, NULL, &si, &pi)) {
+		if (studio_job)
+			AssignProcessToJobObject(studio_job, pi.hProcess);
+		CloseHandle(pi.hThread);
+		studio_proc = pi.hProcess;
+		blog_aivc(LOG_INFO, "Panel del Creador iniciado en %s", STUDIO_URL);
+	} else if (wcmd && CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
+					  NULL, NULL, &si, &pi)) {
+		if (studio_job)
+			AssignProcessToJobObject(studio_job, pi.hProcess);
+		CloseHandle(pi.hThread);
+		studio_proc = pi.hProcess;
+		blog_aivc(LOG_INFO, "Panel del Creador iniciado en %s", STUDIO_URL);
+	} else {
+		blog_aivc(LOG_WARNING, "No se pudo iniciar el Panel del Creador (error %lu)", (unsigned long)GetLastError());
+	}
+	bfree(wcmd);
+	dstr_free(&cmd);
+	dstr_free(&studio);
+	bfree(engine);
+#endif
+}
+
+static void studio_stop(void)
+{
+#ifdef _WIN32
+	if (studio_job) {
+		CloseHandle(studio_job); /* KILL_ON_JOB_CLOSE termina el panel */
+		studio_job = NULL;
+	}
+	if (studio_proc) {
+		CloseHandle(studio_proc);
+		studio_proc = NULL;
+	}
+#endif
+}
+
+static void studio_open(void)
+{
+	studio_start();
+#ifdef _WIN32
+	ShellExecuteW(NULL, L"open", L"" STUDIO_URL, NULL, NULL, SW_SHOWNORMAL);
+#endif
+}
+
+static void studio_menu_cb(void *data)
+{
+	UNUSED_PARAMETER(data);
+	studio_open();
+}
+
+/* ------------------------------------------------------------------ */
 /* Búfer (AI Ring)                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -314,7 +422,6 @@ static bool ring_start(void)
 	}
 	obs_output_set_video_encoder(g->ring, g->venc);
 	obs_output_set_audio_encoder(g->ring, g->aenc, 0);
-	obs_output_set_mixers(g->ring, 1);
 
 	signal_handler_t *sh = obs_output_get_signal_handler(g->ring);
 	signal_handler_connect(sh, "saved", ring_saved_cb, NULL);
@@ -607,6 +714,15 @@ static bool btn_open_folder(obs_properties_t *props, obs_property_t *p, void *da
 	return false;
 }
 
+static bool btn_studio(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	UNUSED_PARAMETER(data);
+	studio_open();
+	return false;
+}
+
 static bool btn_restart(obs_properties_t *props, obs_property_t *p, void *data)
 {
 	UNUSED_PARAMETER(props);
@@ -633,6 +749,7 @@ static obs_properties_t *control_properties(void *data)
 	UNUSED_PARAMETER(info);
 	dstr_free(&status);
 
+	obs_properties_add_button(props, "btn_studio", T("OpenStudio"), btn_studio);
 	obs_properties_add_button(props, "btn_save", T("SaveClipNow"), btn_save);
 	obs_properties_add_button(props, "btn_open", T("OpenClipFolder"), btn_open_folder);
 
@@ -762,10 +879,12 @@ static void frontend_event_cb(enum obs_frontend_event event, void *data)
 		ring_start();
 		detect_attach();
 		load_hotkey();
+		studio_start();
 	} else if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED) {
 		detect_attach();
 	} else if (event == OBS_FRONTEND_EVENT_EXIT) {
 		save_hotkey();
+		studio_stop();
 		detect_detach();
 		ring_stop();
 		obs_source_release(g->control);
@@ -784,6 +903,7 @@ bool obs_module_load(void)
 	obs_register_source(&control_info);
 	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
 	obs_frontend_add_tools_menu_item("AI Viral Clips", tools_menu_cb, NULL);
+	obs_frontend_add_tools_menu_item(T("Menu.Studio"), studio_menu_cb, NULL);
 	obs_frontend_add_event_callback(frontend_event_cb, NULL);
 	obs_add_tick_callback(tick_cb, NULL);
 
@@ -800,6 +920,7 @@ void obs_module_unload(void)
 	obs_frontend_remove_event_callback(frontend_event_cb, NULL);
 	if (hotkey_save != OBS_INVALID_HOTKEY_ID)
 		obs_hotkey_unregister(hotkey_save);
+	studio_stop();
 	detect_detach();
 	ring_stop();
 	if (g->control)
