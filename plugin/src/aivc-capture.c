@@ -66,6 +66,22 @@ static void hide_apply(bool on)
 	hide_applied = on;
 }
 
+/* Windows 11 frena (EcoQoS) los programas minimizados o en segundo plano: OBS debe seguir capturando igual */
+void aivc_keep_awake(void)
+{
+#ifdef _WIN32
+	typedef BOOL(WINAPI * SetProcInfo_t)(HANDLE, int, LPVOID, DWORD);
+	struct {
+		ULONG Version, ControlMask, StateMask;
+	} pt = {1, 0x1 | 0x4, 0}; /* EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, estado 0 = sin limitar */
+	HMODULE k = GetModuleHandleW(L"kernel32.dll");
+	SetProcInfo_t fn = k ? (SetProcInfo_t)(void *)GetProcAddress(k, "SetProcessInformation") : NULL;
+	bool ok = fn && fn(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &pt, sizeof(pt));
+	SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); /* que el PC no se duerma con el búfer activo */
+	blog(LOG_INFO, "[ai-viral-clips] Ahorro de energía de Windows desactivado para OBS: %s", ok ? "sí" : "no disponible");
+#endif
+}
+
 void aivc_capture_set_hide(bool on)
 {
 	if (hide_enabled != on || hide_applied != on) {

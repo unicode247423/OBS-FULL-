@@ -57,3 +57,16 @@
   escena siguiente/anterior.
 - Probado en el PC: búfer 1920x1080 a 20 Mbps; clips continuos con títulos cortos y NVENC; re-producción con las
   fuentes nuevas. Sin probar visualmente: filtros Cámara HD, cámara redonda, gestos y botones de optimización.
+
+## 0.3.0 — 2026-12-05
+- Motor: detección inteligente por tipos (risas, pelea/escándalo, consejo/frase, baile/música, épico) con señales de
+  risa (ritmo 4–7 Hz + "jaja"), música (pulso estable), movimiento de imagen, ritmo de habla, léxico ES/EN y frases.
+  Duración variable de 10 s a 4 min según el tipo; hasta 3 clips por ventana; variedad entre tipos.
+- Webcam duplicada eliminada de verdad: se localizan los bordes reales de la webcam superpuesta y el contenido se
+  recorta en la zona libre (difuminado solo como último recurso). La cámara de arriba encuadra exactamente la webcam.
+- Plugin: búfer de 5 min (migración automática), captura continua cada 4,5 min con solape de 30 s, desactiva el
+  ahorro de energía de Windows (EcoQoS) para que OBS no se frene minimizado.
+- Panel: etiqueta del tipo en cada clip y filtro por tipo.
+- No se implementa (decisión): detección de desnudos o encuadre de partes del cuerpo.
+- Probado en el PC: arranque con búfer 300 s y EcoQoS desactivado; la primera ventana continua produjo 2 clips
+  tipo "pelea" con NVENC. Recorte sin webcam probado con un fragmento real (laboratorio).

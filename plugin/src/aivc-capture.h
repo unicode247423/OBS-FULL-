@@ -12,3 +12,4 @@ void aivc_optimize_cameras(char *report, size_t len);
 void aivc_enhance_mic(char *report, size_t len);
 void aivc_play_sound(const char *name);
 void aivc_request_save(const char *trigger); /* implementado en aivc-plugin.c */
+void aivc_keep_awake(void);

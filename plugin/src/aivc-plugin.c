@@ -86,6 +86,7 @@ struct aivc {
 	int min_score;
 	bool notify_detect, notify_ready;
 	bool beeped;
+	int cont_count; /* ventanas continuas ya enviadas (la 2ª en adelante se solapa 30 s) */
 	volatile long trigger_pending; /* 1 = hay un disparo esperando post-roll */
 	uint64_t trigger_ns;
 	uint64_t last_save_ns;
@@ -191,6 +192,10 @@ static void launch_engine(const char *clip_path, const char *trigger)
 	struct dstr cmd = {0};
 	dstr_printf(&cmd, "\"%s\" --input \"%s\" --outdir \"%s\" --formats %s --category %s --lang %s --trigger %s --min-score %d",
 		    engine, clip_path, g->clip_dir, formats.array, g->category, g->language, trigger, g->min_score);
+	if (strcmp(trigger, "continuo") == 0) {
+		dstr_catf(&cmd, " --max-clips 3 --skip-before %d", g->cont_count > 0 ? 30 : 0);
+		g->cont_count++;
+	}
 	if (g->notify_ready) {
 		char *snd = obs_module_file("sounds/ready.wav");
 		if (snd)
@@ -662,7 +667,7 @@ static void tick_cb(void *param, float seconds)
 	uint64_t now = os_gettime_ns();
 	if (g->continuous && g->ring_active && !os_atomic_load_long(&g->trigger_pending)) {
 		/* captura continua: guardar cada (búfer − 10 s) y dejar que la IA elija o descarte */
-		int every = g->buffer_seconds - 10 < 60 ? 60 : g->buffer_seconds - 10;
+		int every = g->buffer_seconds - 30 < 60 ? 60 : g->buffer_seconds - 30;
 		if (!g->last_save_ns)
 			g->last_save_ns = now;
 		if (now - g->last_save_ns >= (uint64_t)every * 1000000000ULL) {
@@ -755,7 +760,7 @@ static void control_defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "notify_detect", true);
 	obs_data_set_default_bool(s, "notify_ready", true);
 	obs_data_set_default_int(s, "min_score", 75);
-	obs_data_set_default_int(s, "buffer_seconds", 120);
+	obs_data_set_default_int(s, "buffer_seconds", 300);
 	obs_data_set_default_string(s, "clip_dir", dir);
 	obs_data_set_default_bool(s, "auto_detect", true);
 	obs_data_set_default_string(s, "detect_source", "");
@@ -1065,6 +1070,12 @@ static void frontend_event_cb(enum obs_frontend_event event, void *data)
 		bfree(path);
 		if (!s)
 			s = obs_data_create();
+		/* migración v0.3: búfer de 5 min para clips de hasta 4 min en la captura continua */
+		if (obs_data_get_int(s, "cfg_version") < 3) {
+			if (obs_data_get_int(s, "buffer_seconds") < 300)
+				obs_data_set_int(s, "buffer_seconds", 300);
+			obs_data_set_int(s, "cfg_version", 3);
+		}
 		g->control = obs_source_create_private(CONTROL_ID, "AI Viral Clips", s);
 		obs_data_release(s);
 
@@ -1097,6 +1108,7 @@ bool obs_module_load(void)
 
 	obs_register_source(&control_info);
 	aivc_capture_register();
+	aivc_keep_awake();
 	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
 	obs_frontend_add_tools_menu_item("AI Viral Clips", tools_menu_cb, NULL);
 	obs_frontend_add_tools_menu_item(T("Menu.Studio"), studio_menu_cb, NULL);

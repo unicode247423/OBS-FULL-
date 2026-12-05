@@ -911,6 +911,7 @@ struct FaceTrack {
 	std::vector<FaceSample> samples;
 	double cam_x = 0, cam_y = 0, cam_w = 0, cam_h = 0; // caja de la webcam (normalizada) para split
 	double face_cx = 0.5, face_cy = 0.5, face_w = 0;    // rostro mediano (normalizado) para la cámara redonda
+	double ov_x = 0, ov_y = 0, ov_w = 0, ov_h = 0;       // rectángulo real de la webcam superpuesta (bordes)
 	double found_ratio = 0;
 	std::string reason;
 };
@@ -1020,6 +1021,78 @@ static FaceTrack analyze_faces(const fs::path &ffmpeg, const fs::path &in, doubl
 		tr.cam_x = std::clamp(mcx - tr.cam_w / 2, 0.0, 1.0 - tr.cam_w);
 		tr.cam_y = std::clamp(mcy - tr.cam_h * 0.42, 0.0, 1.0 - tr.cam_h);
 		tr.reason = "webcam detectada sobre la pantalla";
+		// bordes reales de la webcam: líneas rectas persistentes alrededor del rostro (imagen media)
+		{
+			std::vector<double> mean((size_t)AW * ah, 0.0);
+			for (size_t f = 0; f < nframes; f++)
+				for (size_t k = 0; k < (size_t)AW * ah; k++) {
+					const unsigned char *px = (const unsigned char *)data.data() + f * fsz + k * 3;
+					mean[k] += (px[0] * 29 + px[1] * 150 + px[2] * 77) / 256.0;
+				}
+			for (auto &v : mean)
+				v /= std::max<size_t>(1, nframes);
+			double fx0 = (mcx - mw / 2) * AW, fx1 = (mcx + mw / 2) * AW, fwp = mw * AW;
+			double fy0 = (mcy - faceh / 2) * ah, fy1 = (mcy + faceh / 2) * ah, fhp = faceh * ah;
+			auto colE = [&](int x, int y0, int y1) {
+				double e = 0;
+				for (int y = std::max(0, y0); y < std::min(ah, y1); y++)
+					e += std::fabs(mean[(size_t)y * AW + x] - mean[(size_t)y * AW + x - 1]);
+				return e / std::max(1, std::min(ah, y1) - std::max(0, y0));
+			};
+			auto rowE = [&](int y, int x0, int x1) {
+				double e = 0;
+				for (int x = std::max(0, x0); x < std::min(AW, x1); x++)
+					e += std::fabs(mean[(size_t)y * AW + x] - mean[(size_t)(y - 1) * AW + x]);
+				return e / std::max(1, std::min(AW, x1) - std::max(0, x0));
+			};
+			int vy0 = (int)(fy0 - fhp), vy1 = (int)(fy1 + 2 * fhp), hx0 = (int)(fx0 - fwp), hx1 = (int)(fx1 + fwp);
+			auto best_col = [&](int a, int b, int edge_default) {
+				a = std::clamp(a, 1, AW - 1);
+				b = std::clamp(b, 1, AW - 1);
+				double bestv = 0;
+				int bx = edge_default;
+				for (int x = std::min(a, b); x <= std::max(a, b); x++) {
+					double v = colE(x, vy0, vy1);
+					if (v > bestv)
+						bestv = v, bx = x;
+				}
+				return bestv > 6.0 ? bx : edge_default;
+			};
+			auto best_row = [&](int a, int b, int edge_default) {
+				a = std::clamp(a, 1, ah - 1);
+				b = std::clamp(b, 1, ah - 1);
+				double bestv = 0;
+				int by = edge_default;
+				for (int y = std::min(a, b); y <= std::max(a, b); y++) {
+					double v = rowE(y, hx0, hx1);
+					if (v > bestv)
+						bestv = v, by = y;
+				}
+				return bestv > 6.0 ? by : edge_default;
+			};
+			int L = best_col((int)(fx0 - 0.3 * fwp), (int)(fx0 - 4 * fwp), 0);
+			int R = best_col((int)(fx1 + 0.3 * fwp), (int)(fx1 + 4 * fwp), AW);
+			int Tt = best_row((int)(fy0 - 0.3 * fhp), (int)(fy0 - 3 * fhp), 0);
+			int B = best_row((int)(fy1 + 0.5 * fhp), (int)(fy1 + 4 * fhp), ah);
+			double ow = (double)(R - L) / AW, oh = (double)(B - Tt) / ah;
+			if (ow > mw * 1.3 && oh > faceh * 1.3 && ow < 0.75 && oh < 0.9) {
+				tr.ov_x = (double)L / AW;
+				tr.ov_y = (double)Tt / ah;
+				tr.ov_w = ow;
+				tr.ov_h = oh;
+				// la cámara de arriba muestra exactamente la webcam (mismo aspecto 1080x640, centrada en ella)
+				double cxm = tr.ov_x + ow / 2, cym = tr.ov_y + oh / 2;
+				double want = 1080.0 / 640.0 / aspect_src; // ancho/alto normalizados para ese aspecto
+				double cw2 = ow, ch2 = ow / want;
+				if (ch2 > oh)
+					ch2 = oh, cw2 = oh * want;
+				tr.cam_w = cw2;
+				tr.cam_h = ch2;
+				tr.cam_x = std::clamp(cxm - cw2 / 2, 0.0, 1.0 - cw2);
+				tr.cam_y = std::clamp(cym - ch2 / 2, 0.0, 1.0 - ch2);
+				tr.reason += " (bordes de la webcam localizados)";
+			}
+		}
 	} else {
 		tr.layout = "face";
 		tr.reason = "rostro principal en cámara";
@@ -1312,6 +1385,41 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		   << bx << ":" << by << "[" << out << "];";
 	};
 
+	// Recorte del contenido que NO incluye la webcam (A = ancho/alto deseado). Devuelve false si no hay
+	// una zona limpia suficientemente grande (entonces se difumina como último recurso).
+	auto avoid_crop = [&](double A, int &cx_, int &cy_, int &cw_, int &ch_) {
+		double rx0 = (pl.faces.ov_w > 0 ? pl.faces.ov_x : pl.faces.cam_x) * sw;
+		double ry0 = (pl.faces.ov_w > 0 ? pl.faces.ov_y : pl.faces.cam_y) * sh;
+		double rx1 = rx0 + (pl.faces.ov_w > 0 ? pl.faces.ov_w : pl.faces.cam_w) * sw;
+		double ry1 = ry0 + (pl.faces.ov_w > 0 ? pl.faces.ov_h : pl.faces.cam_h) * sh;
+		if (pl.faces.cam_w <= 0)
+			return false;
+		double full_h = sh, full_w = std::min((double)sw, sh * A);
+		double best_area = 0;
+		double bx = 0, by = 0, bw = 0, bh = 0;
+		auto consider = [&](double x0, double y0, double x1, double y1) { // zona libre → mayor rect de aspecto A
+			double zw = x1 - x0, zh = y1 - y0;
+			if (zw < 32 || zh < 32)
+				return;
+			double w = std::min(zw, zh * A), h = w / A;
+			// lo más cerca del centro de la imagen posible dentro de la zona
+			double x = std::clamp(sw / 2.0 - w / 2, x0, x1 - w), y = std::clamp(sh / 2.0 - h / 2, y0, y1 - h);
+			if (w * h > best_area)
+				best_area = w * h, bx = x, by = y, bw = w, bh = h;
+		};
+		consider(rx1, 0, sw, sh); // derecha de la webcam
+		consider(0, 0, rx0, sh);  // izquierda
+		consider(0, ry1, sw, sh); // debajo
+		consider(0, 0, sw, ry0);  // encima
+		if (best_area < 0.35 * full_w * full_h)
+			return false;
+		cx_ = even(bx);
+		cy_ = even(by);
+		cw_ = std::min(sw - cx_, even(bw));
+		ch_ = std::min(sh - cy_, even(bh));
+		return true;
+	};
+
 	if (layout == "wide") {
 		fc << "[vc]scale=" << W << ":" << H << ":force_original_aspect_ratio=decrease,pad=" << W << ":" << H
 		   << ":(ow-iw)/2:(oh-ih)/2,setsar=1[vv];";
@@ -1354,13 +1462,20 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		int cx = even(pl.faces.cam_x * sw), cy = even(pl.faces.cam_y * sh);
 		int cw = std::min(sw - cx, even(pl.faces.cam_w * sw)), ch = std::min(sh - cy, even(pl.faces.cam_h * sh));
 		int gw = std::min(sw, even((double)sh * W / bot_h));
-		int gx = (sw - gw) / 2;
+		int gx = (sw - gw) / 2, gy = 0, gh = sh;
 		fc << "[vc]split[c1][c2raw];";
-		cover_cam("c2raw", "c2");
+		if (avoid_crop((double)W / bot_h, gx, gy, gw, gh)) {
+			fc << "[c2raw]null[c2];";
+			logln("Contenido recortado sin la webcam: " + std::to_string(gw) + "x" + std::to_string(gh) + " en (" +
+			      std::to_string(gx) + "," + std::to_string(gy) + ")");
+		} else {
+			cover_cam("c2raw", "c2");
+		}
 		fc << "[c1]crop=" << cw << ":" << ch << ":" << cx << ":" << cy << ",scale=" << W << ":"
 		   << top_h << ":force_original_aspect_ratio=increase:flags=lanczos,crop=" << W << ":" << top_h
-		   << enhance_chain(ed, (double)W / std::max(1, cw)) << ",setsar=1[top];[c2]crop=" << gw << ":" << sh << ":" << gx
-		   << ":0,scale=" << W << ":" << bot_h << ":flags=lanczos" << enhance_chain(ed, (double)bot_h / sh) << ",setsar=1[bot];[top][bot]vstack,drawbox=x=0:y=" << top_h - 3 << ":w=" << W
+		   << enhance_chain(ed, (double)W / std::max(1, cw)) << ",setsar=1[top];[c2]crop=" << gw << ":" << gh << ":" << gx
+		   << ":" << gy << ",scale=" << W << ":" << bot_h << ":flags=lanczos" << enhance_chain(ed, (double)bot_h / gh)
+		   << ",setsar=1[bot];[top][bot]vstack,drawbox=x=0:y=" << top_h - 3 << ":w=" << W
 		   << ":h=6:color=white@0.9:t=fill[vv];";
 	} else if (layout == "circle") {
 		// vídeo completo sobre fondo difuso + cámara redonda con borde (reacción vertical)
@@ -1378,7 +1493,11 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		vid_inputs.push_back("mask_" + fmt + "_c.pgm");
 		vid_inputs.push_back("mask_" + fmt + "_r.pgm");
 		fc << "[vc]split[b3][cvraw];";
-		cover_cam("cvraw", "cvc");
+		int ax = 0, ay = 0, aw = sw, ahh = sh;
+		if (avoid_crop(16.0 / 9.0, ax, ay, aw, ahh))
+			fc << "[cvraw]crop=" << aw << ":" << ahh << ":" << ax << ":" << ay << "[cvc];";
+		else
+			cover_cam("cvraw", "cvc");
 		fc << "[cvc]split[b1][b2];[b1]scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop=" << W
 		   << ":" << H << ",boxblur=24:2,eq=brightness=-0.1[bgb];[b2]scale=" << W << ":-2:flags=lanczos[fgs];"
 		   << "[bgb][fgs]overlay=(W-w)/2:(H-h)/2" << (vert ? "+" + std::to_string((int)(H * 0.06)) : std::string(""))
@@ -1765,6 +1884,8 @@ static std::vector<std::string> split(const std::string &s, char d)
 	return out;
 }
 
+#include "smart.hpp"
+
 // Picos secundarios para zoom/impacto (tiempos del clip original)
 static std::vector<double> find_punches(const std::vector<double> &e, double a, double b, double main_peak)
 {
@@ -1800,6 +1921,7 @@ struct Analysis {
 	double duration = 0;
 	int sw = 1920, sh = 1080;
 	std::vector<double> e;
+	std::vector<double> laugh, music;
 	std::vector<Word> words;
 	std::string asr = "sin_modelo";
 };
@@ -1883,6 +2005,10 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 			pl.faces.face_cx = fj.value("face_cx", 0.5);
 			pl.faces.face_cy = fj.value("face_cy", 0.5);
 			pl.faces.face_w = fj.value("face_w", 0.0);
+			pl.faces.ov_x = fj.value("ov_x", 0.0);
+			pl.faces.ov_y = fj.value("ov_y", 0.0);
+			pl.faces.ov_w = fj.value("ov_w", 0.0);
+			pl.faces.ov_h = fj.value("ov_h", 0.0);
 			for (auto &s : fj["samples"])
 				pl.faces.samples.push_back({s[0].get<double>(), s[1].get<int>() != 0, s[2].get<double>(),
 							    s[3].get<double>(), s[4].get<double>(), s[5].get<double>()});
@@ -1904,6 +2030,10 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 			      {"face_cx", pl.faces.face_cx},
 			      {"face_cy", pl.faces.face_cy},
 			      {"face_w", pl.faces.face_w},
+			      {"ov_x", pl.faces.ov_x},
+			      {"ov_y", pl.faces.ov_y},
+			      {"ov_w", pl.faces.ov_w},
+			      {"ov_h", pl.faces.ov_h},
 			      {"samples", samples}};
 			std::ofstream(fcache, std::ios::binary) << fj.dump();
 			double fsec = std::chrono::duration<double>(std::chrono::steady_clock::now() - f0).count();
@@ -1997,6 +2127,7 @@ static bool load_energy(const Tools &t, Analysis &an, const fs::path &work)
 	int rate = 16000;
 	auto pcm = read_wav_s16_mono(wav, rate);
 	an.e = energy_frames(pcm, rate);
+	audio_rhythm(pcm, rate, an.e.size(), an.laugh, an.music);
 	return true;
 }
 
@@ -2132,6 +2263,8 @@ static int engine_main(const std::vector<std::string> &args)
 	bool check = false;
 	int max_clips = 1;
 	double min_score = 0;
+	double skip_before = 0;
+	bool smart_force = false;
 	std::string notify;
 	EditOpts ed;
 	for (size_t i = 0; i < args.size(); i++) {
@@ -2161,6 +2294,10 @@ static int engine_main(const std::vector<std::string> &args)
 			o.model_size = next();
 		else if (a == "--notify")
 			notify = next();
+		else if (a == "--skip-before")
+			skip_before = std::atof(next().c_str());
+		else if (a == "--smart")
+			smart_force = true;
 		else if (a == "--min-score")
 			min_score = std::atof(next().c_str());
 		else if (a == "--max-clips")
@@ -2242,27 +2379,39 @@ static int engine_main(const std::vector<std::string> &args)
 	logln("Palabras transcritas: " + std::to_string(an.words.size()) + " (" + an.asr + ")");
 
 	CategoryProfile pr = profile_for(o.category);
-	std::vector<double> e_masked = an.e;
-	double floor_db = percentile(an.e, 0.1);
-	std::vector<Word> words_masked = an.words;
-	int made = 0;
-	std::string first_dir;
-	for (int ci = 0; ci < max_clips; ci++) {
-		Moment m = select_moment(e_masked, words_masked, an.duration, pr, ci == 0 ? o.trigger : "import");
-		if (ci > 0 && m.score < 20)
-			break;
-		// excluir esta zona para el siguiente clip
-		for (size_t i = (size_t)std::max(0.0, m.start / 0.1); i < e_masked.size() && i * 0.1 < m.end; i++)
-			e_masked[i] = floor_db - 20;
-		words_masked.erase(std::remove_if(words_masked.begin(), words_masked.end(),
-						  [&](const Word &w) { return w.start >= m.start && w.end <= m.end; }),
-				   words_masked.end());
-		if (m.score <= 0 && ci > 0)
-			break;
-		if (ci == 0 && o.trigger == "continuo" && m.score < min_score) {
-			// captura continua: no se guarda lo que no llega al mínimo (y se libera el disco)
-			logln("Captura continua: mejor momento " + std::to_string((int)m.score) + " < mínimo " +
-			      std::to_string((int)min_score) + "; se descarta");
+	// --- elegir momentos ---
+	std::vector<SmartMoment> picks;
+	bool smart = o.trigger == "continuo" || o.trigger == "import" || smart_force;
+	if (smart) {
+		Features F;
+		F.e = an.e;
+		F.laugh = an.laugh;
+		F.music = an.music;
+		F.motion = video_motion(t.ffmpeg, an.input, an.duration, work, an.e.size());
+		picks = select_smart(F, an.words, an.duration, max_clips, skip_before);
+		logln("Detección inteligente: " + std::to_string(picks.size()) + " momentos candidatos");
+	}
+	if (picks.empty() && !(smart && o.trigger == "continuo")) {
+		std::vector<double> e_masked = an.e;
+		double floor_db = percentile(an.e, 0.1);
+		std::vector<Word> words_masked = an.words;
+		for (int ci = 0; ci < max_clips; ci++) {
+			Moment m = select_moment(e_masked, words_masked, an.duration, pr, ci == 0 ? o.trigger : "import");
+			if (ci > 0 && m.score < 20)
+				break;
+			for (size_t i = (size_t)std::max(0.0, m.start / 0.1); i < e_masked.size() && i * 0.1 < m.end; i++)
+				e_masked[i] = floor_db - 20;
+			words_masked.erase(std::remove_if(words_masked.begin(), words_masked.end(),
+							  [&](const Word &w) { return w.start >= m.start && w.end <= m.end; }),
+					   words_masked.end());
+			picks.push_back({m, "epico", "⚡ Momento destacado"});
+		}
+	}
+	if (o.trigger == "continuo") { // captura continua: solo lo que llega al mínimo
+		picks.erase(std::remove_if(picks.begin(), picks.end(), [&](const SmartMoment &p) { return p.m.score < min_score; }),
+			    picks.end());
+		if (picks.empty()) {
+			logln("Captura continua: ningún momento llega al mínimo " + std::to_string((int)min_score) + "; se descarta");
 			g_log.close();
 			std::error_code ec;
 			fs::remove_all(work, ec);
@@ -2270,10 +2419,15 @@ static int engine_main(const std::vector<std::string> &args)
 			std::cout << "descartado\n";
 			return 0;
 		}
-		logln("Momento " + std::to_string(ci + 1) + ": " + fx3(m.start) + "–" + fx3(m.end) + " s (pico " + fx3(m.peak) +
-		      "), puntuación " + std::to_string((int)m.score));
+	}
+	int made = 0;
+	std::string first_dir;
+	for (int ci = 0; ci < (int)picks.size(); ci++) {
+		Moment m = picks[ci].m;
+		logln("Momento " + std::to_string(ci + 1) + " [" + picks[ci].type + "]: " + fx3(m.start) + "–" + fx3(m.end) +
+		      " s (pico " + fx3(m.peak) + "), puntuación " + std::to_string((int)m.score));
 
-		std::string cstamp = max_clips > 1 ? stamp + "-" + std::to_string(ci + 1) : stamp;
+		std::string cstamp = picks.size() > 1 ? stamp + "-" + std::to_string(ci + 1) : stamp;
 		fs::path cdir = ci == 0 ? work : o.outdir / "clips" / (cstamp + "_tmp");
 		fs::create_directories(cdir);
 		if (ci > 0) {
@@ -2289,6 +2443,8 @@ static int engine_main(const std::vector<std::string> &args)
 			     {"score", m.score},
 			     {"score_note", "Estimación explicable basada en audio, voz y expresiones; no predice visualizaciones."},
 			     {"reasons", m.reasons},
+			     {"type", picks[ci].type},
+			     {"type_label", picks[ci].label},
 			     {"asr", an.asr},
 			     {"status", "procesando"}};
 		bool ok = produce_clip(t, an, cdir, m, ed, o.formats, pr, meta);

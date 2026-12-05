@@ -69,6 +69,7 @@ function renderGrid() {
     if (f === 'procesando' && c.status !== 'procesando') return false;
     if (f === 'pub' && !pub) return false;
     if (f === 'nopub' && pub) return false;
+    if (f.startsWith('t:') && c.type !== f.slice(2)) return false;
     return true;
   });
   $('#clipCount').textContent = `${clips.length} clips · la puntuación es una estimación explicable, no una promesa de visualizaciones`;
@@ -82,6 +83,7 @@ function renderGrid() {
       <div class="thumb"><img loading="lazy" src="/media/${encodeURIComponent(c.folder)}/thumb.jpg?v=${c.thumb_v}" onerror="this.style.display='none'">
         ${out ? `<video muted loop playsinline preload="none" data-src="/media/${encodeURIComponent(c.folder)}/${encodeURIComponent(out)}"></video>` : ''}
         <span class="badge b-score">★ ${Math.round(c.score || 0)}</span>${st}
+        ${c.type_label && !st ? `<span class="badge b-state">${esc(c.type_label)}</span>` : ''}
         ${lay ? `<span class="badge b-lay">${LAY[lay] || lay}</span>` : ''}
         <span class="badge b-dur">${fmtDur(c.duration_final)}</span></div>
       <div class="info"><div class="t">${esc(c.title || 'Clip')}</div>
