@@ -19,3 +19,11 @@ Estado de todas las pruebas: **No ejecutada**. Una prueba solo se marca como sup
 | T3.6 | Huella en el sistema | Hashes de obs-studio-hook y %APPDATA%\obs-studio sin cambios |
 
 Reglas del laboratorio: OBS principal cerrado; nunca escribir en C:\ProgramData\obs-studio\plugins; sin cámara virtual en las copias portátiles; OBS 33 sin Captura de juego.
+
+## Estado de la versión 0.1.0 (2026-12-05)
+| Elemento | Estado | Evidencia |
+|---|---|---|
+| Plugin `ai-viral-clips.dll` | Compilado (mingw-w64, contra libobs 32.0.0), sin avisos. **No probado en OBS** | Sus 94 importaciones existen en obs.dll/obs-frontend-api.dll de 32.2.2 y 33.0.3 |
+| Motor `aivc-engine` | Versión Linux **probada** con clips de prueba (detección del pico, recorte de silencios, subtítulos, 3 formatos, miniatura, biblioteca). Versión Windows compilada, **no ejecutada** | Ver `docs/changelog.md` |
+| Transcripción real (whisper.cpp) | Ruta de código probada con modelo de prueba (salida vacía). **Sin probar con un modelo real** (descarga de modelos bloqueada en el entorno de compilación) | — |
+| T0.1 … T3.6 | No ejecutadas | — |

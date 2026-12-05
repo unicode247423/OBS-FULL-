@@ -1,0 +1,789 @@
+/*
+ * AI Viral Clips — plugin de OBS Studio (v0.1)
+ * Copyright (C) 2026 AI Viral Clips
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Funciones v0.1:
+ *  - Búfer continuo propio ("AI Ring"): salida replay_buffer privada con
+ *    codificadores propios; funciona sin grabar ni transmitir y no usa el
+ *    Replay Buffer del usuario.
+ *  - Guardar clip con botón o atajo de teclado.
+ *  - Detección automática ligera por picos de audio de una fuente elegida.
+ *  - Lanza el motor externo (aivc-engine) para producir los clips finales.
+ *
+ * Reglas de hilos: los callbacks de audio solo calculan niveles y escriben
+ * variables atómicas; nada pesado se ejecuta en hilos de OBS.
+ */
+
+#include "compat/mingw-msvc-intrin.h"
+#include <obs-module.h>
+#include <obs-frontend-api.h>
+#include <util/platform.h>
+#include <util/dstr.h>
+#include <util/threading.h>
+#include <math.h>
+#include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
+OBS_DECLARE_MODULE()
+OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
+
+#define PLUGIN_VERSION "0.1.0"
+#define CONTROL_ID "aivc_control"
+#define T(x) obs_module_text(x)
+#define blog_aivc(level, fmt, ...) blog(level, "[ai-viral-clips] " fmt, ##__VA_ARGS__)
+
+struct aivc {
+	obs_source_t *control; /* fuente privada que guarda los ajustes */
+
+	/* búfer */
+	obs_output_t *ring;
+	obs_encoder_t *venc;
+	obs_encoder_t *aenc;
+	char venc_id[64];
+	bool ring_active;
+
+	/* ajustes vigentes */
+	bool enabled;
+	int buffer_seconds;
+	char clip_dir[1024];
+	bool auto_detect;
+	char detect_source[256];
+	double sensitivity_db;
+	int cooldown_s;
+	int postroll_s;
+	bool auto_process;
+	char category[32];
+	char language[16];
+	bool fmt_9x16, fmt_1x1, fmt_16x9;
+	char engine_path[1024];
+
+	/* detección (escrita desde el hilo de audio) */
+	obs_weak_source_t *det_weak;
+	volatile long trigger_pending; /* 1 = hay un disparo esperando post-roll */
+	uint64_t trigger_ns;
+	uint64_t last_save_ns;
+	double baseline_db;
+	double short_db;
+	int above_ms;
+	volatile long current_level_x10; /* nivel actual en dBFS*10 para la UI */
+
+	/* estado */
+	char last_clip[1024];
+	char last_trigger[16];
+	int clips_session;
+	pthread_mutex_t mutex;
+};
+
+static struct aivc *g = NULL;
+
+/* ------------------------------------------------------------------ */
+/* Utilidades                                                          */
+/* ------------------------------------------------------------------ */
+
+static void default_clip_dir(char *out, size_t len)
+{
+	const char *rec = obs_frontend_get_current_record_output_path();
+	struct dstr d = {0};
+	if (rec && *rec)
+		dstr_printf(&d, "%s/AIViralClips", rec);
+	else {
+		char *home = os_get_config_path_ptr("");
+		dstr_printf(&d, "%sAIViralClips", home ? home : "");
+		bfree(home);
+	}
+	bfree((void *)rec);
+	strncpy(out, d.array ? d.array : "AIViralClips", len - 1);
+	out[len - 1] = 0;
+	dstr_free(&d);
+}
+
+static bool encoder_available(const char *id)
+{
+	const char *type;
+	for (size_t i = 0; obs_enum_encoder_types(i, &type); i++) {
+		if (strcmp(type, id) == 0)
+			return true;
+	}
+	return false;
+}
+
+static const char *pick_video_encoder(void)
+{
+	static const char *ids[] = {"obs_nvenc_h264_tex", "jim_nvenc", "h264_texture_amf", "obs_qsv11_v2",
+				    "obs_nvenc_h264_soft", "obs_x264"};
+	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
+		if (encoder_available(ids[i]))
+			return ids[i];
+	}
+	return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Motor externo                                                       */
+/* ------------------------------------------------------------------ */
+
+/* Busca el motor: ruta configurada > %LOCALAPPDATA%\AIViralClips\engine > carpeta de datos del plugin */
+static char *find_engine(void)
+{
+	if (*g->engine_path && os_file_exists(g->engine_path))
+		return bstrdup(g->engine_path);
+#ifdef _WIN32
+	const char *lad = getenv("LOCALAPPDATA");
+	if (lad) {
+		struct dstr d = {0};
+		dstr_printf(&d, "%s\\AIViralClips\\engine\\aivc-engine.exe", lad);
+		if (os_file_exists(d.array))
+			return d.array;
+		dstr_free(&d);
+	}
+#endif
+	char *f = obs_module_file("engine/aivc-engine.exe");
+	if (f && os_file_exists(f))
+		return f;
+	bfree(f);
+	return NULL;
+}
+
+static void launch_engine(const char *clip_path, const char *trigger)
+{
+	char *engine = find_engine();
+	if (!engine) {
+		blog_aivc(LOG_WARNING, "Motor aivc-engine.exe no encontrado; el clip queda sin procesar");
+		return;
+	}
+
+	struct dstr formats = {0};
+	if (g->fmt_9x16)
+		dstr_cat(&formats, "9x16,");
+	if (g->fmt_1x1)
+		dstr_cat(&formats, "1x1,");
+	if (g->fmt_16x9)
+		dstr_cat(&formats, "16x9,");
+	if (formats.len)
+		dstr_resize(&formats, formats.len - 1);
+	else
+		dstr_copy(&formats, "9x16");
+
+	struct dstr cmd = {0};
+	dstr_printf(&cmd, "\"%s\" --input \"%s\" --outdir \"%s\" --formats %s --category %s --lang %s --trigger %s", engine,
+		    clip_path, g->clip_dir, formats.array, g->category, g->language, trigger);
+	blog_aivc(LOG_INFO, "Lanzando motor: %s", cmd.array);
+
+#ifdef _WIN32
+	wchar_t *wcmd = NULL;
+	os_utf8_to_wcs_ptr(cmd.array, 0, &wcmd);
+	STARTUPINFOW si = {0};
+	PROCESS_INFORMATION pi = {0};
+	si.cb = sizeof(si);
+	if (wcmd && CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
+				   NULL, NULL, &si, &pi)) {
+		CloseHandle(pi.hThread);
+		CloseHandle(pi.hProcess);
+	} else {
+		blog_aivc(LOG_WARNING, "No se pudo lanzar el motor (error %lu)", (unsigned long)GetLastError());
+	}
+	bfree(wcmd);
+#else
+	(void)trigger;
+	blog_aivc(LOG_INFO, "Lanzar el motor solo está implementado en Windows en v0.1");
+#endif
+	dstr_free(&cmd);
+	dstr_free(&formats);
+	bfree(engine);
+}
+
+/* ------------------------------------------------------------------ */
+/* Búfer (AI Ring)                                                     */
+/* ------------------------------------------------------------------ */
+
+static void ring_saved_cb(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(cd);
+	if (!g || !g->ring)
+		return;
+
+	calldata_t out = {0};
+	proc_handler_t *ph = obs_output_get_proc_handler(g->ring);
+	proc_handler_call(ph, "get_last_replay", &out);
+	const char *path = calldata_string(&out, "path");
+
+	char trigger[16];
+	pthread_mutex_lock(&g->mutex);
+	if (path) {
+		strncpy(g->last_clip, path, sizeof(g->last_clip) - 1);
+		g->last_clip[sizeof(g->last_clip) - 1] = 0;
+	}
+	g->clips_session++;
+	strncpy(trigger, g->last_trigger, sizeof(trigger));
+	trigger[sizeof(trigger) - 1] = 0;
+	pthread_mutex_unlock(&g->mutex);
+
+	blog_aivc(LOG_INFO, "Clip guardado: %s (origen: %s)", path ? path : "?", trigger);
+	if (path && g->auto_process)
+		launch_engine(path, trigger);
+	calldata_free(&out);
+}
+
+static void ring_stop(void)
+{
+	if (g->ring) {
+		signal_handler_t *sh = obs_output_get_signal_handler(g->ring);
+		signal_handler_disconnect(sh, "saved", ring_saved_cb, NULL);
+		if (obs_output_active(g->ring))
+			obs_output_stop(g->ring);
+		obs_output_release(g->ring);
+		g->ring = NULL;
+	}
+	obs_encoder_release(g->venc);
+	obs_encoder_release(g->aenc);
+	g->venc = NULL;
+	g->aenc = NULL;
+	g->ring_active = false;
+}
+
+static bool ring_start(void)
+{
+	ring_stop();
+	if (!g->enabled)
+		return false;
+
+	const char *vid = pick_video_encoder();
+	if (!vid) {
+		blog_aivc(LOG_ERROR, "No hay codificador de vídeo disponible");
+		return false;
+	}
+	strncpy(g->venc_id, vid, sizeof(g->venc_id) - 1);
+
+	obs_data_t *vs = obs_data_create();
+	if (strcmp(vid, "obs_x264") == 0) {
+		obs_data_set_string(vs, "rate_control", "CBR");
+		obs_data_set_int(vs, "bitrate", 8000);
+		obs_data_set_string(vs, "preset", "veryfast");
+	} else {
+		obs_data_set_string(vs, "rate_control", "CBR");
+		obs_data_set_int(vs, "bitrate", 12000);
+	}
+	obs_data_set_int(vs, "keyint_sec", 2);
+	g->venc = obs_video_encoder_create(vid, "aivc_video", vs, NULL);
+	obs_data_release(vs);
+
+	obs_data_t *as = obs_data_create();
+	obs_data_set_int(as, "bitrate", 160);
+	g->aenc = obs_audio_encoder_create("ffmpeg_aac", "aivc_audio", as, 0, NULL);
+	obs_data_release(as);
+
+	if (!g->venc || !g->aenc) {
+		blog_aivc(LOG_ERROR, "No se pudieron crear los codificadores (%s / ffmpeg_aac)", vid);
+		ring_stop();
+		return false;
+	}
+	obs_encoder_set_video(g->venc, obs_get_video());
+	obs_encoder_set_audio(g->aenc, obs_get_audio());
+
+	os_mkdirs(g->clip_dir);
+	struct dstr raw = {0};
+	dstr_printf(&raw, "%s/raw", g->clip_dir);
+	os_mkdirs(raw.array);
+
+	obs_data_t *os = obs_data_create();
+	obs_data_set_string(os, "directory", raw.array);
+	obs_data_set_string(os, "format", "AIVC %CCYY-%MM-%DD %hh-%mm-%ss");
+	obs_data_set_string(os, "extension", "mp4");
+	obs_data_set_bool(os, "allow_spaces", true);
+	obs_data_set_int(os, "max_time_sec", g->buffer_seconds);
+	obs_data_set_int(os, "max_size_mb", 4096);
+	g->ring = obs_output_create("replay_buffer", "aivc_ring", os, NULL);
+	obs_data_release(os);
+	dstr_free(&raw);
+
+	if (!g->ring) {
+		blog_aivc(LOG_ERROR, "No se pudo crear la salida replay_buffer");
+		ring_stop();
+		return false;
+	}
+	obs_output_set_video_encoder(g->ring, g->venc);
+	obs_output_set_audio_encoder(g->ring, g->aenc, 0);
+	obs_output_set_mixers(g->ring, 1);
+
+	signal_handler_t *sh = obs_output_get_signal_handler(g->ring);
+	signal_handler_connect(sh, "saved", ring_saved_cb, NULL);
+
+	g->ring_active = obs_output_start(g->ring);
+	if (!g->ring_active) {
+		const char *err = obs_output_get_last_error(g->ring);
+		blog_aivc(LOG_ERROR, "No se pudo iniciar el búfer: %s", err ? err : "desconocido");
+		ring_stop();
+		return false;
+	}
+	blog_aivc(LOG_INFO, "Búfer activo: %d s, codificador %s, carpeta %s", g->buffer_seconds, vid, g->clip_dir);
+	return true;
+}
+
+static void save_clip(const char *trigger)
+{
+	if (!g || !g->ring || !obs_output_active(g->ring)) {
+		blog_aivc(LOG_WARNING, "Guardar clip: el búfer no está activo");
+		return;
+	}
+	pthread_mutex_lock(&g->mutex);
+	strncpy(g->last_trigger, trigger, sizeof(g->last_trigger) - 1);
+	g->last_trigger[sizeof(g->last_trigger) - 1] = 0;
+	pthread_mutex_unlock(&g->mutex);
+
+	calldata_t cd = {0};
+	proc_handler_call(obs_output_get_proc_handler(g->ring), "save", &cd);
+	calldata_free(&cd);
+	g->last_save_ns = os_gettime_ns();
+}
+
+/* ------------------------------------------------------------------ */
+/* Detección automática por audio                                       */
+/* ------------------------------------------------------------------ */
+
+static void audio_capture_cb(void *param, obs_source_t *source, const struct audio_data *audio, bool muted)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(source);
+	if (!g || muted || !audio->data[0] || !audio->frames)
+		return;
+
+	const float *s = (const float *)audio->data[0];
+	double sum = 0.0;
+	for (uint32_t i = 0; i < audio->frames; i++)
+		sum += (double)s[i] * s[i];
+	double rms = sqrt(sum / audio->frames);
+	double db = rms > 1e-9 ? 20.0 * log10(rms) : -90.0;
+
+	const struct audio_output_info *ai = audio_output_get_info(obs_get_audio());
+	double block_ms = ai && ai->samples_per_sec ? 1000.0 * audio->frames / ai->samples_per_sec : 21.0;
+
+	/* nivel corto (~150 ms) y línea base lenta (~20 s), solo con voz/sonido presente */
+	double a_short = block_ms / 150.0;
+	if (a_short > 1.0)
+		a_short = 1.0;
+	g->short_db += (db - g->short_db) * a_short;
+	if (db > -60.0) {
+		double a_base = block_ms / 20000.0;
+		g->baseline_db += (db - g->baseline_db) * a_base;
+	}
+	os_atomic_set_long(&g->current_level_x10, (long)(g->short_db * 10.0));
+
+	if (!g->auto_detect || os_atomic_load_long(&g->trigger_pending))
+		return;
+
+	bool loud = g->short_db > g->baseline_db + g->sensitivity_db && g->short_db > -35.0;
+	g->above_ms = loud ? g->above_ms + (int)block_ms : 0;
+
+	uint64_t now = os_gettime_ns();
+	bool cooled = now - g->last_save_ns > (uint64_t)g->cooldown_s * 1000000000ULL;
+	if (g->above_ms >= 400 && cooled) {
+		g->trigger_ns = now;
+		g->above_ms = 0;
+		os_atomic_set_long(&g->trigger_pending, 1);
+	}
+}
+
+static void detect_detach(void)
+{
+	if (g->det_weak) {
+		obs_source_t *src = obs_weak_source_get_source(g->det_weak);
+		if (src) {
+			obs_source_remove_audio_capture_callback(src, audio_capture_cb, NULL);
+			obs_source_release(src);
+		}
+		obs_weak_source_release(g->det_weak);
+		g->det_weak = NULL;
+	}
+}
+
+static void detect_attach(void)
+{
+	detect_detach();
+	if (!*g->detect_source)
+		return;
+	obs_source_t *src = obs_get_source_by_name(g->detect_source);
+	if (!src) {
+		blog_aivc(LOG_WARNING, "Fuente de detección '%s' no encontrada", g->detect_source);
+		return;
+	}
+	g->baseline_db = -45.0;
+	g->short_db = -60.0;
+	obs_source_add_audio_capture_callback(src, audio_capture_cb, NULL);
+	g->det_weak = obs_source_get_weak_source(src);
+	obs_source_release(src);
+	blog_aivc(LOG_INFO, "Detección por audio en '%s' (sensibilidad +%.0f dB)", g->detect_source, g->sensitivity_db);
+}
+
+static void tick_cb(void *param, float seconds)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(seconds);
+	if (!g || !os_atomic_load_long(&g->trigger_pending))
+		return;
+	uint64_t now = os_gettime_ns();
+	if (now - g->trigger_ns >= (uint64_t)g->postroll_s * 1000000000ULL) {
+		os_atomic_set_long(&g->trigger_pending, 0);
+		blog_aivc(LOG_INFO, "Momento detectado por audio; guardando clip");
+		save_clip("auto");
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Ajustes (fuente privada de control)                                  */
+/* ------------------------------------------------------------------ */
+
+static void read_settings(obs_data_t *s)
+{
+	g->enabled = obs_data_get_bool(s, "enabled");
+	g->buffer_seconds = (int)obs_data_get_int(s, "buffer_seconds");
+	const char *dir = obs_data_get_string(s, "clip_dir");
+	if (dir && *dir) {
+		strncpy(g->clip_dir, dir, sizeof(g->clip_dir) - 1);
+		g->clip_dir[sizeof(g->clip_dir) - 1] = 0;
+	} else
+		default_clip_dir(g->clip_dir, sizeof(g->clip_dir));
+	g->auto_detect = obs_data_get_bool(s, "auto_detect");
+	strncpy(g->detect_source, obs_data_get_string(s, "detect_source"), sizeof(g->detect_source) - 1);
+	g->sensitivity_db = obs_data_get_double(s, "sensitivity_db");
+	g->cooldown_s = (int)obs_data_get_int(s, "cooldown_s");
+	g->postroll_s = (int)obs_data_get_int(s, "postroll_s");
+	g->auto_process = obs_data_get_bool(s, "auto_process");
+	strncpy(g->category, obs_data_get_string(s, "category"), sizeof(g->category) - 1);
+	strncpy(g->language, obs_data_get_string(s, "language"), sizeof(g->language) - 1);
+	g->fmt_9x16 = obs_data_get_bool(s, "fmt_9x16");
+	g->fmt_1x1 = obs_data_get_bool(s, "fmt_1x1");
+	g->fmt_16x9 = obs_data_get_bool(s, "fmt_16x9");
+	strncpy(g->engine_path, obs_data_get_string(s, "engine_path"), sizeof(g->engine_path) - 1);
+}
+
+static void save_settings_file(obs_data_t *s)
+{
+	char *dir = obs_module_config_path("");
+	if (dir) {
+		os_mkdirs(dir);
+		bfree(dir);
+	}
+	char *path = obs_module_config_path("settings.json");
+	if (path) {
+		obs_data_save_json_safe(s, path, "tmp", "bak");
+		bfree(path);
+	}
+}
+
+static const char *control_get_name(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	return "AI Viral Clips";
+}
+
+static void control_defaults(obs_data_t *s)
+{
+	char dir[1024];
+	default_clip_dir(dir, sizeof(dir));
+	obs_data_set_default_bool(s, "enabled", true);
+	obs_data_set_default_int(s, "buffer_seconds", 120);
+	obs_data_set_default_string(s, "clip_dir", dir);
+	obs_data_set_default_bool(s, "auto_detect", false);
+	obs_data_set_default_string(s, "detect_source", "");
+	obs_data_set_default_double(s, "sensitivity_db", 14.0);
+	obs_data_set_default_int(s, "cooldown_s", 60);
+	obs_data_set_default_int(s, "postroll_s", 8);
+	obs_data_set_default_bool(s, "auto_process", true);
+	obs_data_set_default_string(s, "category", "gaming");
+	obs_data_set_default_string(s, "language", "auto");
+	obs_data_set_default_bool(s, "fmt_9x16", true);
+	obs_data_set_default_bool(s, "fmt_1x1", false);
+	obs_data_set_default_bool(s, "fmt_16x9", false);
+	obs_data_set_default_string(s, "engine_path", "");
+}
+
+static void apply_settings(obs_data_t *s, bool restart_ring)
+{
+	int old_buf = g->buffer_seconds;
+	bool old_en = g->enabled;
+	char old_dir[1024];
+	strncpy(old_dir, g->clip_dir, sizeof(old_dir));
+	char old_src[256];
+	strncpy(old_src, g->detect_source, sizeof(old_src));
+
+	read_settings(s);
+	save_settings_file(s);
+
+	if (restart_ring || old_buf != g->buffer_seconds || old_en != g->enabled || strcmp(old_dir, g->clip_dir) != 0)
+		ring_start();
+	if (strcmp(old_src, g->detect_source) != 0 || !g->det_weak)
+		detect_attach();
+}
+
+static void *control_create(obs_data_t *settings, obs_source_t *source)
+{
+	UNUSED_PARAMETER(source);
+	UNUSED_PARAMETER(settings);
+	return g;
+}
+
+static void control_destroy(void *data)
+{
+	UNUSED_PARAMETER(data);
+}
+
+static void control_update(void *data, obs_data_t *settings)
+{
+	UNUSED_PARAMETER(data);
+	apply_settings(settings, false);
+}
+
+static bool add_audio_source(void *param, obs_source_t *src)
+{
+	obs_property_t *list = param;
+	uint32_t flags = obs_source_get_output_flags(src);
+	if (flags & OBS_SOURCE_AUDIO) {
+		const char *name = obs_source_get_name(src);
+		obs_property_list_add_string(list, name, name);
+	}
+	return true;
+}
+
+static bool btn_save(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	UNUSED_PARAMETER(data);
+	save_clip("manual");
+	return false;
+}
+
+static bool btn_open_folder(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	UNUSED_PARAMETER(data);
+	os_mkdirs(g->clip_dir);
+#ifdef _WIN32
+	wchar_t *w = NULL;
+	os_utf8_to_wcs_ptr(g->clip_dir, 0, &w);
+	if (w)
+		ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL);
+	bfree(w);
+#endif
+	return false;
+}
+
+static bool btn_restart(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	UNUSED_PARAMETER(data);
+	obs_data_t *s = obs_source_get_settings(g->control);
+	apply_settings(s, true);
+	obs_data_release(s);
+	return false;
+}
+
+static obs_properties_t *control_properties(void *data)
+{
+	UNUSED_PARAMETER(data);
+	obs_properties_t *props = obs_properties_create();
+
+	struct dstr status = {0};
+	pthread_mutex_lock(&g->mutex);
+	dstr_printf(&status, "%s %s\n%s: %s (%s)\n%s: %d\n%s: %s", T("Status.Version"), PLUGIN_VERSION, T("Status.Buffer"),
+		    g->ring_active ? T("Status.Active") : T("Status.Inactive"), g->venc_id, T("Status.ClipsSession"),
+		    g->clips_session, T("Status.LastClip"), *g->last_clip ? g->last_clip : "-");
+	pthread_mutex_unlock(&g->mutex);
+	obs_property_t *info = obs_properties_add_text(props, "status", status.array, OBS_TEXT_INFO);
+	UNUSED_PARAMETER(info);
+	dstr_free(&status);
+
+	obs_properties_add_button(props, "btn_save", T("SaveClipNow"), btn_save);
+	obs_properties_add_button(props, "btn_open", T("OpenClipFolder"), btn_open_folder);
+
+	obs_properties_t *buf = obs_properties_create();
+	obs_properties_add_bool(buf, "enabled", T("BufferEnabled"));
+	obs_properties_add_int_slider(buf, "buffer_seconds", T("BufferSeconds"), 30, 600, 10);
+	obs_properties_add_path(buf, "clip_dir", T("ClipFolder"), OBS_PATH_DIRECTORY, NULL, NULL);
+	obs_properties_add_button(buf, "btn_restart", T("RestartBuffer"), btn_restart);
+	obs_properties_add_group(props, "grp_buffer", T("Group.Buffer"), OBS_GROUP_NORMAL, buf);
+
+	obs_properties_t *det = obs_properties_create();
+	obs_properties_add_bool(det, "auto_detect", T("AutoDetect"));
+	obs_property_t *list = obs_properties_add_list(det, "detect_source", T("DetectSource"), OBS_COMBO_TYPE_LIST,
+						       OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(list, T("None"), "");
+	obs_enum_sources(add_audio_source, list);
+	obs_properties_add_float_slider(det, "sensitivity_db", T("Sensitivity"), 6.0, 30.0, 1.0);
+	obs_properties_add_int_slider(det, "cooldown_s", T("Cooldown"), 10, 600, 5);
+	obs_properties_add_int_slider(det, "postroll_s", T("Postroll"), 2, 30, 1);
+	obs_properties_add_group(props, "grp_detect", T("Group.Detect"), OBS_GROUP_NORMAL, det);
+
+	obs_properties_t *prod = obs_properties_create();
+	obs_properties_add_bool(prod, "auto_process", T("AutoProcess"));
+	obs_property_t *cat = obs_properties_add_list(prod, "category", T("Category"), OBS_COMBO_TYPE_LIST,
+						      OBS_COMBO_FORMAT_STRING);
+	const char *cats[] = {"gaming", "podcast", "interview", "reaction", "education", "sports", "events", "business"};
+	for (size_t i = 0; i < sizeof(cats) / sizeof(cats[0]); i++) {
+		struct dstr key = {0};
+		dstr_printf(&key, "Category.%s", cats[i]);
+		obs_property_list_add_string(cat, T(key.array), cats[i]);
+		dstr_free(&key);
+	}
+	obs_property_t *lang = obs_properties_add_list(prod, "language", T("Language"), OBS_COMBO_TYPE_LIST,
+						       OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(lang, T("Language.auto"), "auto");
+	obs_property_list_add_string(lang, "Español", "es");
+	obs_property_list_add_string(lang, "English", "en");
+	obs_property_list_add_string(lang, "Português", "pt");
+	obs_properties_add_bool(prod, "fmt_9x16", "9:16 (TikTok, Reels, Shorts)");
+	obs_properties_add_bool(prod, "fmt_1x1", "1:1");
+	obs_properties_add_bool(prod, "fmt_16x9", "16:9");
+	obs_properties_add_path(prod, "engine_path", T("EnginePath"), OBS_PATH_FILE, "aivc-engine.exe (aivc-engine.exe)",
+				NULL);
+	obs_properties_add_group(props, "grp_prod", T("Group.Production"), OBS_GROUP_NORMAL, prod);
+
+	return props;
+}
+
+static struct obs_source_info control_info = {
+	.id = CONTROL_ID,
+	.type = OBS_SOURCE_TYPE_INPUT,
+	.output_flags = OBS_SOURCE_CAP_DISABLED,
+	.get_name = control_get_name,
+	.create = control_create,
+	.destroy = control_destroy,
+	.update = control_update,
+	.get_defaults = control_defaults,
+	.get_properties = control_properties,
+};
+
+/* ------------------------------------------------------------------ */
+/* Integración con la interfaz de OBS                                  */
+/* ------------------------------------------------------------------ */
+
+static obs_hotkey_id hotkey_save = OBS_INVALID_HOTKEY_ID;
+
+static void hotkey_save_cb(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(id);
+	UNUSED_PARAMETER(hotkey);
+	if (pressed)
+		save_clip("hotkey");
+}
+
+static void tools_menu_cb(void *data)
+{
+	UNUSED_PARAMETER(data);
+	if (g && g->control)
+		obs_frontend_open_source_properties(g->control);
+}
+
+static void load_hotkey(void)
+{
+	char *path = obs_module_config_path("hotkeys.json");
+	obs_data_t *d = path ? obs_data_create_from_json_file(path) : NULL;
+	if (d) {
+		obs_data_array_t *arr = obs_data_get_array(d, "save_clip");
+		if (arr) {
+			obs_hotkey_load(hotkey_save, arr);
+			obs_data_array_release(arr);
+		}
+		obs_data_release(d);
+	}
+	bfree(path);
+}
+
+static void save_hotkey(void)
+{
+	char *path = obs_module_config_path("hotkeys.json");
+	if (!path)
+		return;
+	obs_data_t *d = obs_data_create();
+	obs_data_array_t *arr = obs_hotkey_save(hotkey_save);
+	obs_data_set_array(d, "save_clip", arr);
+	obs_data_save_json_safe(d, path, "tmp", "bak");
+	obs_data_array_release(arr);
+	obs_data_release(d);
+	bfree(path);
+}
+
+static void frontend_event_cb(enum obs_frontend_event event, void *data)
+{
+	UNUSED_PARAMETER(data);
+	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
+		char *path = obs_module_config_path("settings.json");
+		obs_data_t *s = path ? obs_data_create_from_json_file_safe(path, "bak") : NULL;
+		bfree(path);
+		if (!s)
+			s = obs_data_create();
+		g->control = obs_source_create_private(CONTROL_ID, "AI Viral Clips", s);
+		obs_data_release(s);
+
+		obs_data_t *cur = obs_source_get_settings(g->control);
+		read_settings(cur);
+		obs_data_release(cur);
+		ring_start();
+		detect_attach();
+		load_hotkey();
+	} else if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED) {
+		detect_attach();
+	} else if (event == OBS_FRONTEND_EVENT_EXIT) {
+		save_hotkey();
+		detect_detach();
+		ring_stop();
+		obs_source_release(g->control);
+		g->control = NULL;
+	}
+}
+
+bool obs_module_load(void)
+{
+	g = bzalloc(sizeof(struct aivc));
+	pthread_mutex_init(&g->mutex, NULL);
+	strcpy(g->category, "gaming");
+	strcpy(g->language, "auto");
+	g->fmt_9x16 = true;
+
+	obs_register_source(&control_info);
+	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
+	obs_frontend_add_tools_menu_item("AI Viral Clips", tools_menu_cb, NULL);
+	obs_frontend_add_event_callback(frontend_event_cb, NULL);
+	obs_add_tick_callback(tick_cb, NULL);
+
+	blog_aivc(LOG_INFO, "Cargado v%s (compilado contra libobs %d.%d.%d)", PLUGIN_VERSION, LIBOBS_API_MAJOR_VER,
+		  LIBOBS_API_MINOR_VER, LIBOBS_API_PATCH_VER);
+	return true;
+}
+
+void obs_module_unload(void)
+{
+	if (!g)
+		return;
+	obs_remove_tick_callback(tick_cb, NULL);
+	obs_frontend_remove_event_callback(frontend_event_cb, NULL);
+	if (hotkey_save != OBS_INVALID_HOTKEY_ID)
+		obs_hotkey_unregister(hotkey_save);
+	detect_detach();
+	ring_stop();
+	if (g->control)
+		obs_source_release(g->control);
+	pthread_mutex_destroy(&g->mutex);
+	bfree(g);
+	g = NULL;
+	blog(LOG_INFO, "[ai-viral-clips] Descargado");
+}
+
+const char *obs_module_description(void)
+{
+	return "AI Viral Clips: búfer continuo, detección de momentos y producción de clips para redes sociales.";
+}
