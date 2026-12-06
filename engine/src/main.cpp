@@ -44,7 +44,7 @@
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
-static const char *ENGINE_VERSION = "0.4.0";
+static const char *ENGINE_VERSION = "0.5.0";
 
 // ---------------------------------------------------------------------------
 // Utilidades de texto y rutas

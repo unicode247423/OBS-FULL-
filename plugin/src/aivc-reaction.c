@@ -109,6 +109,8 @@ static struct {
 	int dir_mode; /* 0 pequeño, 1 grande, 2 hablando */
 	uint64_t dir_since;
 	int dir_corner;
+	float busy_s[4];
+	bool busy_init;
 	float react_acc, speak_acc;
 	char dir_reason[128];
 	float dir_t, live_t;
@@ -178,7 +180,7 @@ static bool shm_init(void)
 static const char *DEFAULT_MAP[][2] = {
 	{"open_palm", "activate"},   {"fist", "cancel"},	   {"thumbs_up", "confirm"},	{"thumbs_down", "cancel"},
 	{"point", "none"},	   {"two", "next_layout"},	   {"three", "save_clip"},	{"four", "toggle_director"},
-	{"pinch", "move_cam"},	   {"spread", "bigger"},	   {"squeeze", "smaller"},	{"swipe_left", "cam_left"},
+	{"pinch", "move_cam"},	   {"spread", "none"},	   {"squeeze", "none"},	{"swipe_left", "cam_left"},
 	{"swipe_right", "cam_right"}, {"swipe_up", "cam_up"},	   {"swipe_down", "cam_down"},	{"two_hands", "resize_two_hands"},
 };
 
@@ -866,11 +868,16 @@ static void director_step(float dt, obs_sceneitem_t *cam, const aivc_state_shm *
 	/* esquina que menos tapa: solo si mejora claramente y no se acaba de mover */
 	int corner = R.dir_corner;
 	if (st->content_valid) {
+		/* ocupación suavizada (≈3 s): un pico de un solo análisis no mueve la cámara */
+		float k = R.busy_init ? fminf(1.0f, dt / 3.0f) : 1.0f;
+		for (int i = 0; i < 4; i++)
+			R.busy_s[i] += (st->content_busy[i] - R.busy_s[i]) * k;
+		R.busy_init = true;
 		int best = 0;
 		for (int i = 1; i < 4; i++)
-			if (st->content_busy[i] < st->content_busy[best])
+			if (R.busy_s[i] < R.busy_s[best])
 				best = i;
-		if (best != corner && st->content_busy[corner] - st->content_busy[best] > 0.25f && held > 6.0f)
+		if (best != corner && R.busy_s[corner] - R.busy_s[best] > 0.25f && held > 6.0f)
 			corner = best;
 	}
 	if (mode == R.dir_mode && corner == R.dir_corner && R.have_rect && !R.animating)

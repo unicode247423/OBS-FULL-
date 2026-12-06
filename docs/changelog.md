@@ -1,4 +1,22 @@
 # Registro de cambios
+## 0.5.0 — 2026-12-06 (en laboratorio) · AI Reaction Studio + Jarvis Hand Control
+
+**Arquitectura.** Cuarto proceso `aivc-vision.exe` fuera de OBS: modelos MediaPipe de manos (detector de palmas + 21 puntos) y expresiones (MobileFaceNet, 7 emociones) en ONNX, con ONNX Runtime cargado en tiempo de ejecución (CPU por defecto; DirectML opcional para la RTX). Una sola instancia (mutex), prioridad baja, en reposo cuando nadie pide análisis y se cierra solo a los 2 minutos sin uso o si OBS desaparece. El plugin solo copia fotogramas reducidos (≤960×540) a memoria compartida cuando se piden y mueve la cámara; el panel lee el estado y envía órdenes. Se eligió «modelos de MediaPipe sin el framework MediaPipe»: el framework C++ exige Bazel y el de Python un intérprete; los archivos .task oficiales no se pueden descargar desde aquí.
+
+**Control por gestos.** Mano abierta, puño, pulgar arriba/abajo, señalar, dos, tres, cuatro, pellizco, deslizar en cuatro direcciones, separar/juntar dedos, dos manos acercándose/alejándose y secuencias. Suavizado One Euro, zona muerta, tolerancia a pérdidas, estabilidad por fotogramas, espera contra repeticiones, activación previa con la mano abierta (12 s), confirmación con el pulgar para acciones importantes, modo práctica, acciones configurables por gesto. Pellizcar y mover arrastra la cámara; dos manos la redimensionan.
+
+**Director.** Mide sonrisa, sorpresa, voz y movimiento; agranda la cámara en las reacciones, la achica cuando manda el contenido, elige la esquina que menos tapa, mantiene cada decisión un mínimo de tiempo y se pausa 20 s si mueves la cámara a mano. Explica cada decisión en el panel.
+
+**Panel Reaction Studio.** Vista en vivo de la mano, mapa de gestos, diseños (PiP, círculo, rectángulo redondeado, pantalla dividida, destacada…) y guardado de diseños propios, director, fuentes y edición posterior.
+
+**Edición posterior.** Sincroniza la grabación de la cámara con el contenido por el audio, analiza expresiones, compone 9:16 o 16:9 con la cámara animada, subtítulos con estilo distinto para tu voz y para el contenido, y pistas separadas (Mezcla / Mi voz / Contenido). Se puede volver a componer.
+
+Probado en Windows (OBS portátil 32.2.2, RTX 3070, CPU): `aivc-vision` sobrevive al antivirus, arranca desde el plugin, 15 fps, manos ≈4,6 ms y expresiones ≈8 ms por fotograma. Con un vídeo de prueba como cámara: activación, arrastre por pellizco, cambio de diseño con «dos», deslizar, redimensionar con dos manos y caducidad de la activación. Con la webcam real: rostro y sonrisas detectados (alegría hasta 0,91), el director agrandó la cámara solo; gestos reales reconocidos (mano abierta → activación, deslizar arriba, pellizco y arrastre, pulgar arriba, tres, dos, puño). Director con la captura de pantalla como contenido: achica la cámara y la lleva a la esquina menos ocupada. Edición posterior en Windows con h264_nvenc (16 s en ~12 s), exportada con máster enlazado. Con todo apagado el motor de visión no se inicia.
+
+Corregido tras las pruebas: deslizamientos falsos al saltar el seguimiento de una mano a otra (salto máximo y coherencia de dirección); gestos accidentales al soltar un pellizco (0,5 s de calma); «juntar dedos» achicaba la cámara cada vez que ibas a agarrarla (ya no tiene acción por defecto); un solo análisis con pico de ocupación movía la cámara de esquina (ocupación suavizada ≈3 s); FFmpeg 8 ya no admite `-filter_complex_script` (el grafo va en línea); el contenido ya vertical se salía del cuadro; un proyecto de reacción fallido no se podía recomponer; la explicación decía «Sincronizado por el audio» sin audio común.
+
+Pendiente: búfer propio solo de la cámara para que los clips automáticos lleven la reacción sincronizada (hoy la reacción se compone en edición posterior o queda en la escena grabada); DirectML no medido; separación de voces por pistas (micrófono / escritorio), no por IA.
+
 ## 0.4.0 — 2026-12-06 (en laboratorio)
 
 **Puntuación v2.** Siete factores explicables (interés, emoción, audio, intensidad, contexto, narrativa, calidad) medidos frente a la propia sesión; los factores sin datos no cuentan. Se acabaron los 0/100 sin motivo, el aviso de voz es el correcto (sin voz / fallo de transcripción / falta el modelo) y los títulos salen del contenido sin repetirse. «Repuntuar biblioteca» guarda `meta.v1.json` antes de cambiar nada.

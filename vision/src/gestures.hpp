@@ -127,6 +127,8 @@ struct GestureConfig {
 	float swipe_dist = 0.22f;   // fracción del ancho en ≤ swipe_time
 	float swipe_time = 0.45f;
 	float swipe_cooldown = 0.9f;
+	float jump_max = 0.15f;     // salto máximo del centro de la palma entre fotogramas
+	float post_pinch_quiet = 0.5f; // s sin acciones de gesto estático tras soltar un agarre
 	float pinch_deadzone = 0.012f;
 	std::vector<std::vector<uint32_t>> sequences; // secuencias de gestos (≤ 1,6 s entre pasos)
 };
@@ -147,6 +149,7 @@ struct HandTrack {
 	float last_emit[AIVC_G_COUNT];
 	std::deque<std::array<float, 3>> path; // t, x, y del centro de la palma
 	float swipe_until = 0;
+	float pinch_end_t = -1;
 	uint32_t prev_stable = AIVC_G_NONE;
 	float prev_stable_t = 0;
 	float cx = 0, cy = 0;
@@ -289,12 +292,15 @@ struct GestureEngine {
 			}
 		} else if (ht.pinching && ht.stable != AIVC_G_PINCH) {
 			ht.pinching = false;
+			ht.pinch_end_t = t;
 			emit(AIVC_E_PINCH_END, s, 0, ht.pinch_x, ht.pinch_y, ht.pinch_x - ht.pinch_x0, ht.pinch_y - ht.pinch_y0);
 		}
 
 		// gesto estático nuevo (con espera contra repeticiones)
 		if (ht.stable != before && ht.stable != AIVC_G_NONE && ht.stable != AIVC_G_PINCH) {
-			if (t - ht.last_emit[ht.stable] > cfg.repeat_cooldown) {
+			// justo al soltar un agarre la mano pasa por posturas intermedias: no se convierten en acciones
+			bool settling = ht.pinch_end_t > 0 && t - ht.pinch_end_t < cfg.post_pinch_quiet && ht.stable != AIVC_G_OPEN_PALM;
+			if (!settling && t - ht.last_emit[ht.stable] > cfg.repeat_cooldown) {
 				emit(AIVC_E_GESTURE, ht.stable, s, ht.cx, ht.cy);
 				ht.last_emit[ht.stable] = t;
 				seq_push(t, ht.stable);
@@ -307,6 +313,9 @@ struct GestureEngine {
 			emit(AIVC_E_SQUEEZE, s, 0, ht.cx, ht.cy);
 
 		// deslizar: solo con la mano abierta y sin agarre, desplazamiento rápido y claro en un eje
+		// un salto brusco del centro entre dos fotogramas es un cambio de mano o una redetección, no un gesto
+		if (!ht.path.empty() && std::hypot(ht.cx - ht.path.back()[1], ht.cy - ht.path.back()[2]) > cfg.jump_max)
+			ht.path.clear();
 		ht.path.push_back({t, ht.cx, ht.cy});
 		while (!ht.path.empty() && t - ht.path.front()[0] > cfg.swipe_time)
 			ht.path.pop_front();
@@ -318,6 +327,21 @@ struct GestureEngine {
 				ev = dx < 0 ? AIVC_E_SWIPE_LEFT : AIVC_E_SWIPE_RIGHT;
 			else if (std::fabs(dy) > cfg.swipe_dist && std::fabs(dy) > 2.2f * std::fabs(dx))
 				ev = dy < 0 ? AIVC_E_SWIPE_UP : AIVC_E_SWIPE_DOWN;
+			if (ev) {
+				// coherencia: la mayoría de los pasos deben ir en la dirección del deslizamiento
+				int good = 0, tot = 0;
+				bool horiz = ev == AIVC_E_SWIPE_LEFT || ev == AIVC_E_SWIPE_RIGHT;
+				float sgn = horiz ? (dx < 0 ? -1.f : 1.f) : (dy < 0 ? -1.f : 1.f);
+				for (size_t k = 1; k < ht.path.size(); k++) {
+					float d = horiz ? ht.path[k][1] - ht.path[k - 1][1] : ht.path[k][2] - ht.path[k - 1][2];
+					if (std::fabs(d) < 0.004f)
+						continue;
+					tot++;
+					good += d * sgn > 0;
+				}
+				if (tot < 3 || good < 0.75f * tot)
+					ev = AIVC_E_NONE;
+			}
 			if (ev) {
 				emit(ev, s, 0, ht.cx, ht.cy, dx, dy);
 				ht.swipe_until = t + cfg.swipe_cooldown;

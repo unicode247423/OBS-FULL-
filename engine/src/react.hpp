@@ -228,6 +228,11 @@ static int main_react(Opts o)
 		return 3;
 	}
 	meta["status"] = "procesando";
+	// las fuentes se guardan desde el principio: un proyecto que falla se puede volver a componer
+	if (!meta.contains("react") || !meta["react"].is_object())
+		meta["react"] = json::object();
+	meta["react"]["content"] = path_utf8(o.content);
+	meta["react"]["camera"] = path_utf8(o.camera);
 	meta["title"] = meta.value("title", "Reacción · " + o.content.stem().string());
 	write_meta(dir, meta);
 	int cw, ch, kw, kh;
@@ -388,7 +393,9 @@ static int main_react(Opts o)
 			   << ",setsar=1[k];[c][k]hstack=inputs=2[v0];";
 		}
 	} else {
-		if (vertical) { // fondo difuminado + contenido arriba + cámara debajo
+		if (vertical && ch > cw) // contenido ya vertical: ocupa el cuadro entero y la cámara va encima, abajo
+			fc << "scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop=" << W << ":" << H << ",setsar=1[base];";
+		else if (vertical) { // fondo difuminado + contenido arriba + cámara debajo
 			fc << "split[cbg][cfg];[cbg]scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop=" << W << ":" << H
 			   << ",boxblur=24:2,eq=brightness=-0.18:saturation=0.8[bg];[cfg]scale=" << W << ":-2,setsar=1[fg];[bg][fg]overlay=x=0:y=" << (int)(H * 0.12)
 			   << "[base];";
@@ -454,7 +461,8 @@ static int main_react(Opts o)
 			std::vector<std::string> mk = {"-loop", "1", "-t", fx3(D), "-i", "mask_react.png"};
 			a.insert(a.end(), mk.begin(), mk.end());
 		}
-		std::vector<std::string> fg = {"-filter_complex_script", "filtergraph_react.txt", "-map", "[vout]"};
+		// el grafo va en línea: FFmpeg 8 ya no admite -filter_complex_script (se guarda en disco solo para diagnóstico)
+		std::vector<std::string> fg = {"-filter_complex", fc.str(), "-map", "[vout]"};
 		a.insert(a.end(), fg.begin(), fg.end());
 		for (size_t i = 0; i < amaps.size(); i++) {
 			a.push_back("-map");
@@ -502,7 +510,7 @@ static int main_react(Opts o)
 	meta["score"] = (int)std::lround(std::min(95.0, 50 + 100 * emph / std::max(1.0, D)));
 	meta["score_note"] = "Reacción compuesta: la puntuación indica cuánto destaca tu reacción, no predice visualizaciones.";
 	meta["reasons"] = json::array({{{"factor", "reaccion"}, {"valor", (int)std::lround(100 * emph / std::max(1.0, D))}, {"explicacion", std::to_string(em.size()) + " reacciones destacadas por el director"}},
-				       {{"factor", "sincronia"}, {"valor", manual ? "manual" : fx3(conf)}, {"explicacion", manual ? "Desfase ajustado a mano" : "Sincronizado por el audio"}}});
+				       {{"factor", "sincronia"}, {"valor", manual ? "manual" : fx3(conf)}, {"explicacion", manual ? "Desfase ajustado a mano" : (conf < 6 ? "Sin audio común: se alinearon por el principio (revisa el desfase)" : "Sincronizado por el audio")}}});
 	meta["edit"] = meta.value("edit", json::object());
 	ok = export_outputs(dir, meta, o.exportdir.empty() ? o.outdir / "Exportados" : o.exportdir);
 	meta["status"] = ok ? "listo" : "error";
