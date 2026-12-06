@@ -38,7 +38,7 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.2.0"
+#define PLUGIN_VERSION "0.3.1"
 #define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)
@@ -104,6 +104,58 @@ static struct aivc *g = NULL;
 /* ------------------------------------------------------------------ */
 /* Utilidades                                                          */
 /* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Almacenamiento compartido con el motor y el panel                     */
+/* %LOCALAPPDATA%\AIViralClips\storage.json: {"root": ..., "exports": ...} */
+/* ------------------------------------------------------------------ */
+
+static char *storage_path(void)
+{
+#ifdef _WIN32
+	wchar_t w[1024];
+	DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", w, 1024);
+	if (!n || n >= 1024)
+		return NULL;
+	char *base = NULL;
+	os_wcs_to_utf8_ptr(w, 0, &base);
+	struct dstr d = {0};
+	dstr_printf(&d, "%s\\AIViralClips\\storage.json", base);
+	bfree(base);
+	return d.array;
+#else
+	return NULL;
+#endif
+}
+
+static obs_data_t *storage_load(void)
+{
+	char *p = storage_path();
+	obs_data_t *d = p && os_file_exists(p) ? obs_data_create_from_json_file(p) : NULL;
+	bfree(p);
+	return d ? d : obs_data_create();
+}
+
+static void storage_save_root(const char *root)
+{
+	char *p = storage_path();
+	if (!p)
+		return;
+	obs_data_t *d = storage_load();
+	if (strcmp(obs_data_get_string(d, "root"), root) != 0) {
+		obs_data_set_string(d, "root", root);
+		struct dstr dir = {0};
+		dstr_copy(&dir, p);
+		char *slash = strrchr(dir.array, '\\');
+		if (slash)
+			*slash = 0;
+		os_mkdirs(dir.array);
+		dstr_free(&dir);
+		obs_data_save_json_safe(d, p, "tmp", "bak");
+	}
+	obs_data_release(d);
+	bfree(p);
+}
 
 static void default_clip_dir(char *out, size_t len)
 {
@@ -192,6 +244,13 @@ static void launch_engine(const char *clip_path, const char *trigger)
 	struct dstr cmd = {0};
 	dstr_printf(&cmd, "\"%s\" --input \"%s\" --outdir \"%s\" --formats %s --category %s --lang %s --trigger %s --min-score %d",
 		    engine, clip_path, g->clip_dir, formats.array, g->category, g->language, trigger, g->min_score);
+	{
+		obs_data_t *st = storage_load();
+		const char *ex = obs_data_get_string(st, "exports");
+		if (ex && *ex)
+			dstr_catf(&cmd, " --exportdir \"%s\"", ex);
+		obs_data_release(st);
+	}
 	if (strcmp(trigger, "continuo") == 0) {
 		dstr_catf(&cmd, " --max-clips 3 --skip-before %d", g->cont_count > 0 ? 30 : 0);
 		g->cont_count++;
@@ -463,6 +522,19 @@ static bool ring_start(void)
 	obs_encoder_set_audio(g->aenc, obs_get_audio());
 
 	os_mkdirs(g->clip_dir);
+	{
+		struct dstr probe = {0};
+		dstr_printf(&probe, "%s/raw/.aivc_test", g->clip_dir);
+		struct dstr rawd = {0};
+		dstr_printf(&rawd, "%s/raw", g->clip_dir);
+		os_mkdirs(rawd.array);
+		bool okw = os_quick_write_utf8_file(probe.array, "ok", 2, false);
+		os_unlink(probe.array);
+		if (!okw)
+			blog_aivc(LOG_ERROR, "No se puede escribir en %s (¿disco desconectado o sin permiso?)", rawd.array);
+		dstr_free(&probe);
+		dstr_free(&rawd);
+	}
 	struct dstr raw = {0};
 	dstr_printf(&raw, "%s/raw", g->clip_dir);
 	os_mkdirs(raw.array);
@@ -705,6 +777,7 @@ static void read_settings(obs_data_t *s)
 		g->clip_dir[sizeof(g->clip_dir) - 1] = 0;
 	} else
 		default_clip_dir(g->clip_dir, sizeof(g->clip_dir));
+	storage_save_root(g->clip_dir); /* la carpeta elegida se recuerda para el motor y el panel */
 	aivc_capture_set_hide(obs_data_get_bool(s, "hide_obs"));
 	g->auto_detect = obs_data_get_bool(s, "auto_detect");
 	g->det_mic = obs_data_get_bool(s, "det_mic");
@@ -1070,6 +1143,15 @@ static void frontend_event_cb(enum obs_frontend_event event, void *data)
 		bfree(path);
 		if (!s)
 			s = obs_data_create();
+		{ /* la carpeta principal elegida en el panel tiene prioridad */
+			obs_data_t *st = storage_load();
+			const char *root = obs_data_get_string(st, "root");
+			if (root && *root && strcmp(root, obs_data_get_string(s, "clip_dir")) != 0) {
+				obs_data_set_string(s, "clip_dir", root);
+				blog_aivc(LOG_INFO, "Carpeta principal desde el panel: %s", root);
+			}
+			obs_data_release(st);
+		}
 		/* migración v0.3: búfer de 5 min para clips de hasta 4 min en la captura continua */
 		if (obs_data_get_int(s, "cfg_version") < 3) {
 			if (obs_data_get_int(s, "buffer_seconds") < 300)

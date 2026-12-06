@@ -70,3 +70,32 @@
 - No se implementa (decisión): detección de desnudos o encuadre de partes del cuerpo.
 - Probado en el PC: arranque con búfer 300 s y EcoQoS desactivado; la primera ventana continua produjo 2 clips
   tipo "pelea" con NVENC. Recorte sin webcam probado con un fragmento real (laboratorio).
+
+## 0.3.1 — 2026-12-05 (archivos, nombres y Panel del Creador)
+- Almacenamiento central compartido por plugin, motor y panel (%LOCALAPPDATA%\AIViralClips\storage.json): carpeta raíz
+  y carpeta de exportados elegibles en Configuración; aviso de carpeta inexistente, sin permiso de escritura o poco espacio;
+  el motor se detiene con aviso si quedan menos de 800 MB.
+- El vídeo final se guarda con el título de la IA (Este_momento_no_lo_vi_venir.mp4): sin acentos ni símbolos, máx. 80
+  caracteres, nombres reservados de Windows evitados, duplicados como _2, _3 sin sobrescribir, nombre de respaldo
+  Clip_fecha_id. Junto al vídeo se escriben <nombre>.json (id, título, descripción, hashtags, tipo, puntuación…) y <nombre>.txt.
+- Cambiar el título en el panel renombra el vídeo y sus .json/.txt; la biblioteca reencuentra un vídeo renombrado a mano
+  (por id en el .json) y marca como «Vídeo no encontrado» los movidos o borrados.
+- «Abrir carpeta» abre la carpeta exacta y selecciona el vídeo (SHOpenFolderAndSelectItems); nuevo «Abrir vídeo»;
+  error claro si el archivo ya no está.
+- Textos por red social (TikTok, Instagram, Facebook, YouTube) editables sin tocar el título/descripción originales.
+- Panel del Creador rediseñado: tema oscuro + naranja, secciones Inicio / Mis clips / Actividad de IA / Publicaciones /
+  Cuentas / Configuración, vista compacta para el dock de OBS.
+- Corrección: al volver a producir un clip antiguo se usa la carpeta de exportados elegida en Configuración.
+
+### Pruebas obligatorias ejecutadas en Windows (OBS portátil 32.2.2, 05/12/2026)
+1. Nombre del clip generado: Este_momento_no_lo_vi_venir.mp4 — superada.
+2. Usa el título de la IA — superada.
+3. Descripción conservada en el .json y el .txt — superada.
+4. «Abrir carpeta» abre clips\Exportados — superada (captura del Explorador).
+5. Selecciona el vídeo correcto (_2.mp4, 97,1 MB) — superada.
+6. Cambio de título → El_jugador_no_podia_creer_lo_que_acababa_de_suceder.mp4 + sidecars, sin huérfanos — superada.
+7. Dos vídeos con el mismo título → Este_momento_no_lo_vi_venir.mp4 y …_2.mp4 — superada.
+8. Cambio de carpeta de exportados → el clip nuevo se guardó en Exportados_prueba — superada.
+9. Reinicio de OBS → carpeta y rutas conservadas — superada.
+10. Vídeo enviado a la Papelera desde el Explorador → «Vídeo no encontrado» y error claro al abrir — superada.
+    El reencuentro tras renombrar a mano solo se probó en el laboratorio Linux, no en Windows.

@@ -28,15 +28,17 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlobj.h>
 #endif
 
 #include "httplib.h"
 #include "net.hpp"
 #include "publish.hpp"
+#include "../../engine/src/naming.hpp"
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.2.0";
+static const char *STUDIO_VERSION = "0.3.1";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -237,6 +239,103 @@ static void set_job(const std::string &id, const std::string &status, double pro
 		}
 }
 
+// ---------------------------------------------------------------------------
+// Almacenamiento (storage.json compartido con el plugin y el motor)
+// ---------------------------------------------------------------------------
+
+static json load_storage()
+{
+	json s = json::object();
+	try {
+		s = json::parse(read_file(aivc::storage_file(g_data_dir)));
+	} catch (...) {
+	}
+	return s;
+}
+
+static fs::path exports_dir()
+{
+	json s = load_storage();
+	std::string e = s.value("exports", "");
+	fs::path p = e.empty() ? g_clips_root / "Exportados" : aivc::from_utf8(e);
+	return p.make_preferred();
+}
+
+static json dir_status(const fs::path &p)
+{
+	std::error_code ec;
+	bool exists = fs::exists(p, ec) && fs::is_directory(p, ec);
+	std::string err;
+	bool writable = exists && aivc::writable_dir(p, err);
+	long long mb = aivc::free_mb(p);
+	std::string warn;
+	if (!exists)
+		warn = "La carpeta no existe o el disco está desconectado";
+	else if (!writable)
+		warn = err.empty() ? "Sin permiso de escritura" : err;
+	else if (mb >= 0 && mb < 2048)
+		warn = "Queda poco espacio: " + std::to_string(mb) + " MB";
+	return {{"path", u8(fs::path(p).make_preferred())}, {"exists", exists}, {"writable", writable}, {"free_mb", mb},
+		{"warning", warn}};
+}
+
+// Ruta real de un formato del clip (exportado por el motor ≥ 0.3.1, o el antiguo dentro del proyecto)
+static fs::path clip_file(const fs::path &dir, const json &m, const std::string &fmt)
+{
+	if (m.contains("files") && m["files"].contains(fmt))
+		return aivc::from_utf8(m["files"][fmt].get<std::string>()).make_preferred();
+	std::string legacy = "clip_" + fmt + ".mp4";
+	return (dir / legacy).make_preferred();
+}
+
+static std::string first_fmt(const json &m)
+{
+	if (m.contains("files") && m["files"].is_object() && !m["files"].empty()) {
+		auto outs = m.value("outputs", json::array());
+		if (!outs.empty()) {
+			std::string n = outs[0].get<std::string>();
+			std::string f = n.size() > 9 ? n.substr(5, n.size() - 9) : "9x16";
+			if (m["files"].contains(f))
+				return f;
+		}
+		return m["files"].begin().key();
+	}
+	auto outs = m.value("outputs", json::array());
+	if (!outs.empty()) {
+		std::string n = outs[0].get<std::string>();
+		return n.size() > 9 ? n.substr(5, n.size() - 9) : "9x16";
+	}
+	return "9x16";
+}
+
+// Busca en la carpeta de exportados un vídeo movido o renombrado por su ficha .json (mismo id)
+static bool relink(const fs::path &dir, json &m, const std::string &fmt)
+{
+	fs::path xd = m.contains("export_dir") ? aivc::from_utf8(m["export_dir"].get<std::string>()) : exports_dir();
+	std::error_code ec;
+	if (!fs::exists(xd, ec))
+		return false;
+	for (auto &e : fs::directory_iterator(xd, ec)) {
+		if (e.path().extension() != ".json")
+			continue;
+		try {
+			json side = json::parse(read_file(e.path()));
+			if (side.value("id", "") != m.value("id", "") || side.value("format", "") != fmt)
+				continue;
+			fs::path v = e.path();
+			v.replace_extension(".mp4");
+			if (fs::exists(v, ec)) {
+				m["files"][fmt] = u8(v);
+				write_file_atomic(dir / "meta.json", m.dump(2));
+				logln("Biblioteca: vídeo reencontrado en " + u8(v));
+				return true;
+			}
+		} catch (...) {
+		}
+	}
+	return false;
+}
+
 static json list_clips()
 {
 	json arr = json::array();
@@ -259,6 +358,30 @@ static json list_clips()
 		std::error_code e2;
 		auto thumb = e.path() / "thumb.jpg";
 		m["thumb_v"] = fs::exists(thumb, e2) ? (long long)fs::last_write_time(thumb, e2).time_since_epoch().count() % 1000000007LL : 0;
+		// ubicación real de cada vídeo y detección de movidos/borrados
+		json paths = json::object(), missing = json::array();
+		std::vector<std::string> fmts;
+		if (m.contains("files") && m["files"].is_object())
+			for (auto &[k, v] : m["files"].items())
+				fmts.push_back(k);
+		else
+			for (auto &o : m.value("outputs", json::array())) {
+				std::string n = o.get<std::string>();
+				if (n.size() > 9)
+					fmts.push_back(n.substr(5, n.size() - 9));
+			}
+		for (auto &f : fmts) {
+			fs::path fp = clip_file(e.path(), m, f);
+			if (!fs::exists(fp, e2) && m.value("status", "") != "procesando" && relink(e.path(), m, f))
+				fp = clip_file(e.path(), m, f);
+			paths[f] = u8(fp);
+			if (!fs::exists(fp, e2) && m.value("status", "") != "procesando")
+				missing.push_back(f);
+		}
+		m["paths"] = paths;
+		m["missing"] = missing;
+		m["main_fmt"] = first_fmt(m);
+		m.erase("transcript_words");
 		arr.push_back(m);
 	}
 	std::sort(arr.begin(), arr.end(), [](const json &a, const json &b) { return a.value("id", "") > b.value("id", ""); });
@@ -309,17 +432,30 @@ static int run_engine(const std::vector<std::string> &args, const fs::path &log_
 #endif
 }
 
-static void open_in_shell(const fs::path &p, bool select)
+static void open_in_shell(const fs::path &p0, bool select)
 {
 #ifdef _WIN32
+	fs::path p = p0;
+	p.make_preferred(); // el Explorador no entiende "C:/..." al seleccionar
 	if (select) {
-		std::wstring args = L"/select,\"" + p.wstring() + L"\"";
-		ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+		// abre la carpeta exacta y resalta el archivo
+		CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+		PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(p.wstring().c_str());
+		HRESULT hr = E_FAIL;
+		if (pidl) {
+			hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+			ILFree(pidl);
+		}
+		if (FAILED(hr)) {
+			std::wstring args = L"/select,\"" + p.wstring() + L"\"";
+			ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+		}
+		CoUninitialize();
 	} else
 		ShellExecuteW(nullptr, L"open", p.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
 	(void)select;
-	std::system(("xdg-open \"" + u8(p) + "\" &").c_str());
+	std::system(("xdg-open \"" + u8(p0) + "\" &").c_str());
 #endif
 }
 
@@ -628,6 +764,77 @@ int studio_main(int argc, char **argv)
 	// reproductor oficial de YouTube incrustado (para la fuente de navegador de OBS)
 	srv.Get("/player", [](const httplib::Request &, httplib::Response &res) { serve_file(g_web / "player.html", res); });
 
+	// vídeo real de un clip (dondequiera que esté guardado)
+	srv.Get(R"(/file/([A-Za-z0-9\-]+)/([0-9x]+))", [](const httplib::Request &req, httplib::Response &res) {
+		fs::path d = clip_dir_for(req.matches[1]);
+		if (d.empty()) {
+			res.status = 404;
+			return;
+		}
+		serve_file(clip_file(d, read_meta(d), req.matches[2]), res);
+	});
+
+	srv.Get("/api/storage", [](const httplib::Request &, httplib::Response &res) {
+		json s = load_storage();
+		json_reply(res, {{"root", dir_status(g_clips_root)},
+				 {"raw", dir_status(g_clips_root / "raw")},
+				 {"projects", dir_status(g_clips_root / "clips")},
+				 {"exports", dir_status(exports_dir())},
+				 {"root_pending", s.value("root", "") != "" && aivc::from_utf8(s.value("root", "")).make_preferred() != fs::path(g_clips_root).make_preferred()
+						  ? s.value("root", "") : ""}});
+	});
+	srv.Post("/api/storage", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req), s = load_storage();
+		for (auto k : {"exports", "root"}) {
+			if (!b.contains(k) || !b[k].is_string() || b[k].get<std::string>().empty())
+				continue;
+			fs::path p = aivc::from_utf8(b[k].get<std::string>()).make_preferred();
+			std::string err;
+			if (!p.is_absolute())
+				return json_reply(res, {{"error", "Usa una ruta completa, por ejemplo D:\\Clips"}}, 400);
+			if (!aivc::writable_dir(p, err))
+				return json_reply(res, {{"error", err + " (" + u8(p) + ")"}}, 400);
+			s[k] = u8(p);
+		}
+		{
+			std::lock_guard<std::mutex> lk(g_mx);
+			fs::create_directories(g_data_dir);
+			write_file_atomic(aivc::storage_file(g_data_dir), s.dump(2));
+		}
+		logln("Almacenamiento actualizado: " + s.dump());
+		json_reply(res, {{"ok", true}, {"storage", s}});
+	});
+	srv.Post("/api/storage/pick", [](const httplib::Request &, httplib::Response &res) {
+#ifdef _WIN32
+		CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+		BROWSEINFOW bi{};
+		bi.lpszTitle = L"AI Viral Clips — Elige la carpeta";
+		bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+		bi.hwndOwner = GetForegroundWindow();
+		PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+		std::string path;
+		if (pidl) {
+			wchar_t buf[MAX_PATH * 2];
+			if (SHGetPathFromIDListW(pidl, buf))
+				path = u8(fs::path(buf));
+			CoTaskMemFree(pidl);
+		}
+		CoUninitialize();
+		json_reply(res, {{"path", path}});
+#else
+		json_reply(res, {{"path", ""}});
+#endif
+	});
+	srv.Post("/api/open-browser", [](const httplib::Request &req, httplib::Response &res) {
+		std::string frag = body_json(req).value("hash", "");
+		std::string url = "http://127.0.0.1:" + std::to_string(g_port) + "/" + (frag.empty() ? "" : "#" + frag);
+#ifdef _WIN32
+		std::wstring w(url.begin(), url.end());
+		ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#endif
+		json_reply(res, {{"ok", true}});
+	});
+
 	// archivos de clips
 	srv.Get(R"(/media/([^/]+)/([^/]+))", [](const httplib::Request &req, httplib::Response &res) {
 		std::string folder = req.matches[1], file = req.matches[2];
@@ -672,11 +879,42 @@ int studio_main(int argc, char **argv)
 		json b = body_json(req);
 		std::lock_guard<std::mutex> lk(g_mx);
 		json m = read_meta(d);
+		std::string old_title = m.value("title", "");
 		for (auto k : {"title", "description", "hashtags"})
 			if (b.contains(k) && b[k].is_string())
 				m[k] = b[k];
+		if (b.contains("platform_texts") && b["platform_texts"].is_object())
+			m["platform_texts"] = b["platform_texts"]; // los textos originales no se tocan
+		json renamed = json::object(), errors = json::array();
+		if (m.contains("files") && m["files"].is_object() && !m["files"].empty()) {
+			std::string id = m.value("id", "");
+			fs::path xd = clip_file(d, m, first_fmt(m)).parent_path();
+			std::string base0 = aivc::safe_base(m.value("title", ""), aivc::fallback_base(m.value("created", ""), id));
+			std::string base = m.value("file_base", "");
+			if (m.value("title", "") != old_title || base.empty())
+				base = aivc::unique_base(xd, base0, "", id);
+			std::string mainf = first_fmt(m);
+			json files = m["files"];
+			for (auto &[fmt, v] : m["files"].items()) {
+				fs::path from = aivc::from_utf8(v.get<std::string>());
+				fs::path to = from.parent_path() / aivc::from_utf8(base + (fmt == mainf ? "" : "_" + fmt) + ".mp4");
+				std::error_code ec;
+				if (from != to && fs::exists(from, ec)) {
+					std::string err;
+					if (aivc::move_with_sidecars(from, to, err)) {
+						files[fmt] = u8(to);
+						renamed[fmt] = u8(to.filename());
+					} else
+						errors.push_back("No se pudo renombrar " + u8(from.filename()) + ": " + err);
+				}
+				if (fs::exists(aivc::from_utf8(files[fmt].get<std::string>()), ec))
+					aivc::write_sidecars(aivc::from_utf8(files[fmt].get<std::string>()), m, fmt);
+			}
+			m["files"] = files;
+			m["file_base"] = base;
+		}
 		write_file_atomic(d / "meta.json", m.dump(2));
-		json_reply(res, {{"ok", true}});
+		json_reply(res, {{"ok", errors.empty()}, {"renamed", renamed}, {"errors", errors}});
 	});
 
 	srv.Post(R"(/api/clips/([A-Za-z0-9\-]+)/edit)", [](const httplib::Request &req, httplib::Response &res) {
@@ -700,6 +938,9 @@ int studio_main(int argc, char **argv)
 			for (auto k : {"title", "description", "hashtags"})
 				if (b.contains(k) && b[k].is_string())
 					m[k] = b[k];
+			// Clips antiguos (sin carpeta de exportación): usar la carpeta elegida en Configuración
+			if (m.value("export_dir", "").empty())
+				m["export_dir"] = u8(exports_dir());
 			m["status"] = "procesando";
 			write_file_atomic(d / "meta.json", m.dump(2));
 		}
@@ -718,9 +959,20 @@ int studio_main(int argc, char **argv)
 			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
 		fs::path trash = g_clips_root / "clips" / "_papelera";
 		fs::create_directories(trash);
+		std::lock_guard<std::mutex> lk(g_mx);
+		json m = read_meta(d);
 		std::error_code ec;
-		fs::rename(d, trash / d.filename(), ec);
-		json_reply(res, {{"ok", !ec}, {"error", ec ? ec.message() : ""}});
+		fs::path dest = trash / d.filename();
+		if (m.contains("files") && m["files"].is_object())
+			for (auto &[fmt, v] : m["files"].items()) {
+				fs::path f = aivc::from_utf8(v.get<std::string>());
+				std::string err;
+				if (fs::exists(f, ec))
+					aivc::move_with_sidecars(f, d / f.filename(), err); // el vídeo viaja con su proyecto
+			}
+		fs::rename(d, dest, ec);
+		logln("Clip a la papelera: " + u8(dest));
+		json_reply(res, {{"ok", !ec}, {"error", ec ? ec.message() : ""}, {"trash", u8(dest)}});
 	});
 
 	srv.Post(R"(/api/clips/([A-Za-z0-9\-]+)/open)", [](const httplib::Request &req, httplib::Response &res) {
@@ -728,9 +980,15 @@ int studio_main(int argc, char **argv)
 		if (d.empty())
 			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
 		json m = read_meta(d);
-		fs::path f = m.contains("outputs") && m["outputs"].size() ? d / fs::u8path(m["outputs"][0].get<std::string>()) : d;
-		open_in_shell(f, true);
-		json_reply(res, {{"ok", true}});
+		std::string fmt = req.has_param("fmt") ? req.get_param_value("fmt") : first_fmt(m);
+		fs::path f = clip_file(d, m, fmt);
+		std::error_code ec;
+		if (!fs::exists(f, ec) && !relink(d, m, fmt))
+			return json_reply(res, {{"error", "El vídeo ya no está en " + u8(f) + ". Fue movido o eliminado."}, {"path", u8(f)}}, 404);
+		f = clip_file(d, m, fmt);
+		bool play = req.has_param("play");
+		open_in_shell(f, !play);
+		json_reply(res, {{"ok", true}, {"path", u8(f)}});
 	});
 
 	srv.Post(R"(/api/clips/([A-Za-z0-9\-]+)/publish)", [](const httplib::Request &req, httplib::Response &res) {
@@ -749,18 +1007,18 @@ int studio_main(int argc, char **argv)
 				continue;
 			}
 			std::string fmt = p == "youtube" || p == "tiktok" || p == "instagram" || p == "facebook" ? "9x16" : "9x16";
-			std::string file;
-			for (auto &o : m.value("outputs", json::array()))
-				if (o.get<std::string>().find(fmt) != std::string::npos)
-					file = u8(d / fs::u8path(o.get<std::string>()));
-			if (file.empty() && m.value("outputs", json::array()).size())
-				file = u8(d / fs::u8path(m["outputs"][0].get<std::string>()));
-			if (file.empty()) {
-				errors.push_back(p + ": el clip no tiene vídeo");
+			std::error_code fe;
+			fs::path fp = clip_file(d, m, fmt);
+			if (!fs::exists(fp, fe))
+				fp = clip_file(d, m, first_fmt(m));
+			if (!fs::exists(fp, fe)) {
+				errors.push_back(p + ": el vídeo no está en " + u8(fp));
 				continue;
 			}
-			std::string title = b.value("title", m.value("title", ""));
-			std::string desc = b.value("description", m.value("description", ""));
+			std::string file = u8(fp);
+			json pt = m.value("platform_texts", json::object()).value(p, json::object());
+			std::string title = pt.value("title", b.value("title", m.value("title", "")));
+			std::string desc = pt.value("description", b.value("description", m.value("description", "")));
 			std::string privacy = b.value("privacy", "public");
 			std::string job = add_job("publish", p + " · " + title);
 			std::thread(publish_thread, d, p, file, title, desc, privacy, job).detach();
@@ -788,7 +1046,7 @@ int studio_main(int argc, char **argv)
 		std::thread([=]() {
 			set_job(job, "analizando", 0.1, "transcripción, momentos, rostros y render");
 			fs::path log = g_data_dir / ("import_" + job + ".log");
-			std::vector<std::string> args = {"--input", path, "--outdir", u8(g_clips_root), "--formats", formats,
+			std::vector<std::string> args = {"--input", path, "--outdir", u8(g_clips_root), "--exportdir", u8(exports_dir()), "--formats", formats,
 							 "--category", cat, "--lang", lang, "--trigger", "import",
 							 "--max-clips", std::to_string(max_clips)};
 			if (b.contains("edit"))
@@ -800,7 +1058,10 @@ int studio_main(int argc, char **argv)
 	});
 
 	srv.Post("/api/open-library", [](const httplib::Request &, httplib::Response &res) {
-		open_in_shell(g_clips_root / "clips", false);
+		fs::path xd = exports_dir();
+		std::error_code ec;
+		fs::create_directories(xd, ec);
+		open_in_shell(xd, false);
 		json_reply(res, {{"ok", true}});
 	});
 

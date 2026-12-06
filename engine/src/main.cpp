@@ -28,6 +28,7 @@
 
 #include "json.hpp"
 #include "facedetectcnn.h"
+#include "naming.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -40,7 +41,7 @@
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
-static const char *ENGINE_VERSION = "0.2.0";
+static const char *ENGINE_VERSION = "0.3.1";
 
 // ---------------------------------------------------------------------------
 // Utilidades de texto y rutas
@@ -2202,6 +2203,56 @@ static void trim_source(const Tools &t, const fs::path &dir, json &meta, double 
 	logln("Tramo original guardado: " + fx3(off) + " s + " + fx3(len) + " s → source.mp4");
 }
 
+// Exporta los vídeos finales a la carpeta de exportados con el título de la IA como nombre,
+// junto a su ficha .json/.txt. El proyecto (miniatura, subtítulos, registros) se queda en su carpeta.
+static bool export_outputs(const fs::path &dir, json &meta, const fs::path &exportdir)
+{
+	if (exportdir.empty())
+		return true;
+	std::string err;
+	if (!aivc::writable_dir(exportdir, err)) {
+		meta["export_error"] = err + " (" + path_utf8(exportdir) + ")";
+		logln("Exportar: " + meta["export_error"].get<std::string>());
+		return false;
+	}
+	std::string id = meta.value("id", "");
+	std::string base0 = aivc::safe_base(meta.value("title", ""), aivc::fallback_base(meta.value("created", ""), id));
+	std::string base = aivc::unique_base(exportdir, base0, "", id);
+	json old = meta.value("files", json::object()), files = json::object();
+	meta["project_dir"] = path_utf8(dir);
+	auto outs = meta.value("outputs", json::array());
+	bool ok = true;
+	for (size_t i = 0; i < outs.size(); i++) {
+		std::string name = outs[i].get<std::string>(); // clip_<fmt>.mp4
+		std::string fmt = name.substr(5, name.size() - 9);
+		fs::path target = exportdir / aivc::from_utf8(base + (i == 0 ? "" : "_" + fmt) + ".mp4");
+		if (old.contains(fmt)) { // versión anterior de este mismo clip con otro nombre
+			fs::path prev = aivc::from_utf8(old[fmt].get<std::string>());
+			if (prev != target)
+				aivc::remove_with_sidecars(prev);
+		}
+		if (!aivc::move_file(dir / name, target, err)) {
+			meta["export_error"] = "No se pudo guardar " + path_utf8(target) + ": " + err;
+			logln(meta["export_error"].get<std::string>());
+			ok = false;
+			continue;
+		}
+		files[fmt] = path_utf8(target);
+		aivc::write_sidecars(target, meta, fmt);
+	}
+	for (auto &[fmt, v] : old.items()) // formatos que ya no se producen
+		if (!files.contains(fmt))
+			aivc::remove_with_sidecars(aivc::from_utf8(v.get<std::string>()));
+	meta["files"] = files;
+	meta["file_base"] = base;
+	meta["export_dir"] = path_utf8(exportdir);
+	if (ok) {
+		meta.erase("export_error");
+		logln("Exportado como " + base + ".mp4 en " + path_utf8(exportdir));
+	}
+	return ok;
+}
+
 static int rerender_main(const fs::path &dir0)
 {
 	fs::path dir = fs::absolute(dir0);
@@ -2246,6 +2297,11 @@ static int rerender_main(const fs::path &dir0)
 	std::vector<std::string> formats = meta.value("formats", std::vector<std::string>{"9x16"});
 	auto t0 = std::chrono::steady_clock::now();
 	bool ok = produce_clip(t, an, dir, m, ed, formats, profile_for(meta.value("category", "gaming")), meta);
+	if (ok) {
+		std::string ed_dir = meta.value("export_dir", "");
+		fs::path xd = ed_dir.empty() ? dir.parent_path().parent_path() / "Exportados" : utf8_path(ed_dir);
+		ok = export_outputs(dir, meta, xd);
+	}
 	std::error_code ec;
 	fs::remove(dir / "audio16k.wav", ec);
 	fs::remove(dir / "probe.json", ec);
@@ -2264,6 +2320,7 @@ static int engine_main(const std::vector<std::string> &args)
 	int max_clips = 1;
 	double min_score = 0;
 	double skip_before = 0;
+	fs::path exportdir;
 	bool smart_force = false;
 	std::string notify;
 	EditOpts ed;
@@ -2294,6 +2351,8 @@ static int engine_main(const std::vector<std::string> &args)
 			o.model_size = next();
 		else if (a == "--notify")
 			notify = next();
+		else if (a == "--exportdir")
+			exportdir = utf8_path(next());
 		else if (a == "--skip-before")
 			skip_before = std::atof(next().c_str());
 		else if (a == "--smart")
@@ -2322,6 +2381,10 @@ static int engine_main(const std::vector<std::string> &args)
 		o.input = fs::absolute(o.input);
 	if (!o.outdir.empty())
 		o.outdir = fs::absolute(o.outdir);
+	if (exportdir.empty() && !o.outdir.empty())
+		exportdir = o.outdir / "Exportados";
+	if (!exportdir.empty())
+		exportdir = fs::absolute(exportdir);
 	if (check) {
 		std::cout << "ffmpeg:  " << path_utf8(t.ffmpeg) << "\nffprobe: " << path_utf8(t.ffprobe)
 			  << "\nwhisper: " << path_utf8(t.whisper) << "\nmodelo:  "
@@ -2340,6 +2403,14 @@ static int engine_main(const std::vector<std::string> &args)
 	fs::create_directories(work);
 	g_log.open(work / "engine.log", std::ios::app);
 	logln(std::string("aivc-engine ") + ENGINE_VERSION + " · entrada: " + path_utf8(o.input));
+	for (const fs::path &chk : {o.outdir, exportdir}) {
+		long long mb = aivc::free_mb(chk);
+		if (mb >= 0 && mb < 800) {
+			logln("Espacio insuficiente en " + path_utf8(chk) + ": " + std::to_string(mb) + " MB libres (mínimo 800 MB)");
+			std::cout << "sin_espacio\n";
+			return 6;
+		}
+	}
 
 	Analysis an;
 	an.input = o.input;
@@ -2465,6 +2536,8 @@ static int engine_main(const std::vector<std::string> &args)
 		meta["processing_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 		if (ok && o.trigger == "continuo")
 			trim_source(t, final_dir, meta, an.duration);
+		if (ok)
+			ok = export_outputs(final_dir, meta, exportdir);
 		write_meta(final_dir, meta);
 		update_library(o.outdir, meta);
 		logln("Clip listo: " + path_utf8(final_dir));
