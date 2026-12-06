@@ -123,6 +123,10 @@ static uint64_t now_ns(void)
 	return os_gettime_ns();
 }
 
+static void note_action(const char *fmt, const char *a);
+static void canvas_size(float *w, float *h);
+#include "aivc-moments.inc.c"
+
 /* ------------------------------------------------------------------ */
 /* Memoria compartida                                                   */
 /* ------------------------------------------------------------------ */
@@ -224,6 +228,7 @@ static void config_defaults(void)
 	strcpy(R.confirm_list[R.nconfirm++], "prev_scene");
 	R.nseq = 0;
 	layouts_default();
+	vmd_config_defaults();
 }
 
 static char *config_path(void)
@@ -322,6 +327,7 @@ static void config_load(void)
 	}
 	if (ls)
 		obs_data_array_release(ls);
+	vmd_config_load(d);
 	obs_data_release(d);
 }
 
@@ -1041,6 +1047,29 @@ static void handle_cmds(obs_sceneitem_t *cam)
 			save_flags();
 			note_action("Director %s", R.director_on ? "activado" : "desactivado");
 			break;
+		case AIVC_C_MOMENT:
+			if (V.open)
+				note_action("Ya hay un momento abierto: %s", V.id);
+			else if (!aivc_trigger_moment("director"))
+				note_action("No se pudo marcar el momento: %s", "el búfer no está activo");
+			break;
+		case AIVC_C_FX:
+			c.text[sizeof(c.text) - 1] = 0;
+			if (!V.open)
+				note_action("Sin momento abierto: %s", "marca uno o espera a una detección");
+			else {
+				pthread_mutex_lock(&vmd_mx);
+				vmd_apply_target(c.text, "panel");
+				pthread_mutex_unlock(&vmd_mx);
+			}
+			break;
+		case AIVC_C_FX_UNDO:
+			if (V.open) {
+				pthread_mutex_lock(&vmd_mx);
+				vmd_apply_target("undo", "panel");
+				pthread_mutex_unlock(&vmd_mx);
+			}
+			break;
 		case AIVC_C_SET_CALIBRATION:
 			R.calibration = c.a != 0;
 			note_action("Modo práctica %s", R.calibration ? "activado" : "desactivado");
@@ -1193,7 +1222,7 @@ void aivc_reaction_tick(void *param, float seconds)
 	has_feed = R.feed_cam != NULL;
 	pthread_mutex_unlock(&R.mx);
 	bool active = (R.gestures_on || R.director_on || R.calibration) && has_feed;
-	if (active && !R.fr)
+	if ((active || R.gestures_on) && !R.fr) /* el panel necesita el estado aunque falte la cámara */
 		shm_init();
 	if (!R.fr && !R.ctl) {
 		return;
@@ -1207,6 +1236,8 @@ void aivc_reaction_tick(void *param, float seconds)
 		want |= AIVC_WANT_HANDS;
 	if (R.director_on)
 		want |= AIVC_WANT_FACE | AIVC_WANT_EXPRESSION | AIVC_WANT_CONTENT;
+	if (V.open && V.mode_moments && R.gestures_on)
+		want |= AIVC_WANT_FACE | AIVC_WANT_EXPRESSION; /* reacción del momento para el registro */
 	if (!has_feed)
 		want = 0;
 	if (R.fr) {
@@ -1253,11 +1284,17 @@ void aivc_reaction_tick(void *param, float seconds)
 		while (R.last_event != head) {
 			R.last_event++;
 			aivc_event_rec e = snap.events[R.last_event % AIVC_EVENTS];
-			if (e.id == R.last_event)
-				handle_event(&e, cam);
+			if (e.id == R.last_event) {
+				if (V.mode_moments)
+					vmd_handle_event(&e); /* los gestos dirigen efectos del momento, no OBS */
+				else
+					handle_event(&e, cam);
+			}
 		}
 	} else if (have_state)
 		R.last_event = snap.event_head;
+	if (have_state)
+		vmd_sample_state(&snap);
 	if (*R.pending && t > R.pending_until) {
 		note_action("Sin confirmar: %s", R.pending);
 		R.pending[0] = 0;
@@ -1320,6 +1357,7 @@ void aivc_reaction_tick(void *param, float seconds)
 		L->pending_until_ns = R.pending_until;
 		snprintf(L->director_reason, sizeof(L->director_reason), "%s",
 			 R.director_on ? (t < R.manual_until ? "En pausa: acabas de mover la cámara" : R.dir_reason) : "");
+		vmd_live(L, t);
 		L->reserved[0] = R.armed && t < R.armed_until;
 		L->reserved[1] = R.dragging;
 		L->seq++;

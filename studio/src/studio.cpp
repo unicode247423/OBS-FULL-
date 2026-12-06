@@ -1230,6 +1230,19 @@ static json studio_live(uint32_t since)
 			 {"dragging", L.reserved[1] != 0},   {"cam", {L.cam_x, L.cam_y, L.cam_w, L.cam_h}}, {"canvas", {L.canvas_w, L.canvas_h}},
 			 {"cam_source", L.cam_source},	     {"content_source", L.content_source}, {"layout", L.layout},
 			 {"last_action", L.last_action},     {"pending", L.pending}, {"director_reason", L.director_reason}};
+	{ // Viral Moments Director
+		json fx = json::array();
+		uint32_t head = L.fx_head;
+		for (uint32_t k = 0; k < 16 && k < head; k++) {
+			auto &r = L.fx[(head - k) % 16];
+			if (r.id != head - k)
+				continue;
+			fx.push_back({{"id", r.id}, {"age", r.age}, {"effect", r.effect}, {"gesture", r.gesture}, {"label", r.label}, {"moment", r.moment_id}});
+		}
+		out["moment"] = {{"vmd", L.vmd_on != 0},	 {"open", L.moment_open != 0}, {"id", L.moment_id},	   {"trigger", L.moment_trigger},
+				 {"age", L.moment_age},		 {"level", L.moment_level},    {"left", L.moment_left},	   {"fx_count", L.moment_fx},
+				 {"total", L.moments_total}, {"last_file", L.last_moment_file}, {"fx_head", head}, {"fx", fx}};
+	}
 	if (!g_rs.st || g_rs.st->magic != AIVC_VISION_MAGIC) {
 		out["engine"] = {{"status", L.engine_running ? "arrancando" : "detenido"}};
 		return out;
@@ -1280,7 +1293,8 @@ static bool studio_cmd(const json &b, std::string &err)
 		{"gestures", AIVC_C_SET_GESTURES},	  {"director", AIVC_C_SET_DIRECTOR}, {"calibration", AIVC_C_SET_CALIBRATION},
 		{"recalibrate", AIVC_C_RECALIBRATE}, {"layout", AIVC_C_APPLY_LAYOUT},   {"cam_visible", AIVC_C_CAM_VISIBLE},
 		{"reload", AIVC_C_RELOAD_CONFIG},    {"confirm", AIVC_C_CONFIRM},	   {"nudge", AIVC_C_NUDGE},
-		{"setup_feed", AIVC_C_SETUP_FEED},   {"remove_feed", AIVC_C_REMOVE_FEED}};
+		{"setup_feed", AIVC_C_SETUP_FEED},   {"remove_feed", AIVC_C_REMOVE_FEED}, {"moment", AIVC_C_MOMENT},
+		{"fx", AIVC_C_FX},		     {"fx_undo", AIVC_C_FX_UNDO}};
 	auto it = T.find(b.value("type", ""));
 	if (it == T.end()) {
 		err = "orden desconocida";
@@ -1322,6 +1336,45 @@ static json studio_default_config()
 		{"content_source", ""},
 		{"gestures", {{"stable_frames", 4}, {"repeat_cooldown", 1.2}, {"swipe_distance", 0.22}, {"deadzone", 0.012}}},
 		{"director", {{"small", 0.22}, {"large", 0.34}}},
+		{"vmd",
+		 {{"mode", "momentos"},
+		  {"window", 12},
+		  {"max_window", 25},
+		  {"hold_after_fx", 2.5},
+		  {"map",
+		   {{"open_palm", "none"},
+		    {"point", "impact_zoom"},
+		    {"two", "split"},
+		    {"three", "preset:Destacar momento"},
+		    {"four", "glitch"},
+		    {"thumbs_up", "reaction_highlight"},
+		    {"thumbs_down", "freeze"},
+		    {"fist", "undo"},
+		    {"pinch", "none"},
+		    {"swipe_left", "slide_h"},
+		    {"swipe_right", "slide_h"},
+		    {"swipe_up", "slide_v"},
+		    {"swipe_down", "slide_v"},
+		    {"spread", "cam_bigger"},
+		    {"squeeze", "cam_smaller"},
+		    {"hands_apart", "spin"},
+		    {"hands_closer", "flash"}}},
+		  {"fx", json::object()},
+		  {"presets",
+		   json::array({{{"name", "Destacar momento"},
+				 {"steps", json::array({{{"effect", "impact_zoom"}, {"at", 0.0}, {"dur", 0.6}, {"intensity", 1.0}},
+							{{"effect", "flash"}, {"at", 0.05}, {"dur", 0.35}, {"intensity", 1.0}},
+							{{"effect", "reaction_highlight"}, {"at", 0.5}, {"dur", 2.2}, {"intensity", 1.0}},
+							{{"effect", "slide_h"}, {"at", 2.6}, {"dur", 0.45}, {"intensity", 0.8}}})}},
+				{{"name", "Locura"},
+				 {"steps", json::array({{{"effect", "glitch"}, {"at", 0.0}, {"dur", 0.8}, {"intensity", 1.0}},
+							{{"effect", "spin"}, {"at", 0.2}, {"dur", 0.7}, {"intensity", 1.0}},
+							{{"effect", "flash"}, {"at", 0.9}, {"dur", 0.3}, {"intensity", 1.0}},
+							{{"effect", "cam_bigger"}, {"at", 1.0}, {"dur", 2.5}, {"intensity", 1.0}}})}},
+				{{"name", "Pausa dramática"},
+				 {"steps", json::array({{{"effect", "freeze"}, {"at", 0.0}, {"dur", 1.2}, {"intensity", 1.0}},
+							{{"effect", "impact_zoom"}, {"at", 0.0}, {"dur", 1.2}, {"intensity", 0.6}},
+							{{"effect", "flash"}, {"at", 1.2}, {"dur", 0.3}, {"intensity", 0.8}}})}}})}}},
 		{"actions",
 		 {{"open_palm", "activate"},
 		  {"fist", "cancel"},
@@ -2362,6 +2415,106 @@ int studio_main(int argc, char **argv)
 		} catch (...) {
 			json_reply(res, json::array());
 		}
+	});
+
+	// ---------------- Viral Moments Director ----------------
+	srv.Get("/api/director/moments", [](const httplib::Request &, httplib::Response &res) {
+		json out = json::array();
+		fs::path dir = g_clips_root / "director";
+		std::error_code ec;
+		std::vector<fs::path> files;
+		if (fs::exists(dir, ec))
+			for (auto &e : fs::directory_iterator(dir, ec))
+				if (e.path().extension() == ".json")
+					files.push_back(e.path());
+		std::sort(files.begin(), files.end(), [](const fs::path &a, const fs::path &b) { return a.filename() > b.filename(); });
+		if (files.size() > 60)
+			files.resize(60);
+		for (auto &f : files) {
+			try {
+				json j = json::parse(read_file(f));
+				json fx = json::array();
+				for (auto &e : j.value("fx", json::array()))
+					fx.push_back({{"effect", e.value("effect", "")}, {"label", e.value("label", "")}, {"preset", e.value("preset", "")},
+						      {"gesture", e.value("gesture", "")}, {"age", e.value("moment_age", 0.0)}, {"dur", e.value("dur", 0.0)}});
+				out.push_back({{"id", j.value("id", "")},	    {"trigger", j.value("trigger", "")}, {"status", j.value("status", "")},
+					       {"saved", j.value("saved", "")},	    {"level", j.value("level", 0.0)},	  {"reaction", j.value("reaction", json::object())},
+					       {"clip_id", j.value("clip_id", "")}, {"fx", fx},			  {"history", j.value("history", json::array())}});
+			} catch (...) {
+			}
+		}
+		json_reply(res, out);
+	});
+	srv.Get(R"(/api/clips/([A-Za-z0-9\-]+)/fx)", [](const httplib::Request &req, httplib::Response &res) {
+		fs::path d = clip_dir_for(req.matches[1]);
+		if (d.empty())
+			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
+		json m = read_meta(d);
+		json dir = m.value("director", json::object());
+		json mo = m.value("moment", json::object());
+		json_reply(res, {{"id", m.value("id", "")},
+				 {"title", m.value("title", "")},
+				 {"status", m.value("status", "")},
+				 {"start", mo.value("start", 0.0)},
+				 {"end", mo.value("end", 0.0)},
+				 {"director", dir}});
+	});
+	// Guardar la línea temporal de efectos y volver a producir el clip (o solo una vista previa rápida)
+	srv.Post(R"(/api/clips/([A-Za-z0-9\-]+)/fx)", [](const httplib::Request &req, httplib::Response &res) {
+		std::string id = req.matches[1];
+		fs::path d = clip_dir_for(id);
+		if (d.empty())
+			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
+		static const std::set<std::string> KNOWN = {"impact_zoom", "reaction_highlight", "cam_bigger", "cam_smaller", "split",
+							    "freeze",	   "flash",		 "glitch",     "slide_h",     "slide_v",
+							    "spin",	   "intro",		 "outro"};
+		json b = body_json(req);
+		if (!b.contains("fx") || !b["fx"].is_array() || b["fx"].size() > 80)
+			return json_reply(res, {{"error", "lista de efectos no válida"}}, 400);
+		bool preview = b.value("preview", false);
+		{
+			std::lock_guard<std::mutex> lk(g_mx);
+			json m = read_meta(d);
+			if (m.value("status", "") == "procesando")
+				return json_reply(res, {{"error", "el clip ya se está procesando"}}, 409);
+			std::error_code ec;
+			if (!fs::exists(fs::u8path(m.value("source_clip", "")), ec))
+				return json_reply(res, {{"error", "Falta el vídeo original del clip: los efectos no se pueden reconstruir"}}, 409);
+			json dir = m.value("director", json::object());
+			json fx = json::array();
+			int n = 0;
+			for (auto &f : b["fx"]) {
+				if (!f.is_object() || !KNOWN.count(f.value("effect", "")))
+					continue;
+				json e = f;
+				e["t"] = std::max(0.0, f.value("t", 0.0));
+				e["dur"] = std::clamp(f.value("dur", 1.0), 0.1, 10.0);
+				e["intensity"] = std::clamp(f.value("intensity", 1.0), 0.1, 2.0);
+				e["enabled"] = f.value("enabled", true);
+				if (e.value("id", "").empty())
+					e["id"] = "fx-p" + std::to_string(++n) + "-" + std::to_string(std::time(nullptr) % 100000);
+				fx.push_back(e);
+			}
+			dir["fx"] = fx;
+			json hist = dir.value("history", json::array());
+			hist.push_back({{"age", -1}, {"what", "Línea temporal editada en el panel (" + std::to_string(fx.size()) + " efectos)"}});
+			dir["history"] = hist;
+			m["director"] = dir;
+			if (!preview) {
+				if (m.value("export_dir", "").empty())
+					m["export_dir"] = u8(exports_dir());
+				m["status"] = "procesando";
+			}
+			write_file_atomic(d / "meta.json", m.dump(2));
+		}
+		std::string job = add_job(preview ? "preview" : "render", (preview ? "Vista previa de efectos " : "Efectos del clip ") + id);
+		std::thread([d, job, preview]() {
+			std::lock_guard<std::mutex> cl(clip_mutex(d));
+			set_job(job, "procesando", 0.1, preview ? "render rápido a media resolución" : "reconstruyendo tus efectos");
+			int rc = preview ? run_engine({"--rerender", u8(d), "--preview"}, d / "preview.log") : run_engine({"--rerender", u8(d)}, d / "rerender.log");
+			set_job(job, rc == 0 ? "listo" : "error", 1, rc == 0 ? "" : "ver engine.log");
+		}).detach();
+		json_reply(res, {{"ok", true}, {"job", job}});
 	});
 
 	// ---------------- AI Reaction Studio: edición posterior ----------------

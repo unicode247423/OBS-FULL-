@@ -2,6 +2,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 void aivc_capture_register(void);
 void aivc_capture_unload(void);
@@ -20,3 +21,9 @@ void aivc_mic_levels(float *short_db, float *base_db);
 void aivc_reaction_register(void);
 void aivc_reaction_unload(void);
 void aivc_reaction_tick(void *param, float seconds);
+/* Viral Moments Director (aivc-reaction.c / aivc-plugin.c) */
+bool aivc_trigger_moment(const char *trigger); /* marcar un momento como si lo hubiera detectado el audio */
+bool aivc_reaction_vmd_active(void);
+void aivc_reaction_moment_begin(uint64_t t_ns, float level, const char *trigger);
+bool aivc_reaction_moment_hold(uint64_t now_ns);
+const char *aivc_reaction_moment_close(uint64_t save_ns, const char *clip_dir);

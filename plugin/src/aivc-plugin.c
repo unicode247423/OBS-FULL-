@@ -86,6 +86,9 @@ struct aivc {
 	bool continuous;
 	int min_score;
 	bool notify_detect, notify_ready;
+	char moment_trigger[16]; /* «auto» (audio) o «director» (marcado desde el panel) */
+	float trigger_level;     /* interés del momento 0..1 */
+	char director_file[512]; /* registro del Viral Moments Director para el próximo clip guardado */
 	bool beeped;
 	int cont_count; /* ventanas continuas ya enviadas (la 2ª en adelante se solapa 30 s) */
 	volatile long trigger_pending; /* 1 = hay un disparo esperando post-roll */
@@ -247,7 +250,7 @@ static char *find_engine(void)
 	return NULL;
 }
 
-static void launch_engine(const char *clip_path, const char *trigger)
+static void launch_engine(const char *clip_path, const char *trigger, const char *director)
 {
 	char *engine = find_engine();
 	if (!engine) {
@@ -277,6 +280,8 @@ static void launch_engine(const char *clip_path, const char *trigger)
 			dstr_catf(&cmd, " --exportdir \"%s\"", ex);
 		obs_data_release(st);
 	}
+	if (director && *director)
+		dstr_catf(&cmd, " --director \"%s\"", director);
 	if (strcmp(trigger, "continuo") == 0) {
 		dstr_catf(&cmd, " --max-clips 3 --skip-before %d", g->cont_count > 0 ? 30 : 0);
 		g->cont_count++;
@@ -436,7 +441,10 @@ static void ring_saved_cb(void *data, calldata_t *cd)
 	const char *path = calldata_string(&out, "path");
 
 	char trigger[16];
+	char director[512];
 	pthread_mutex_lock(&g->mutex);
+	snprintf(director, sizeof(director), "%s", g->director_file);
+	g->director_file[0] = 0;
 	if (path) {
 		strncpy(g->last_clip, path, sizeof(g->last_clip) - 1);
 		g->last_clip[sizeof(g->last_clip) - 1] = 0;
@@ -448,7 +456,7 @@ static void ring_saved_cb(void *data, calldata_t *cd)
 
 	blog_aivc(LOG_INFO, "Clip guardado: %s (origen: %s)", path ? path : "?", trigger);
 	if (path && g->auto_process)
-		launch_engine(path, trigger);
+		launch_engine(path, trigger, director);
 	calldata_free(&out);
 }
 
@@ -614,6 +622,26 @@ static void save_clip(const char *trigger)
 	proc_handler_call(obs_output_get_proc_handler(g->ring), "save", &cd);
 	calldata_free(&cd);
 	g->last_save_ns = os_gettime_ns();
+	/* Viral Moments Director: el momento abierto viaja con este clip */
+	if (strcmp(trigger, "continuo") != 0) {
+		const char *dfile = aivc_reaction_moment_close(g->last_save_ns, g->clip_dir);
+		pthread_mutex_lock(&g->mutex);
+		snprintf(g->director_file, sizeof(g->director_file), "%s", dfile ? dfile : "");
+		pthread_mutex_unlock(&g->mutex);
+	}
+}
+
+bool aivc_trigger_moment(const char *trigger)
+{
+	if (!g || !g->ring || !obs_output_active(g->ring))
+		return false;
+	if (os_atomic_load_long(&g->trigger_pending))
+		return true;
+	snprintf(g->moment_trigger, sizeof(g->moment_trigger), "%s", trigger ? trigger : "director");
+	g->trigger_level = 0.6f;
+	g->trigger_ns = os_gettime_ns();
+	os_atomic_set_long(&g->trigger_pending, 1);
+	return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -658,6 +686,10 @@ static void audio_capture_cb(void *param, obs_source_t *source, const struct aud
 	uint64_t now = os_gettime_ns();
 	bool cooled = now - g->last_save_ns > (uint64_t)g->cooldown_s * 1000000000ULL;
 	if (d->above_ms >= 400 && cooled) {
+		double excess = d->short_db - (d->baseline_db + g->sensitivity_db + d->extra_db);
+		double lv = 0.45 + excess / 16.0;
+		g->trigger_level = (float)(lv < 0 ? 0 : lv > 1 ? 1 : lv);
+		snprintf(g->moment_trigger, sizeof(g->moment_trigger), "auto");
 		g->trigger_ns = now;
 		d->above_ms = 0;
 		os_atomic_set_long(&g->trigger_pending, 1);
@@ -829,11 +861,18 @@ static void tick_cb(void *param, float seconds)
 		g->beeped = true;
 		if (g->notify_detect)
 			aivc_play_sound("detect.wav");
+		aivc_reaction_moment_begin(g->trigger_ns, g->trigger_level, g->moment_trigger[0] ? g->moment_trigger : "auto");
 	}
-	if (now - g->trigger_ns >= (uint64_t)g->postroll_s * 1000000000ULL) {
+	/* mientras sigues dirigiendo efectos del momento, el guardado espera (con un máximo) */
+	if (now - g->trigger_ns >= (uint64_t)g->postroll_s * 1000000000ULL && !aivc_reaction_moment_hold(now)) {
 		os_atomic_set_long(&g->trigger_pending, 0);
-		blog_aivc(LOG_INFO, "Momento detectado por audio; guardando clip");
-		save_clip("auto");
+		bool marked = strcmp(g->moment_trigger, "director") == 0;
+		if (marked)
+			blog_aivc(LOG_INFO, "Momento marcado desde el panel; guardando clip");
+		else
+			blog_aivc(LOG_INFO, "Momento detectado por audio; guardando clip");
+		save_clip(marked ? "director" : "auto");
+		g->moment_trigger[0] = 0;
 	}
 }
 

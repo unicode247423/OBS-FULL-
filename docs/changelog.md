@@ -1,4 +1,36 @@
 # Registro de cambios
+## 0.5.0 · Viral Moments Director — 2026-12-06 (en laboratorio)
+
+**Los gestos dirigen los efectos de los momentos, no OBS.** Cuando el detector encuentra un momento (o pulsas «Marcar momento ahora»), suena el aviso, el panel muestra la alerta con el interés y la cuenta atrás, y mientras sigues reaccionando cada gesto añade un efecto o un preset al clip. Fuera de un momento los gestos no hacen nada. El guardado espera mientras diriges (12 s mínimo, hasta 25 s) y nunca interrumpe la grabación ni la captura.
+
+**Registro y reconstrucción.** Cada momento queda en `clips/director/<id>.json`: id, origen, interés, reacción (sonrisa/sorpresa/intensidad/rostro), cámara, efectos con gesto, parámetros, duración, posición de la cámara y composición antes/después, e historial. Los tiempos se guardan como «segundos antes de guardar el búfer» (reloj monótono), así el motor los sitúa en el vídeo original sin depender de la hora del sistema. El motor amplía el corte para incluir tus efectos, conserva esos tramos aunque recorte silencios y reconstruye los efectos sobre el vídeo original en cada render. La escena en directo no cambia: la grabación queda limpia.
+
+**Efectos:** zoom de impacto, destacar la reacción (cámara a pantalla completa), ampliar/reducir cámara, pantalla dividida, congelar imagen (sin cambiar la duración ni el audio), destello, glitch, transición lateral y vertical, giro, entrada y salida, cada uno con su sonido. **Presets:** «Destacar momento», «Locura» y «Pausa dramática», editables (efectos, orden, inicio, duración, intensidad). El puño deshace el último efecto.
+
+**Panel → Reaction Studio → Viral Moments Director:** activación, alerta (también fuera de la sección), marcar momento, deshacer, vista previa animada, historial de acciones, momentos registrados, asignación de gestos, biblioteca de efectos con duración e intensidad, editor de presets y línea temporal de cada clip para editar, quitar, repetir o añadir efectos con vista previa rápida o «Aplicar y volver a exportar», sin volver a grabar. Diseño en `docs/viral-moments-director.md`.
+
+Probado en Linux (motor real): 9 efectos reconstruidos en un clip de 30 s y comprobados fotograma a fotograma; congelar comprobado numéricamente; re-producción con efectos quitados, movidos, desactivados y añadidos.
+
+Probado en Windows (OBS portátil 32.2.2) con un vídeo de gestos como cámara:
+- fuera de un momento, los gestos no mueven nada
+- marcar momento abre la ventana de 12 s y guarda el registro
+- un pellizco real se registró como zoom de impacto
+- los presets se expanden en sus pasos y deshacer funciona
+- el motor amplió el corte, marcó el momento como procesado y reconstruyó 7 efectos (comprobados en la vista previa)
+- la línea temporal se editó y se volvió a exportar desde el panel
+- con la webcam real, un gesto real («juntar los dedos») quedó registrado
+
+Corregido tras las pruebas:
+- `freezeframes` bloqueaba el render y se sustituyó por `loop`+`select`
+- el recorte de silencios se comía los efectos
+- en Windows, volver a exportar con máster fallaba porque el enlace duro no sobrescribía la versión anterior (error previo, también afectaba al editor)
+- caché del panel, desbordamiento horizontal y números sin redondear en el indicador del motor
+
+Pendiente:
+- búfer independiente solo de la cámara (diseñado en el documento)
+- cámara lenta en edición (cambia la duración y necesita un paso propio)
+- la línea temporal muestra tiempos del tramo original, no del clip ya recortado
+
 ## 0.5.0 — 2026-12-06 (en laboratorio) · AI Reaction Studio + Jarvis Hand Control
 
 **Arquitectura.** Cuarto proceso `aivc-vision.exe` fuera de OBS: modelos MediaPipe de manos (detector de palmas + 21 puntos) y expresiones (MobileFaceNet, 7 emociones) en ONNX, con ONNX Runtime cargado en tiempo de ejecución (CPU por defecto; DirectML opcional para la RTX). Una sola instancia (mutex), prioridad baja, en reposo cuando nadie pide análisis y se cierra solo a los 2 minutos sin uso o si OBS desaparece. El plugin solo copia fotogramas reducidos (≤960×540) a memoria compartida cuando se piden y mueve la cámara; el panel lee el estado y envía órdenes. Se eligió «modelos de MediaPipe sin el framework MediaPipe»: el framework C++ exige Bazel y el de Python un intérprete; los archivos .task oficiales no se pueden descargar desde aquí.

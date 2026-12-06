@@ -152,6 +152,9 @@ enum aivc_cmd {
 	AIVC_C_SET_CALIBRATION,/* a = 1: modo práctica (se reconocen gestos pero no se ejecutan acciones) */
 	AIVC_C_SETUP_FEED,     /* text = nombre de la fuente; a = 0 cámara, 1 contenido: añade el filtro de visión */
 	AIVC_C_REMOVE_FEED,    /* text = nombre de la fuente */
+	AIVC_C_MOMENT,         /* Viral Moments Director: a = 1 marcar un momento ahora (como una detección) */
+	AIVC_C_FX,             /* text = efecto o «preset:<nombre>»: lanzarlo en el momento abierto (vista previa / sin gesto) */
+	AIVC_C_FX_UNDO,        /* quitar el último efecto del momento abierto */
 };
 
 #define AIVC_CMDS 32
@@ -185,6 +188,26 @@ typedef struct aivc_live_shm {
 	uint64_t pending_until_ns;
 	uint64_t last_action_ns;
 	char director_reason[128];
+	/* Viral Moments Director */
+	uint32_t vmd_on;          /* los gestos dirigen efectos de los momentos (no controlan OBS) */
+	uint32_t moment_open;     /* 1 = hay un momento detectado esperando efectos */
+	char moment_id[40];
+	char moment_trigger[16];
+	float moment_age;         /* s desde la detección */
+	float moment_level;       /* interés 0..1 según el detector */
+	float moment_left;        /* s que quedan antes de guardar el clip */
+	uint32_t moment_fx;       /* efectos registrados en el momento */
+	uint32_t moments_total;   /* momentos de la sesión */
+	char last_moment_file[260]; /* último registro guardado (director/<id>.json) */
+	volatile uint32_t fx_head; /* id del último efecto registrado */
+	struct {
+		uint32_t id;
+		float age;            /* s desde la detección del momento */
+		char effect[32];
+		char gesture[24];
+		char label[64];
+		char moment_id[40];
+	} fx[16];                 /* anillo: fx[id % 16] */
 	uint32_t reserved[16];
 } aivc_live_shm;
 

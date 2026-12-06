@@ -1347,6 +1347,60 @@ static std::string filter_path(const fs::path &p)
 	return o;
 }
 
+// ---------------------------------------------------------------------------
+// Viral Moments Director: efectos dirigidos con gestos durante un momento detectado.
+// Se guardan en meta["director"]["fx"] con tiempos del VÍDEO ORIGINAL y se reconstruyen en cada render,
+// así que se pueden editar, quitar o repetir sin volver a grabar.
+// ---------------------------------------------------------------------------
+struct DirFx {
+	std::string id, effect;
+	double t = 0, d = 1, I = 1;  // segundos del original, duración, intensidad
+	double cx = 0, cy = 0, cw = 0, ch = 0; // cámara en el lienzo (normalizada)
+};
+static std::vector<DirFx> g_dfx;
+
+static void load_dfx(const json &meta)
+{
+	g_dfx.clear();
+	if (!meta.contains("director") || !meta["director"].is_object())
+		return;
+	const json &fx = meta["director"].value("fx", json::array());
+	for (auto &f : fx) {
+		if (!f.is_object() || !f.value("enabled", true))
+			continue;
+		DirFx d;
+		d.id = f.value("id", "");
+		d.effect = f.value("effect", "");
+		d.t = f.value("t", 0.0);
+		d.d = std::clamp(f.value("dur", 1.0), 0.1, 10.0);
+		d.I = std::clamp(f.value("intensity", 1.0), 0.1, 2.0);
+		if (f.contains("cam") && f["cam"].is_array() && f["cam"].size() == 4) {
+			d.cx = f["cam"][0].get<double>();
+			d.cy = f["cam"][1].get<double>();
+			d.cw = f["cam"][2].get<double>();
+			d.ch = f["cam"][3].get<double>();
+		}
+		if (!d.effect.empty())
+			g_dfx.push_back(d);
+	}
+	std::sort(g_dfx.begin(), g_dfx.end(), [](const DirFx &a, const DirFx &b) { return a.t < b.t; });
+}
+
+// tiempo del original → tiempo editado; un efecto que cae en un silencio recortado pasa al siguiente segmento
+static bool map_fx(double t, const std::vector<std::pair<double, double>> &keep, double td, double &out)
+{
+	double acc = 0;
+	for (size_t i = 0; i < keep.size(); i++) {
+		auto &k = keep[i];
+		if (t <= k.second) {
+			out = acc + std::max(0.0, t - k.first);
+			return true;
+		}
+		acc += k.second - k.first - (i + 1 < keep.size() ? td : 0);
+	}
+	return false;
+}
+
 static bool render_format(const Tools &t, const fs::path &in, const fs::path &dir, const std::string &fmt,
 			  const RenderPlan &pl, const EditOpts &ed, bool has_subs, int sw, int sh, const fs::path &sfx_dir,
 			  std::string &out_name, std::string &layout_used)
@@ -1564,9 +1618,82 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		   << ":-2:flags=lanczos" << (ed.enhance_video ? ",cas=0.30" : "") << "[fgs];[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1[vv];";
 	}
 
-	// 3) movimiento de cámara: empuje lento + zoom de impacto + sacudida
+	// 3) movimiento de cámara: empuje lento + zoom de impacto + sacudida (+ efectos del director)
+	struct FxO {
+		std::string e;
+		double a, b, d, I;
+	};
+	std::vector<FxO> fxo; // efectos del Viral Moments Director en tiempo editado
+	for (auto &f : g_dfx) {
+		double te;
+		if (!map_fx(f.t, keep, td, te) || te >= pl.total - 0.05)
+			continue;
+		double d = std::min(f.d, pl.total - te);
+		fxo.push_back({f.effect, te, te + d, d, f.I});
+	}
+	// la cámara recortada del original (para destacar la reacción, ampliarla o dividir la pantalla)
+	double kx = 0, ky = 0, kw = 0, kh = 0;
+	for (auto &f : g_dfx)
+		if (f.cw > 0.02 && f.ch > 0.02) {
+			kx = f.cx, ky = f.cy, kw = f.cw, kh = f.ch;
+			break;
+		}
+	if (kw <= 0 && pl.faces.cam_w > 0)
+		kx = pl.faces.cam_x, ky = pl.faces.cam_y, kw = pl.faces.cam_w, kh = pl.faces.cam_h;
+	auto is_cam_fx = [](const std::string &e) {
+		return e == "reaction_highlight" || e == "cam_bigger" || e == "cam_smaller" || e == "split";
+	};
+	if (kw <= 0) // sin cámara conocida: esos efectos se convierten en un zoom de impacto
+		for (auto &f : fxo)
+			if (is_cam_fx(f.e))
+				f.e = "impact_zoom";
+	auto fxw = [](const FxO &f, const char *var) {
+		std::ostringstream o;
+		o << "between(" << var << "," << fx3(f.a) << "," << fx3(f.b) << ")";
+		return o.str();
+	};
+	auto prog = [](const FxO &f, const char *var) { // 0→1 a lo largo del efecto
+		std::ostringstream o;
+		o << "(" << var << "-" << fx3(f.a) << ")/" << fx3(std::max(0.05, f.d));
+		return o.str();
+	};
+	std::ostringstream dz, dx, dy, rot, bright;
+	std::string glitch_en;
+	for (auto &f : fxo) {
+		std::string w = fxw(f, "it"), p = prog(f, "it");
+		if (f.e == "impact_zoom")
+			dz << "+" << fx3(0.28 * f.I) << "*" << w << "*pow(sin(PI*" << p << "),0.6)";
+		else if (f.e == "slide_h" || f.e == "slide_v") {
+			dz << "+" << fx3(0.35 * f.I) << "*" << w << "*sin(PI*" << p << ")";
+			(f.e == "slide_h" ? dx : dy) << "+" << w << "*" << (f.e == "slide_h" ? "iw" : "ih") << "*" << fx3(0.12 * f.I)
+						     << "*(2*" << p << "-1)";
+			double mid = (f.a + f.b) / 2;
+			bright << "+" << fx3(0.30 * f.I) << "*exp(-pow((t-" << fx3(mid) << ")/0.07,2))";
+		} else if (f.e == "spin") {
+			dz << "+" << fx3(0.6) << "*" << w << "*sin(PI*" << p << ")";
+			std::string pt = prog(f, "t");
+			rot << "+" << fxw(f, "t") << "*" << fx3(2 * 3.14159265358979 * std::min(1.0, f.I)) << "*(1-cos(PI*" << pt << "))/2";
+		} else if (f.e == "glitch") {
+			dz << "+0.04*" << w;
+			dx << "+" << w << "*iw*" << fx3(0.012 * f.I) << "*sin(it*97)";
+			glitch_en += (glitch_en.empty() ? "" : "+") + fxw(f, "t");
+		} else if (f.e == "intro") {
+			dz << "+" << fx3(0.30 * f.I) << "*" << w << "*pow(1-" << p << ",2)";
+			bright << "+" << fx3(0.70 * f.I) << "*" << fxw(f, "t") << "*(1-" << prog(f, "t") << ")";
+		} else if (f.e == "outro") {
+			dz << "+" << fx3(0.08 * f.I) << "*" << w << "*" << p;
+			bright << "-" << fx3(std::min(1.0, 0.9 * f.I)) << "*" << fxw(f, "t") << "*" << prog(f, "t");
+		} else if (f.e == "flash")
+			bright << "+" << fx3(0.55 * f.I) << "*" << fxw(f, "t") << "*exp(-4*" << prog(f, "t") << ")";
+		else if (f.e == "freeze")
+			bright << "+" << fx3(0.35 * f.I) << "*" << fxw(f, "t") << "*exp(-10*" << prog(f, "t") << ")";
+	}
 	std::string cur = "vv";
-	if (ed.zoom || ed.shake) {
+	if (!rot.str().empty()) {
+		fc << "[vv]rotate=a='0" << rot.str() << "':c=black[vrot];";
+		cur = "vrot";
+	}
+	if (ed.zoom || ed.shake || !dz.str().empty() || !dx.str().empty() || !dy.str().empty()) {
 		std::ostringstream z, sx;
 		z << "1.0";
 		if (ed.zoom) {
@@ -1582,10 +1709,123 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 			sx << "+" << (int)(W * 0.012) << "*sin(it*57)*exp(-(it-" << fx3(pl.main_peak) << ")*(it-"
 			   << fx3(pl.main_peak) << ")/0.05)";
 		}
-		fc << "[vv]zoompan=z='" << z.str() << "':x='iw/2-(iw/zoom/2)+" << sx.str()
-		   << "':y='ih/2-(ih/zoom/2)':d=1:s=" << W << "x" << H << ":fps=30[vz];";
+		z << dz.str();
+		sx << dx.str();
+		fc << "[" << cur << "]zoompan=z='" << z.str() << "':x='iw/2-(iw/zoom/2)+" << sx.str()
+		   << "':y='ih/2-(ih/zoom/2)+0" << dy.str() << "':d=1:s=" << W << "x" << H << ":fps=30[vz];";
 		cur = "vz";
 	}
+	// efectos con la cámara: un flujo recortado del original con los mismos segmentos que el vídeo
+	int ncam = 0;
+	for (auto &f : fxo)
+		ncam += is_cam_fx(f.e) && f.e != "split";
+	bool any_split = std::any_of(fxo.begin(), fxo.end(), [](const FxO &f) { return f.e == "split"; });
+	ncam += any_split;
+	if (ncam > 0) {
+		int cx = std::clamp((int)(kx * sw), 0, sw - 16), cy = std::clamp((int)(ky * sh), 0, sh - 16);
+		int cw = std::max(16, std::min(sw - cx, even(kw * sw))), ch = std::max(16, std::min(sh - cy, even(kh * sh)));
+		for (size_t i = 0; i < keep.size(); i++)
+			fc << "[0:v]trim=start=" << fx3(keep[i].first) << ":end=" << fx3(keep[i].second)
+			   << ",setpts=PTS-STARTPTS,fps=30,crop=" << cw << ":" << ch << ":" << cx << ":" << cy << ",setsar=1,format=yuv420p[kq" << i << "];";
+		if (keep.size() == 1)
+			fc << "[kq0]null[kam];";
+		else if (td > 0) {
+			double off = 0;
+			std::string pv = "kq0";
+			for (size_t i = 1; i < keep.size(); i++) {
+				off += keep[i - 1].second - keep[i - 1].first - td;
+				std::string nv = i + 1 == keep.size() ? "kam" : "kx" + std::to_string(i);
+				fc << "[" << pv << "][kq" << i << "]xfade=transition=fade:duration=" << fx3(td) << ":offset=" << fx3(off) << "[" << nv << "];";
+				pv = nv;
+			}
+		} else {
+			for (size_t i = 0; i < keep.size(); i++)
+				fc << "[kq" << i << "]";
+			fc << "concat=n=" << keep.size() << ":v=1:a=0[kam];";
+		}
+		if (ncam == 1)
+			fc << "[kam]null[kc0];";
+		else {
+			fc << "[kam]split=" << ncam;
+			for (int i = 0; i < ncam; i++)
+				fc << "[kc" << i << "]";
+			fc << ";";
+		}
+		int ki = 0, ov = 0;
+		bool vertical = H > W;
+		for (auto &f : fxo) {
+			if (!is_cam_fx(f.e) || f.e == "split")
+				continue;
+			std::string kc = "kc" + std::to_string(ki++), o = "ov" + std::to_string(ov++);
+			double fin = std::min(0.25, f.d / 3), fout = std::min(0.35, f.d / 3);
+			std::ostringstream fades;
+			fades << ",format=yuva420p,fade=t=in:st=" << fx3(f.a) << ":d=" << fx3(fin) << ":alpha=1,fade=t=out:st=" << fx3(f.b - fout)
+			      << ":d=" << fx3(fout) << ":alpha=1";
+			if (f.e == "reaction_highlight") {
+				fc << "[" << kc << "]scale=" << W << ":" << H << ":force_original_aspect_ratio=increase,crop=" << W << ":" << H
+				   << ",setsar=1" << fades.str() << "[" << o << "k];[" << cur << "][" << o << "k]overlay=0:0:eof_action=pass:enable='"
+				   << fxw(f, "t") << "'[" << o << "];";
+			} else {
+				bool big = f.e == "cam_bigger";
+				double frac = big ? (vertical ? 0.86 : W == H ? 0.6 : 0.45) : (vertical ? 0.34 : 0.24);
+				frac = std::clamp(frac * (0.85 + 0.15 * f.I), 0.15, 0.95);
+				int pw = even(W * frac), bd = std::max(4, W / 180);
+				std::string X, Y;
+				if (big && vertical)
+					X = "(W-w)/2", Y = std::to_string((int)(H * 0.50));
+				else
+					X = "W-w-" + std::to_string((int)(W * 0.04)), Y = "H-h-" + std::to_string((int)(H * (vertical ? 0.16 : 0.06)));
+				fc << "[" << kc << "]scale=" << pw << ":-2:flags=lanczos,pad=iw+" << 2 * bd << ":ih+" << 2 * bd << ":" << bd << ":" << bd
+				   << ":white,setsar=1" << fades.str() << "[" << o << "k];[" << cur << "][" << o << "k]overlay=" << X << ":" << Y
+				   << ":eof_action=pass:enable='" << fxw(f, "t") << "'[" << o << "];";
+			}
+			cur = o;
+		}
+		if (any_split) {
+			std::string kc = "kc" + std::to_string(ki++), en;
+			for (auto &f : fxo)
+				if (f.e == "split")
+					en += (en.empty() ? "" : "+") + fxw(f, "t");
+			if (vertical || W == H) {
+				int hh = even(H / 2.0);
+				fc << "[" << cur << "]split[spa][spb];[spb]crop=" << W << ":" << hh << ":0:" << (H - hh) / 2 << "[spt];[" << kc << "]scale=" << W
+				   << ":" << H - hh << ":force_original_aspect_ratio=increase,crop=" << W << ":" << H - hh
+				   << ",setsar=1[spk];[spt][spk]vstack[sps];[spa][sps]overlay=0:0:eof_action=pass:enable='" << en << "'[vsp];";
+			} else {
+				int hw = even(W / 2.0);
+				fc << "[" << cur << "]split[spa][spb];[spb]crop=" << hw << ":" << H << ":" << (W - hw) / 2 << ":0[spt];[" << kc << "]scale=" << W - hw
+				   << ":" << H << ":force_original_aspect_ratio=increase,crop=" << W - hw << ":" << H
+				   << ",setsar=1[spk];[spt][spk]hstack[sps];[spa][sps]overlay=0:0:eof_action=pass:enable='" << en << "'[vsp];";
+			}
+			cur = "vsp";
+		}
+	}
+	// congelar imagen: repite el primer fotograma del efecto (el sonido sigue)
+	int fz = 0;
+	for (auto &f : fxo)
+		if (f.e == "freeze") {
+			// un solo flujo (sin split, que acumularía fotogramas): repetir el fotograma f0 N veces y quitar los N
+			// originales que vienen detrás, así la duración y la sincronía con el audio no cambian
+			int f0 = (int)std::lround(f.a * 30), n = std::max(1, (int)std::lround(f.d * 30) - 1);
+			std::string o = "fz" + std::to_string(fz++);
+			fc << "[" << cur << "]loop=loop=" << n << ":size=1:start=" << f0 << ",select='not(between(n," << f0 + n + 1 << "," << f0 + 2 * n
+			   << "))',setpts=N/30/TB[" << o << "];";
+			cur = o;
+		}
+	if (!bright.str().empty()) { // destellos, entradas y salidas
+		fc << "[" << cur << "]eq=brightness='0" << bright.str() << "':eval=frame[vfl];";
+		cur = "vfl";
+	}
+	if (!glitch_en.empty()) {
+		fc << "[" << cur << "]rgbashift=rh=" << std::max(4, W / 90) << ":bh=-" << std::max(4, W / 90) << ":gv=" << std::max(2, W / 240)
+		   << ":enable='" << glitch_en << "',noise=alls=36:allf=t+u:enable='" << glitch_en << "'[vgl];";
+		cur = "vgl";
+	}
+	if (!fxo.empty())
+		logln("Viral Moments Director: " + std::to_string(fxo.size()) + " efecto(s) reconstruidos en " + fmt);
+	if (fxo.size() < g_dfx.size())
+		logln("Viral Moments Director: " + std::to_string(g_dfx.size() - fxo.size()) + " efecto(s) quedan fuera del corte de " + fmt +
+		      " (amplía el inicio o el final del clip para incluirlos)");
 	std::string subs = "subs_" + fmt + ".ass";
 	if (has_subs) {
 		fs::path fonts = exe_dir() / "fonts";
@@ -1638,6 +1878,14 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		if (pl.main_peak > 1.6) // subida de tensión antes del momento fuerte
 			evs.push_back({pl.main_peak - 1.25, "riser.wav", 0.35});
 	}
+	if (!sfx_dir.empty()) // sonidos de los efectos dirigidos con gestos
+		for (auto &f : fxo) {
+			if (f.e == "impact_zoom" || f.e == "flash" || f.e == "freeze" || f.e == "glitch")
+				evs.push_back({std::max(0.0, f.a - 0.03), "impact.wav", 0.35 + 0.2 * std::min(1.0, f.I)});
+			else if (f.e == "slide_h" || f.e == "slide_v" || f.e == "spin" || f.e == "split" || f.e == "reaction_highlight" ||
+				 f.e == "cam_bigger")
+				evs.push_back({std::max(0.0, f.a - 0.12), "whoosh.wav", 0.45});
+		}
 	if (!evs.empty()) {
 		std::map<std::string, std::vector<size_t>> by_file;
 		for (size_t i = 0; i < evs.size(); i++)
@@ -2011,6 +2259,7 @@ static std::vector<Word> words_from_json(const json &a)
 static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir, Moment m, EditOpts ed,
 			 const std::vector<std::string> &formats, const CategoryProfile &pr, json &meta)
 {
+	load_dfx(meta);
 	double a = ed.start >= 0 ? std::clamp(ed.start, 0.0, an.duration) : m.start;
 	double b = ed.end > 0 ? std::clamp(ed.end, a + 1.0, an.duration) : m.end;
 	if (m.peak < a || m.peak > b)
@@ -2023,6 +2272,36 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 	if (edited < std::min(pr.min_len, b - a) * 0.6) {
 		logln("Recorte de silencios descartado (dejaría solo " + std::to_string(edited) + " s)");
 		pl.keep = {{a, b}};
+	}
+	// Viral Moments Director: el recorte de silencios nunca se come un efecto que dirigiste
+	if (!g_dfx.empty() && pl.keep.size() >= 1) {
+		std::vector<std::pair<double, double>> ks = pl.keep;
+		int added = 0;
+		for (auto &f : g_dfx) {
+			double s0 = std::max(a, f.t - 0.4), s1 = std::min(b, f.t + f.d + 0.4);
+			if (s1 <= s0)
+				continue;
+			bool covered = false;
+			for (auto &k : ks)
+				if (k.first <= s0 && k.second >= s1)
+					covered = true;
+			if (!covered) {
+				ks.push_back({s0, s1});
+				added++;
+			}
+		}
+		if (added) {
+			std::sort(ks.begin(), ks.end());
+			std::vector<std::pair<double, double>> mg;
+			for (auto &k : ks) {
+				if (!mg.empty() && k.first <= mg.back().second + 0.15)
+					mg.back().second = std::max(mg.back().second, k.second);
+				else
+					mg.push_back(k);
+			}
+			pl.keep = mg;
+			logln("Viral Moments Director: " + std::to_string(added) + " tramo(s) con efectos se conservan aunque haya silencio");
+		}
 	}
 	// segmentos muy cortos: sin transiciones (xfade necesita > duración)
 	bool short_seg = false;
@@ -2419,6 +2698,11 @@ static bool export_outputs(const fs::path &dir, json &meta, const fs::path &expo
 			mfiles[fmt] = path_utf8(mf);
 			info[fmt] = probe_file_info(t, mf, dir);
 			bool linked = false;
+			{ // la versión anterior de ESTE clip con el mismo nombre se sustituye (en Windows un enlace duro no sobrescribe)
+				std::error_code ec;
+				if (old.contains(fmt) && aivc::from_utf8(old[fmt].get<std::string>()) == target && fs::exists(target, ec))
+					fs::remove(target, ec);
+			}
 			if (!link_or_copy(mf, target, linked, err)) {
 				meta["export_error"] = "No se pudo guardar " + path_utf8(target) + ": " + err;
 				logln(meta["export_error"].get<std::string>());
@@ -2989,6 +3273,7 @@ static int engine_main(const std::vector<std::string> &args)
 	fs::path exportdir;
 	bool smart_force = false;
 	std::string notify;
+	fs::path director_path; // registro del Viral Moments Director (efectos dirigidos con gestos)
 	EditOpts ed;
 	for (size_t i = 0; i < args.size(); i++) {
 		auto next = [&]() { return i + 1 < args.size() ? args[++i] : std::string(); };
@@ -3017,6 +3302,8 @@ static int engine_main(const std::vector<std::string> &args)
 			o.model_size = next();
 		else if (a == "--notify")
 			notify = next();
+		else if (a == "--director")
+			director_path = utf8_path(next());
 		else if (a == "--exportdir")
 			exportdir = utf8_path(next());
 		else if (a == "--skip-before")
@@ -3200,7 +3487,8 @@ static int engine_main(const std::vector<std::string> &args)
 		rs = R.reasons;
 	};
 	// pedido por el usuario (se conserva siempre); «auto» es la detección por audio y sí se deduplica
-	bool manual_trigger = o.trigger == "hotkey" || o.trigger == "manual" || o.trigger == "panel" || o.trigger == "gesto";
+	bool manual_trigger = o.trigger == "hotkey" || o.trigger == "manual" || o.trigger == "panel" || o.trigger == "gesto" ||
+			      o.trigger == "director";
 	// --- elegir momentos ---
 	std::vector<SmartMoment> picks;
 	bool smart = o.trigger == "continuo" || o.trigger == "import" || smart_force;
@@ -3225,6 +3513,73 @@ static int engine_main(const std::vector<std::string> &args)
 							  [&](const Word &w) { return w.start >= m.start && w.end <= m.end; }),
 					   words_masked.end());
 			picks.push_back({m, TYPES[R.type].type, TYPES[R.type].label});
+		}
+	}
+	// --- Viral Moments Director: el clip debe contener el momento y todos los efectos que dirigiste ---
+	json dir_meta;
+	int dir_pick = -1;
+	if (!director_path.empty() && fs::exists(director_path)) {
+		try {
+			json dj = json::parse(read_file(director_path));
+			double det = an.duration - dj.value("detect_before_save", 0.0);
+			json fx = json::array();
+			double f0 = 1e9, f1 = -1e9;
+			for (auto &f : dj.value("fx", json::array())) {
+				double ts = an.duration - f.value("before_save", 0.0);
+				if (ts < -1 || ts > an.duration + 1)
+					continue;
+				ts = std::clamp(ts, 0.0, an.duration);
+				json e = f;
+				e.erase("before_save");
+				e["t"] = ts;
+				e["enabled"] = true;
+				if (f.contains("cam") && f["cam"].is_array()) { // [{v:..}] de obs_data → [x,y,w,h]
+					json c = json::array();
+					for (auto &v : f["cam"])
+						c.push_back(v.is_object() ? v.value("v", 0.0) : v.get<double>());
+					e["cam"] = c;
+				}
+				fx.push_back(e);
+				f0 = std::min(f0, ts);
+				f1 = std::max(f1, ts + f.value("dur", 1.0));
+			}
+			json cam = json::array();
+			for (auto &v : dj.value("cam", json::array()))
+				cam.push_back(v.is_object() ? v.value("v", 0.0) : v.get<double>());
+			dir_meta = {{"moment_id", dj.value("id", "")},     {"file", path_utf8(director_path)}, {"trigger", dj.value("trigger", "")},
+				    {"level", dj.value("level", 0.0)},     {"detected_at", std::clamp(det, 0.0, an.duration)},
+				    {"reaction", dj.value("reaction", json::object())}, {"cam", cam},
+				    {"history", dj.value("history", json::array())}, {"fx", fx}};
+			if (!fx.empty() && !picks.empty()) {
+				// el momento que más se solapa con los efectos; se amplía para cubrirlos (máx. 60 s)
+				double lo = std::max(0.0, std::min(f0 - 2.5, det - 3.0)), hi = std::min(an.duration, f1 + 0.8);
+				int best = 0;
+				double best_ov = -1e9;
+				for (size_t pi = 0; pi < picks.size(); pi++) {
+					double ov = std::min(hi, picks[pi].m.end) - std::max(lo, picks[pi].m.start);
+					if (ov > best_ov)
+						best_ov = ov, best = (int)pi;
+				}
+				Moment &m = picks[best].m;
+				double a = std::min(m.start, lo), b = std::max(m.end, hi);
+				if (b - a > 60) // demasiado largo: priorizar los efectos y el momento detectado
+					a = std::max(0.0, std::min(lo, b - 60)), b = std::min(an.duration, a + 60);
+				if (a != m.start || b != m.end)
+					logln("Viral Moments Director: el corte pasa de " + fx3(m.start) + "–" + fx3(m.end) + " a " + fx3(a) + "–" + fx3(b) +
+					      " s para incluir tus efectos");
+				m.start = a;
+				m.end = b;
+				if (m.peak < a || m.peak > b)
+					m.peak = std::clamp(det, a, b);
+				if (best != 0)
+					std::swap(picks[0], picks[best]);
+				dir_pick = 0;
+			} else if (!picks.empty())
+				dir_pick = 0;
+			logln("Viral Moments Director: momento " + dir_meta.value("moment_id", "") + " con " + std::to_string(fx.size()) +
+			      " efecto(s)");
+		} catch (const std::exception &ex) {
+			logln(std::string("Viral Moments Director: registro ilegible (") + ex.what() + ")");
 		}
 	}
 	if (o.trigger == "continuo") { // captura continua: solo lo que llega al mínimo
@@ -3355,6 +3710,8 @@ static int engine_main(const std::vector<std::string> &args)
 			if (ci < (int)ev_info.size() && ev_info[ci].is_object())
 				meta.update(ev_info[ci]);
 		}
+		if (ci == dir_pick && dir_meta.is_object())
+			meta["director"] = dir_meta;
 		bool ok = produce_clip(t, an, cdir, m, ed, o.formats, pr, meta);
 		std::string folder = cstamp + "_" + slugify(meta.value("title", "clip"));
 		fs::path final_dir = o.outdir / "clips" / folder;
@@ -3377,6 +3734,18 @@ static int engine_main(const std::vector<std::string> &args)
 			ok = export_outputs(final_dir, meta, exportdir);
 		write_meta(final_dir, meta);
 		update_library(o.outdir, meta);
+		if (ci == dir_pick && !director_path.empty()) { // estado del momento: procesado y en qué clip quedó
+			try {
+				json dj = json::parse(read_file(director_path));
+				dj["status"] = ok ? "procesado" : "error";
+				dj["clip_id"] = meta.value("id", "");
+				dj["clip_folder"] = folder;
+				dj["clip_start"] = meta.contains("moment") ? meta["moment"].value("start", 0.0) : 0.0;
+				std::ofstream fo(director_path, std::ios::binary);
+				fo << dj.dump(2);
+			} catch (...) {
+			}
+		}
 		logln("Clip listo: " + path_utf8(final_dir));
 		std::cout << path_utf8(final_dir / "meta.json") << "\n";
 		if (ok)

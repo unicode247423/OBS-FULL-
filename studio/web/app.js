@@ -761,7 +761,7 @@ function rsUpdate(d) {
   const p = d.plugin || {}, e = d.engine || {};
   const pill = $('#rsPill');
   if (!d.online) { pill.className = 'live off'; pill.textContent = '● OBS sin AI Viral Clips 0.5'; }
-  else if (e.status === 'listo') { pill.className = 'live on'; pill.textContent = `● ${e.provider} · ${e.fps} fps · ${e.ms_hands} ms`; }
+  else if (e.status === 'listo') { pill.className = 'live on'; pill.textContent = `● ${e.provider} · ${Math.round(e.fps)} fps · ${Math.round(e.ms_hands)} ms`; }
   else { pill.className = 'live warn'; pill.textContent = '● Visión: ' + (e.status || (p.gestures || p.director ? 'arrancando' : 'en reposo')); }
   if (document.activeElement !== $('#rsGestOn')) $('#rsGestOn').checked = !!p.gestures;
   if (document.activeElement !== $('#rsDirOn')) $('#rsDirOn').checked = !!p.director;
@@ -788,7 +788,7 @@ function rsUpdate(d) {
     `<div class="meter"><span>${n}</span><div class="bar"><i style="width:${Math.round((v || 0) * 100)}%"></i></div></div>`).join('') + (d.face?.present ? '' : '<p class="muted small">No se ve tu rostro.</p>');
   const cb = d.content?.busy || [0, 0, 0, 0];
   $$('#rsCorners i').forEach((el, i) => { el.style.opacity = d.content?.valid ? 0.15 + cb[i] * 0.85 : 0.1; el.textContent = d.content?.valid ? Math.round(cb[i] * 100) : ''; });
-  $('#rsEngine').textContent = `Motor de visión: ${e.status || 'detenido'}${e.message ? ' · ' + e.message : ''}${e.fps ? ` · ${e.fps} fps · manos ${e.ms_hands} ms · rostro ${e.ms_face} ms` : ''}`;
+  $('#rsEngine').textContent = `Motor de visión: ${e.status || 'detenido'}${e.message ? ' · ' + e.message : ''}${e.fps ? ` · ${Math.round(e.fps)} fps · manos ${(+e.ms_hands).toFixed(1)} ms · rostro ${(+e.ms_face).toFixed(1)} ms` : ''}`;
   rsPointer(d);
 }
 async function rsTick() {
@@ -798,6 +798,7 @@ async function rsTick() {
 }
 // señalar con el índice = cursor; mantenerlo 1,2 s sobre un botón lo pulsa
 function rsPointer(d) {
+  if ((RS.cfg?.vmd?.mode || 'momentos') !== 'control') { $('#gxCursor').classList.add('hidden'); RS.dwell = null; return; } // dirigir el vídeo, no la interfaz
   const cur = $('#gxCursor'), h = (d.hands || []).find((x) => x.gesture === 'point');
   if (!h || !d.plugin?.gestures) { cur.classList.add('hidden'); RS.dwell = null; return; }
   const mir = RS.cfg?.invert_x !== false;
@@ -847,3 +848,222 @@ function rpRender() {
   });
 }
 $$('#rsTabs button').forEach((b) => b.addEventListener('click', () => { if (b.dataset.rt === 'post') rpRender(); }));
+
+// ---------- v0.5.1: VIRAL MOMENTS DIRECTOR ----------
+// Los gestos dirigen los efectos de los momentos que detecta la IA; se registran y se reconstruyen en el clip.
+const FX = {
+  impact_zoom: { l: 'Zoom de impacto', d: 0.7 }, reaction_highlight: { l: 'Destacar la reacción', d: 2.5 }, cam_bigger: { l: 'Ampliar cámara', d: 3 },
+  cam_smaller: { l: 'Reducir cámara', d: 3 }, split: { l: 'Pantalla dividida', d: 3 }, freeze: { l: 'Congelar imagen', d: 1 }, flash: { l: 'Destello', d: 0.4 },
+  glitch: { l: 'Glitch', d: 0.8 }, slide_h: { l: 'Transición lateral', d: 0.45 }, slide_v: { l: 'Transición vertical', d: 0.45 }, spin: { l: 'Giro', d: 0.7 },
+  intro: { l: 'Efecto de entrada', d: 0.8 }, outro: { l: 'Efecto de salida', d: 1 },
+};
+const VMD_KEYS = ['open_palm', 'point', 'two', 'three', 'four', 'thumbs_up', 'thumbs_down', 'fist', 'pinch', 'swipe_left', 'swipe_right', 'swipe_up', 'swipe_down', 'spread', 'squeeze', 'hands_apart', 'hands_closer'];
+const VMD_GL = { ...G_LABEL, hands_apart: 'Separar las manos', hands_closer: 'Acercar las manos', panel: 'Panel' };
+const VMD = { cfg: null, fxSeen: 0, hist: [], clip: null, rows: [], pi: 0, watch: null };
+const fxLabel = (t) => t === 'none' ? 'Nada' : t === 'undo' ? 'Deshacer el último efecto' : t?.startsWith('preset:') ? 'Preset · ' + t.slice(7) : FX[t]?.l || t;
+
+function vmdTargets(sel) {
+  const presets = (VMD.cfg?.presets || []).map((p) => 'preset:' + p.name);
+  return ['none', 'undo', ...Object.keys(FX), ...presets].map((t) => `<option value="${esc(t)}" ${t === sel ? 'selected' : ''}>${esc(fxLabel(t))}</option>`).join('');
+}
+function vmdLoad() {
+  if (!RS.cfg) return;
+  VMD.cfg = JSON.parse(JSON.stringify(RS.cfg.vmd || {}));
+  const v = VMD.cfg;
+  v.map ||= {}; v.fx ||= {}; v.presets ||= [];
+  $('#vmdOn').checked = (v.mode || 'momentos') !== 'control';
+  $('#vmdWin').value = v.window ?? 12; $('#vmdMax').value = v.max_window ?? 25;
+  $('#vmdMap').innerHTML = VMD_KEYS.map((g) => `<div class="mrow"><span>${esc(VMD_GL[g] || g)}</span><select data-vg="${g}">${vmdTargets(v.map[g] || 'none')}</select></div>`).join('');
+  $('#vmdLib').innerHTML = Object.entries(FX).map(([k, f]) => {
+    const c = v.fx[k] || {};
+    return `<div class="lrow" data-fx="${k}"><b>${esc(f.l)}</b><label>Duración <input type="number" min="0.1" max="10" step="0.05" data-k="dur" value="${c.dur ?? f.d}"> s</label>
+      <label>Intensidad <input type="range" min="0.2" max="2" step="0.1" data-k="intensity" value="${c.intensity ?? 1}"></label><button class="btn ghost" data-try="${k}">Probar</button></div>`;
+  }).join('');
+  $$('#vmdLib [data-try]').forEach((b) => (b.onclick = () => vmdTry(b.dataset.try)));
+  vmdPresetsRender();
+}
+function vmdReadForm() {
+  const v = VMD.cfg;
+  v.mode = $('#vmdOn').checked ? 'momentos' : 'control';
+  v.window = +$('#vmdWin').value || 12; v.max_window = Math.max(v.window, +$('#vmdMax').value || 25);
+  $$('#vmdMap [data-vg]').forEach((s) => (v.map[s.dataset.vg] = s.value));
+  $$('#vmdLib .lrow').forEach((r) => { v.fx[r.dataset.fx] = { dur: +r.querySelector('[data-k="dur"]').value, intensity: +r.querySelector('[data-k="intensity"]').value }; });
+  vmdReadSteps();
+}
+function vmdPresetsRender() {
+  const ps = VMD.cfg.presets;
+  VMD.pi = Math.min(VMD.pi, Math.max(0, ps.length - 1));
+  $('#vmdPSel').innerHTML = ps.map((p, i) => `<option value="${i}" ${i === VMD.pi ? 'selected' : ''}>${esc(p.name)}</option>`).join('') || '<option>(sin presets)</option>';
+  const p = ps[VMD.pi];
+  $('#vmdPName').value = p?.name || '';
+  const fsel = (v) => Object.entries(FX).map(([k, f]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(f.l)}</option>`).join('');
+  $('#vmdSteps').innerHTML = p ? p.steps.map((s, i) => `<div class="mrow step" data-i="${i}"><select data-s="effect">${fsel(s.effect)}</select>
+    <label>a los <input type="number" data-s="at" min="0" max="15" step="0.05" value="${s.at}"> s</label><label>dura <input type="number" data-s="dur" min="0.1" max="10" step="0.05" value="${s.dur}"> s</label>
+    <label>fuerza <input type="number" data-s="intensity" min="0.2" max="2" step="0.1" value="${s.intensity ?? 1}"></label>
+    <button class="btn ghost" data-up="${i}">↑</button><button class="btn ghost" data-dn="${i}">↓</button><button class="btn ghost" data-del="${i}">✕</button></div>`).join('') : '<p class="muted small">Crea un preset para encadenar efectos con un solo gesto.</p>';
+  const mv = (i, j) => { vmdReadSteps(); const st = VMD.cfg.presets[VMD.pi].steps; if (j < 0 || j >= st.length) return; [st[i], st[j]] = [st[j], st[i]]; vmdPresetsRender(); };
+  $$('#vmdSteps [data-up]').forEach((b) => (b.onclick = () => mv(+b.dataset.up, +b.dataset.up - 1)));
+  $$('#vmdSteps [data-dn]').forEach((b) => (b.onclick = () => mv(+b.dataset.dn, +b.dataset.dn + 1)));
+  $$('#vmdSteps [data-del]').forEach((b) => (b.onclick = () => { vmdReadSteps(); VMD.cfg.presets[VMD.pi].steps.splice(+b.dataset.del, 1); vmdPresetsRender(); }));
+}
+function vmdReadSteps() {
+  const p = VMD.cfg?.presets?.[VMD.pi]; if (!p) return;
+  const old = p.name, nn = $('#vmdPName').value.trim() || old;
+  p.name = nn;
+  p.steps = $$('#vmdSteps .step').map((r) => ({ effect: r.querySelector('[data-s="effect"]').value, at: +r.querySelector('[data-s="at"]').value,
+    dur: +r.querySelector('[data-s="dur"]').value, intensity: +r.querySelector('[data-s="intensity"]').value }));
+  if (old !== nn) for (const k in VMD.cfg.map) if (VMD.cfg.map[k] === 'preset:' + old) VMD.cfg.map[k] = 'preset:' + nn;
+}
+$('#vmdPSel').onchange = () => { vmdReadSteps(); VMD.pi = +$('#vmdPSel').value; vmdPresetsRender(); };
+$('#vmdPNew').onclick = () => { vmdReadSteps(); VMD.cfg.presets.push({ name: 'Mi preset ' + (VMD.cfg.presets.length + 1), steps: [{ effect: 'impact_zoom', at: 0, dur: 0.6, intensity: 1 }, { effect: 'flash', at: 0.1, dur: 0.35, intensity: 1 }] }); VMD.pi = VMD.cfg.presets.length - 1; vmdPresetsRender(); };
+$('#vmdPDel').onclick = () => { if (!VMD.cfg.presets.length) return; const n = VMD.cfg.presets[VMD.pi].name; VMD.cfg.presets.splice(VMD.pi, 1); for (const k in VMD.cfg.map) if (VMD.cfg.map[k] === 'preset:' + n) VMD.cfg.map[k] = 'none'; VMD.pi = 0; vmdPresetsRender(); };
+$('#vmdStepAdd').onclick = () => { vmdReadSteps(); const p = VMD.cfg.presets[VMD.pi]; if (!p) return; const last = p.steps[p.steps.length - 1]; p.steps.push({ effect: 'flash', at: last ? +(last.at + last.dur).toFixed(2) : 0, dur: 0.4, intensity: 1 }); vmdPresetsRender(); };
+$('#vmdPTest').onclick = () => { vmdReadSteps(); const p = VMD.cfg.presets[VMD.pi]; if (p) vmdTry('preset:' + p.name, p); };
+$('#vmdSave').onclick = async () => {
+  vmdReadForm();
+  await rsSaveCfg({ vmd: VMD.cfg }, 'Director de momentos guardado');
+  vmdLoad();
+};
+$('#vmdOn').onchange = () => { vmdReadForm(); rsSaveCfg({ vmd: VMD.cfg }, $('#vmdOn').checked ? 'Los gestos dirigen los momentos' : 'Los gestos vuelven a controlar la composición'); };
+$('#vmdMark').onclick = () => rsCmd({ type: 'moment', a: 1 }).then(() => toast('Momento marcado: dirige los efectos con tus gestos'));
+$('#vmdUndo').onclick = () => rsCmd({ type: 'fx_undo' });
+
+// vista previa: animación aproximada del efecto sobre una maqueta (contenido + cámara)
+function vmdAnimate(effect, delay = 0, dur) {
+  setTimeout(() => {
+    const el = $('#vmdPrev'); if (!el) return;
+    const d = Math.max(0.2, dur || FX[effect]?.d || 0.6);
+    el.style.setProperty('--d', d + 's');
+    el.classList.remove('fx-' + effect); void el.offsetWidth; el.classList.add('fx-' + effect);
+    $('#vmdPrevLabel').textContent = FX[effect]?.l || effect;
+    clearTimeout(el._t); el._t = setTimeout(() => { el.classList.remove('fx-' + effect); $('#vmdPrevLabel').textContent = ''; }, d * 1000 + 50);
+  }, delay * 1000);
+}
+function vmdTry(target, preset) {
+  if (target.startsWith('preset:')) {
+    const p = preset || (VMD.cfg?.presets || []).find((x) => 'preset:' + x.name === target);
+    (p?.steps || []).forEach((s) => vmdAnimate(s.effect, s.at, s.dur));
+  } else vmdAnimate(target, 0, VMD.cfg?.fx?.[target]?.dur);
+  if (RS.live?.moment?.open) rsCmd({ type: 'fx', text: target }); // con un momento abierto, también queda registrado
+}
+
+function vmdUpdate(d) {
+  const m = d.moment; if (!m) return;
+  const b = $('#vmdBanner');
+  if (b) {
+    b.className = 'vmd-alert ' + (m.open ? 'open' : 'idle');
+    $('#vmdBTitle').textContent = m.open ? `¡Momento detectado! · ${m.fx_count} efecto${m.fx_count === 1 ? '' : 's'}` : (m.vmd ? 'Esperando un momento' : 'Director de momentos en pausa');
+    $('#vmdBSub').textContent = m.open ? `Sigue reaccionando y usa tus gestos. El clip se guarda en ${Math.ceil(m.left)} s${m.trigger === 'director' ? ' (marcado por ti)' : ''}.`
+      : m.vmd ? `Momentos en esta sesión: ${m.total}. Cuando la IA detecte uno, te avisará aquí y con un sonido.` : 'Activa el control por gestos y el director de momentos para dirigir los efectos con las manos.';
+    $('#vmdLevel').style.width = Math.round((m.open ? m.level : 0) * 100) + '%';
+  }
+  // efectos nuevos: historial + vista previa
+  const fresh = (m.fx || []).filter((f) => f.id > VMD.fxSeen).sort((a, c) => a.id - c.id);
+  if (fresh.length) {
+    if (VMD.fxSeen) fresh.forEach((f) => vmdAnimate(f.effect));
+    VMD.fxSeen = Math.max(...fresh.map((f) => f.id));
+    fresh.forEach((f) => VMD.hist.unshift(f));
+    VMD.hist = VMD.hist.slice(0, 30);
+    $('#vmdHist').innerHTML = VMD.hist.map((f) => `<div class="hrow"><span class="t">+${f.age.toFixed(1)} s</span><b>${esc(f.label)}</b><span class="muted">${esc(VMD_GL[f.gesture] || f.gesture)}</span><span class="muted small">${esc(f.moment)}</span></div>`).join('');
+  }
+  const t = $('#vmdToast');
+  if (t) { t.classList.toggle('hidden', !m.open || location.hash === '#studio'); $('#vmdToastTxt').textContent = m.open ? `Dirige los efectos con tus gestos · ${Math.ceil(m.left)} s` : ''; }
+}
+
+async function vmdMoments() {
+  let ms = [];
+  try { ms = await api('/api/director/moments'); } catch (e) { }
+  const st = { guardado: 'guardado, en proceso', procesado: 'en el clip', error: 'error al procesar' };
+  $('#vmdMoments').innerHTML = ms.length ? ms.slice(0, 12).map((m) => `<div class="mo"><b>${esc(m.saved || m.id)}</b> <span class="muted">${m.trigger === 'director' ? 'marcado por ti' : 'detectado por la IA'} · interés ${Math.round((m.level || 0) * 100)} % · ${esc(st[m.status] || m.status)}</span>
+    <div class="chips">${(m.fx || []).map((f) => `<span>${esc(f.label || FX[f.effect]?.l || f.effect)}</span>`).join('') || '<span class="muted">sin efectos</span>'}</div>
+    ${m.clip_id ? `<button class="btn ghost" data-mclip="${esc(m.clip_id)}">Abrir línea temporal</button>` : ''}</div>`).join('') : '<p class="muted small">Aún no hay momentos registrados.</p>';
+  $$('#vmdMoments [data-mclip]').forEach((b) => (b.onclick = () => { $('#vmdClip').value = b.dataset.mclip; vmdClipLoad(); }));
+}
+
+// ---- línea temporal de efectos de un clip ----
+async function vmdClips() {
+  let clips = [];
+  try { clips = await api('/api/clips'); } catch (e) { }
+  const withFx = clips.filter((c) => c.director).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  const others = clips.filter((c) => !c.director && c.status === 'listo').sort((a, b) => String(b.id).localeCompare(String(a.id))).slice(0, 30);
+  const cur = $('#vmdClip').value;
+  $('#vmdClip').innerHTML = '<option value="">(elige un clip)</option>' +
+    (withFx.length ? '<optgroup label="Con efectos dirigidos">' + withFx.map((c) => `<option value="${esc(c.id)}">${esc(c.title || c.id)} · ${(c.director.fx || []).length} efectos</option>`).join('') + '</optgroup>' : '') +
+    (others.length ? '<optgroup label="Otros clips (añadir efectos)">' + others.map((c) => `<option value="${esc(c.id)}">${esc(c.title || c.id)}</option>`).join('') + '</optgroup>' : '');
+  if (cur) $('#vmdClip').value = cur;
+}
+async function vmdClipLoad() {
+  const id = $('#vmdClip').value;
+  if (!id) { VMD.clip = null; VMD.rows = []; vmdRowsRender(); return; }
+  try { VMD.clip = await api(`/api/clips/${id}/fx`); } catch (e) { return toast(e.message, 5000); }
+  VMD.rows = JSON.parse(JSON.stringify(VMD.clip.director?.fx || [])).sort((x, y) => x.t - y.t);
+  vmdRowsRender();
+}
+function vmdRowsRender() {
+  const c = VMD.clip, tl = $('#vmdTl');
+  if (!c) { tl.innerHTML = ''; $('#vmdRows').innerHTML = '<p class="muted small">Elige un clip para ver y editar sus efectos.</p>'; return; }
+  const a = c.start || 0, len = Math.max(1, (c.end || a + 1) - a);
+  const det = c.director?.detected_at;
+  tl.innerHTML = `<div class="axis"><span>0 s</span><span class="muted">tiempos del tramo original (antes de recortar silencios)</span><span>${len.toFixed(1)} s</span></div>` + (det != null ? `<i class="det" style="left:${((det - a) / len) * 100}%" title="Momento detectado"></i>` : '') +
+    VMD.rows.map((f, i) => `<div class="blk ${f.enabled === false ? 'off' : ''}" style="left:${Math.max(0, ((f.t - a) / len) * 100)}%;width:${Math.max(0.8, (f.dur / len) * 100)}%;top:${(i % 4) * 22 + 18}px" title="${esc(FX[f.effect]?.l || f.effect)}">${esc(FX[f.effect]?.l || f.effect)}</div>`).join('');
+  const fsel = (v) => Object.entries(FX).map(([k, f]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(f.l)}</option>`).join('');
+  $('#vmdRows').innerHTML = VMD.rows.length ? VMD.rows.map((f, i) => `<div class="mrow frow" data-i="${i}">
+    <label class="chk"><input type="checkbox" data-f="enabled" ${f.enabled === false ? '' : 'checked'}></label><select data-f="effect">${fsel(f.effect)}</select>
+    <label>en <input type="number" data-f="t" step="0.05" min="0" value="${(f.t - a).toFixed(2)}"> s</label><label>dura <input type="number" data-f="dur" step="0.05" min="0.1" max="10" value="${(+f.dur).toFixed(2)}"> s</label>
+    <label>fuerza <input type="number" data-f="intensity" step="0.1" min="0.2" max="2" value="${(+(f.intensity ?? 1)).toFixed(1)}"></label>
+    <span class="muted small">${esc(f.gesture ? 'gesto: ' + (VMD_GL[f.gesture] || f.gesture) : '')}${f.preset ? ' · ' + esc(f.preset) : ''}</span>
+    <button class="btn ghost" data-dup="${i}" title="Repetir">⧉</button><button class="btn ghost" data-rm="${i}" title="Quitar">✕</button></div>`).join('')
+    : '<p class="muted small">Este clip no tiene efectos dirigidos. Añade uno con «＋ Efecto».</p>';
+  $$('#vmdRows [data-dup]').forEach((b) => (b.onclick = () => { vmdReadRows(); const f = VMD.rows[+b.dataset.dup]; VMD.rows.splice(+b.dataset.dup + 1, 0, { ...f, id: '', t: f.t + f.dur, gesture: 'panel' }); vmdRowsRender(); }));
+  $$('#vmdRows [data-rm]').forEach((b) => (b.onclick = () => { vmdReadRows(); VMD.rows.splice(+b.dataset.rm, 1); vmdRowsRender(); }));
+  $$('#vmdRows input, #vmdRows select').forEach((el) => (el.onchange = () => { vmdReadRows(); vmdRowsRender(); }));
+}
+function vmdReadRows() {
+  const a = VMD.clip?.start || 0;
+  $$('#vmdRows .frow').forEach((r) => {
+    const f = VMD.rows[+r.dataset.i]; if (!f) return;
+    f.enabled = r.querySelector('[data-f="enabled"]').checked;
+    f.effect = r.querySelector('[data-f="effect"]').value;
+    f.label = FX[f.effect]?.l || f.effect;
+    f.t = a + Math.max(0, +r.querySelector('[data-f="t"]').value);
+    f.dur = +r.querySelector('[data-f="dur"]').value;
+    f.intensity = +r.querySelector('[data-f="intensity"]').value;
+  });
+  VMD.rows.sort((x, y) => x.t - y.t);
+}
+$('#vmdClip').onchange = vmdClipLoad;
+$('#vmdClipReload').onclick = () => vmdClips().then(vmdClipLoad);
+$('#vmdRowAdd').onclick = () => {
+  if (!VMD.clip) return toast('Elige un clip');
+  vmdReadRows();
+  const a = VMD.clip.start || 0, det = VMD.clip.director?.detected_at;
+  const t = det != null ? det : a + Math.max(0, ((VMD.clip.end || a) - a) / 2);
+  VMD.rows.push({ id: '', effect: 'impact_zoom', label: FX.impact_zoom.l, t, dur: 0.7, intensity: 1, enabled: true, gesture: 'panel' });
+  vmdRowsRender();
+};
+async function vmdSend(preview) {
+  if (!VMD.clip) return toast('Elige un clip');
+  vmdReadRows();
+  try {
+    await api(`/api/clips/${VMD.clip.id}/fx`, { method: 'POST', body: { fx: VMD.rows, preview } });
+    toast(preview ? 'Generando la vista previa con tus efectos…' : 'Reconstruyendo el clip con tus efectos…', 4000);
+  } catch (e) { toast(e.message, 6000); }
+}
+$('#vmdPreview').onclick = () => vmdSend(true);
+$('#vmdApply').onclick = () => vmdSend(false);
+
+// el panel abre la pestaña con la configuración cargada
+const _rsLoad = rsLoad;
+rsLoad = async function () { await _rsLoad(); vmdLoad(); vmdMoments(); vmdClips(); };
+const _rsUpdate = rsUpdate;
+rsUpdate = function (d) { _rsUpdate(d); vmdUpdate(d); };
+
+// aviso global de momento detectado (también fuera de AI Reaction Studio)
+async function vmdWatchTick() {
+  if (location.hash !== '#studio') {
+    try { vmdUpdate(await api('/api/studio/live?since=4294967295')); } catch (e) { }
+  }
+  VMD.watch = setTimeout(vmdWatchTick, 1000);
+}
+vmdWatchTick();
+if (location.hash === '#studio') rsLoad();

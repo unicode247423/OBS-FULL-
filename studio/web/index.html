@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Viral Clips</title>
-<link rel="stylesheet" href="/web/style.css?v=0.5.0">
+<link rel="stylesheet" href="/web/style.css?v=0.5.1">
 </head>
 <body>
 <aside class="rail">
@@ -66,6 +66,8 @@
   </section>
 
 
+  <div class="vmd-toast hidden" id="vmdToast" onclick="location.hash='#studio'"><b>Momento viral detectado</b><span id="vmdToastTxt">Dirige los efectos con tus gestos</span></div>
+
   <!-- AI REACTION STUDIO -->
   <section id="v-studio" class="view">
     <header class="top">
@@ -73,11 +75,54 @@
       <span class="live off" id="rsPill">● Sin conexión</span>
     </header>
     <div class="tabs rs-tabs" id="rsTabs">
-      <button data-rt="gest" class="on gx">Gestos</button><button data-rt="comp" class="gx">Composición</button>
+      <button data-rt="vmd" class="on">Viral Moments Director</button><button data-rt="gest" class="gx">Gestos</button><button data-rt="comp" class="gx">Composición</button>
       <button data-rt="dir" class="gx">Director</button><button data-rt="src" class="gx">Cámara y fuentes</button><button data-rt="post" class="gx">Edición posterior</button>
     </div>
 
-    <div class="rt on" id="rt-gest">
+    <div class="rt on" id="rt-vmd">
+      <div class="vmd-alert idle" id="vmdBanner">
+        <div><b id="vmdBTitle">Esperando un momento</b><small id="vmdBSub">Cuando la IA detecte un momento viral, te avisará aquí (y con un sonido). Mientras sigues reaccionando, tus gestos añaden efectos al clip.</small></div>
+        <div class="vmd-meter"><i id="vmdLevel"></i></div>
+        <div class="row"><button class="btn primary" id="vmdMark">Marcar momento ahora</button><button class="btn" id="vmdUndo">Deshacer último efecto</button></div>
+      </div>
+      <div class="rs-grid">
+        <div class="rs-left">
+          <h4>Vista previa</h4>
+          <div class="vmd-preview" id="vmdPrev"><div class="vp-content">CONTENIDO</div><div class="vp-cam" id="vmdPrevCam">TÚ</div><div class="vp-label" id="vmdPrevLabel"></div></div>
+          <p class="hint">La escena de OBS no cambia en directo: la grabación queda limpia y los efectos se reconstruyen sobre el vídeo original al crear el clip.</p>
+          <h4>Historial de acciones</h4>
+          <div id="vmdHist" class="vmd-hist"><p class="muted small">Todavía no hay efectos en esta sesión.</p></div>
+          <h4>Momentos registrados</h4>
+          <div id="vmdMoments" class="vmd-moments"></div>
+        </div>
+        <div class="rs-right">
+          <div class="toggles one">
+            <label class="tg"><input type="checkbox" id="vmdOn"><span></span><div><b>Director de momentos</b><small>Los gestos dirigen los efectos de los momentos detectados (no controlan OBS). Requiere el control por gestos activado.</small></div></label>
+          </div>
+          <div class="row"><label>Ventana mínima <input type="number" id="vmdWin" min="4" max="30" step="1"> s</label><label>Máximo <input type="number" id="vmdMax" min="6" max="45" step="1"> s</label></div>
+          <h4>Asignación de gestos</h4>
+          <div id="vmdMap" class="rs-map"></div>
+          <h4>Biblioteca de efectos</h4>
+          <div id="vmdLib" class="vmd-lib"></div>
+          <h4>Presets (un gesto = una secuencia)</h4>
+          <div class="row"><select id="vmdPSel"></select><button class="btn ghost" id="vmdPNew">＋ Nuevo</button><button class="btn ghost" id="vmdPDel">Borrar</button></div>
+          <div class="row"><input id="vmdPName" placeholder="Nombre del preset"></div>
+          <div id="vmdSteps" class="rs-map"></div>
+          <div class="row"><button class="btn ghost" id="vmdStepAdd">＋ Paso</button><button class="btn" id="vmdPTest">Probar preset</button></div>
+          <div class="row"><button class="btn primary" id="vmdSave">Guardar director de momentos</button></div>
+        </div>
+      </div>
+      <h3 class="sec">Línea temporal de efectos de un clip</h3>
+      <div class="card">
+        <div class="row"><select id="vmdClip"></select><button class="btn ghost" id="vmdClipReload">Actualizar</button></div>
+        <div class="vmd-tl" id="vmdTl"></div>
+        <div id="vmdRows" class="vmd-rows"></div>
+        <div class="row"><button class="btn ghost" id="vmdRowAdd">＋ Efecto</button><button class="btn" id="vmdPreview">Vista previa rápida</button><button class="btn primary" id="vmdApply">Aplicar y volver a exportar</button></div>
+        <p class="hint">Edita el momento, la duración y la intensidad de cada efecto, quítalo o repítelo: el clip se reconstruye desde el vídeo original, sin volver a grabar.</p>
+      </div>
+    </div>
+
+    <div class="rt" id="rt-gest">
       <div class="rs-grid">
         <div class="rs-left">
           <div class="rs-stage" id="rsStage"><canvas id="rsCanvas" width="640" height="360"></canvas>
@@ -363,6 +408,6 @@
   <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
 <div id="gxCursor" class="gx-cursor hidden"><i></i></div>
-<script src="/web/app.js?v=0.5.0"></script>
+<script src="/web/app.js?v=0.5.1"></script>
 </body>
 </html>
