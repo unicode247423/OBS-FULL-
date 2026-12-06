@@ -8,14 +8,14 @@
 </head>
 <body>
 <aside class="rail">
-  <div class="brand"><div class="logo">▶</div><div class="bt"><b>AI Viral Clips</b><small>para OBS</small></div></div>
+  <div class="brand"><img class="logo" src="/web/logo.svg" alt=""><div class="bt"><b>AI Viral Clips</b><small>para OBS</small></div></div>
   <nav>
-    <a href="#inicio" data-view="inicio"><i>⌂</i><span>Inicio</span></a>
-    <a href="#clips" data-view="clips"><i>▣</i><span>Mis clips</span></a>
-    <a href="#actividad" data-view="actividad"><i>◔</i><span>Actividad de IA</span><em id="navJobs"></em></a>
-    <a href="#publicaciones" data-view="publicaciones"><i>↗</i><span>Publicaciones</span></a>
-    <a href="#cuentas" data-view="cuentas"><i>⚭</i><span>Cuentas</span></a>
-    <a href="#ajustes" data-view="ajustes"><i>⚙</i><span>Configuración</span></a>
+    <a href="#inicio" data-view="inicio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg></i><span>Inicio</span></a>
+    <a href="#clips" data-view="clips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h4l-3 4M10 7l3-4h4l-3 4"/><path d="M10.5 11v5l4-2.5z"/></svg></i><span>Mis clips</span></a>
+    <a href="#actividad" data-view="actividad"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></i><span>Actividad de IA</span><em id="navJobs"></em></a>
+    <a href="#publicaciones" data-view="publicaciones"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14"/><path d="M21 3l-7 18-4-7-7-4z"/></svg></i><span>Publicaciones</span></a>
+    <a href="#cuentas" data-view="cuentas"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.8-.3 5 1.4 5.5 4.4"/></svg></i><span>Cuentas</span></a>
+    <a href="#ajustes" data-view="ajustes"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></i><span>Configuración</span></a>
   </nav>
   <div class="rail-foot" id="engineState">…</div>
 </aside>
@@ -23,12 +23,16 @@
 <main>
   <!-- INICIO -->
   <section id="v-inicio" class="view">
-    <header class="top"><div><h1>Inicio</h1><p class="muted">Lo que la IA ha encontrado en tus directos</p></div>
-      <div class="top-actions"><button class="btn primary" onclick="importVideo()">＋ Importar vídeo</button></div></header>
+    <header class="hero">
+      <img class="hero-logo" src="/web/logo.svg" alt="">
+      <div class="hero-t"><h1>AI Viral Clips</h1><p class="muted">Tu asistente de clips inteligentes</p></div>
+      <span class="live off" id="obsPill">● Conectando…</span>
+    </header>
     <div class="stats" id="stats"></div>
     <div id="homeWarn"></div>
-    <h3 class="sec">Últimos clips</h3>
-    <div class="grid" id="homeGrid"></div>
+    <div class="sec-row"><h3>Últimos clips</h3><a href="#clips">Ver todos ›</a></div>
+    <div class="grid strip" id="homeGrid"></div>
+    <div class="ready" id="readyCard"></div>
     <h3 class="sec">Actividad reciente</h3>
     <div class="list" id="homeJobs"></div>
   </section>
@@ -196,6 +200,8 @@
   </div>
 </div>
 
+<div id="offline" class="offline hidden"><div class="spin"></div><b>Reconectando con AI Viral Clips…</b>
+  <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
 <script src="/web/app.js"></script>
 </body>

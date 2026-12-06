@@ -38,7 +38,7 @@
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.3.1";
+static const char *STUDIO_VERSION = "0.3.2";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -484,6 +484,21 @@ static std::string pick_video_file()
 // Servir archivos con soporte de Range (vídeos)
 // ---------------------------------------------------------------------------
 
+// estado que el plugin escribe cada 2 s en %LOCALAPPDATA%/AIViralClips/obs_status.json
+static json obs_status()
+{
+	json o = json::object();
+	try {
+		o = json::parse(read_file(g_data_dir / "obs_status.json"));
+	} catch (...) {
+		o = json::object();
+	}
+	long long t = o.value("time", 0LL);
+	long long now = (long long)std::time(nullptr);
+	o["online"] = t > 0 && now - t <= 8;
+	return o;
+}
+
 static std::string mime_for(const fs::path &p)
 {
 	std::string e = u8(p.extension());
@@ -855,6 +870,17 @@ int studio_main(int argc, char **argv)
 	});
 
 	// API
+	srv.Post("/api/capture/save", [](const httplib::Request &, httplib::Response &res) {
+		json o = obs_status();
+		if (!o.value("online", false))
+			return json_reply(res, {{"error", "OBS no está abierto con AI Viral Clips"}}, 409);
+		if (!o.value("ring_active", false))
+			return json_reply(res, {{"error", "El búfer de captura no está activo (Herramientas > AI Viral Clips)"}}, 409);
+		if (!write_file_atomic(g_data_dir / "save_request", now_str()))
+			return json_reply(res, {{"error", "No se pudo enviar la petición a OBS"}}, 500);
+		logln("Clip pedido desde el panel");
+		json_reply(res, {{"ok", true}});
+	});
 	srv.Get("/api/status", [](const httplib::Request &, httplib::Response &res) {
 		json jobs = json::array();
 		{
@@ -868,6 +894,7 @@ int studio_main(int argc, char **argv)
 				 {"engine", u8(g_engine)},
 				 {"engine_found", fs::exists(g_engine)},
 				 {"jobs", jobs},
+				 {"obs", obs_status()},
 				 {"defaults", load_settings()["defaults"]}});
 	});
 	srv.Get("/api/clips", [](const httplib::Request &, httplib::Response &res) { json_reply(res, list_clips()); });

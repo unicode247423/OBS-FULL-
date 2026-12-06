@@ -9,8 +9,8 @@ OUT=${OUT:-build/win64}
 mkdir -p "$OUT" build/inc
 printf '#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n' > build/inc/obsconfig.h
 x86_64-w64-mingw32-gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -shared \
-  -o "$OUT/ai-viral-clips.dll" plugin/src/aivc-plugin.c -I build/inc -I "$OBS_HDR/libobs" -I "$OBS_HDR/frontend/api" \
-  -L "$IMPLIB" -lobs -lobs-frontend-api -lshell32 -static-libgcc -Wl,-Bstatic -lpthread -Wl,--exclude-libs,ALL
+  -o "$OUT/ai-viral-clips.dll" plugin/src/aivc-plugin.c plugin/src/aivc-capture.c plugin/src/aivc-dock.c -I build/inc -I "$OBS_HDR/libobs" -I "$OBS_HDR/frontend/api" \
+  -L "$IMPLIB" -lobs -lobs-frontend-api -lshell32 -lwinmm -lole32 -luuid -lgdi32 -static-libgcc -Wl,-Bstatic -lpthread -Wl,--exclude-libs,ALL
 # detector de rostros con AVX2 (el motor comprueba la CPU antes de usarlo)
 mkdir -p build/fd
 for f in engine/src/facedetect/*.cpp; do

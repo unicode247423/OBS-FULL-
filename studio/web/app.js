@@ -1,7 +1,10 @@
 // AI Viral Clips — Panel del Creador
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-let clips = [], status = {}, accounts = {}, storage = null, cur = null, curFmt = '9x16';
+let clips = [], status = {}, accounts = {}, storage = null, cur = null, curFmt = '9x16', fails = 0;
+// abierto como panel acoplado de OBS (el cargador añade ?dock=1)
+const DOCK = new URLSearchParams(location.search).has('dock');
+document.body.classList.toggle('dock', DOCK);
 
 const api = async (path, opts = {}) => {
   const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
@@ -47,7 +50,8 @@ window.addEventListener('hashchange', route);
 // ---------- datos ----------
 async function refresh() {
   try { [clips, status] = await Promise.all([api('/api/clips'), api('/api/status')]); }
-  catch (e) { $('#engineState').textContent = 'Sin conexión con el panel'; return; }
+  catch (e) { $('#engineState').textContent = 'Sin conexión con el panel'; if (++fails >= 2) $('#offline').classList.remove('hidden'); return; }
+  if (fails) { fails = 0; $('#offline').classList.add('hidden'); }
   $('#engineState').innerHTML = (status.engine_found ? '<span style="color:var(--ok)">●</span> Motor listo' : '<span style="color:var(--bad)">●</span> Motor no encontrado') + `<br><span class="small">v${esc(status.version)}</span>`;
   const active = (status.jobs || []).filter((j) => !['listo', 'publicado', 'error'].includes(j.status));
   $('#navJobs').textContent = active.length || '';
@@ -74,8 +78,15 @@ function renderHome() {
   const miss = clips.filter((c) => (c.missing || []).length).length;
   const ex = storage?.exports;
   const free = ex && ex.free_mb >= 0 ? (ex.free_mb / 1024).toFixed(1) + ' GB' : '—';
+  const o = status.obs || {};
+  const pill = $('#obsPill');
+  if (!o.online) { pill.className = 'live off'; pill.textContent = '● OBS cerrado'; }
+  else if (!o.ring_active) { pill.className = 'live warn'; pill.textContent = '● Búfer detenido'; }
+  else { pill.className = 'live on'; pill.textContent = '● En línea'; }
+  const buf = o.online && o.ring_active ? fmtDur(o.buffer_seconds).padStart(5, '0') : '—';
   $('#stats').innerHTML = `
-    <div class="stat"><b>${clips.length}</b><span>clips en la biblioteca</span></div>
+    <div class="stat"><i class="ic">◷</i><b>${buf}</b><span>búfer de captura</span></div>
+    <div class="stat"><i class="ic">▣</i><b>${clips.length}</b><span>clips generados</span></div>
     <div class="stat"><b>${nToday}</b><span>creados hoy</span></div>
     <div class="stat"><b>${unpub}</b><span>listos sin publicar</span></div>
     <div class="stat ${ex?.warning ? 'warn' : ''}"><b>${free}</b><span>libres para exportar</span></div>
@@ -83,8 +94,29 @@ function renderHome() {
   const warns = storage ? ['root', 'exports'].map((k) => storage[k]?.warning ? `${k === 'root' ? 'Carpeta principal' : 'Carpeta de exportados'}: ${storage[k].warning} (${storage[k].path})` : '').filter(Boolean) : [];
   $('#homeWarn').innerHTML = warns.map((w) => `<div class="alert">⚠ ${esc(w)} — <a href="#ajustes">Configuración</a></div>`).join('');
   $('#homeGrid').innerHTML = clips.slice(0, 6).map(card).join('') || '<p class="muted">Todavía no hay clips.</p>';
+  renderReady(o);
   $('#homeJobs').innerHTML = (status.jobs || []).slice(0, 5).map(jobRow).join('') || '<p class="muted">Sin actividad todavía.</p>';
   bindCards('#homeGrid');
+}
+
+function renderReady(o) {
+  let ic = 'off', t = 'OBS no está abierto', sub = 'Abre OBS con AI Viral Clips para capturar clips del directo.';
+  if (o.online && o.detecting) { ic = ''; t = 'Momento detectado'; sub = 'Guardando el clip con unos segundos de reacción…'; }
+  else if (o.online && o.ring_active) { ic = ''; t = 'Todo listo para crear clips';
+    sub = o.continuous ? 'La IA está analizando tu transmisión de forma continua' : o.auto_detect ? 'Detección por audio activa' : 'Pulsa «Crear clip ahora» para guardar el momento'; }
+  else if (o.online) { ic = 'warn'; t = 'El búfer de captura está detenido'; sub = 'Actívalo en Herramientas > AI Viral Clips.'; }
+  const live = o.online && o.ring_active;
+  const html = `<div class="rs"><span class="ok ${ic}">${ic === '' ? '✓' : '!'}</span><div><b>${esc(t)}</b><small>${esc(sub)}</small></div>
+      <span class="eq ${live ? '' : 'idle'}">${'<i></i>'.repeat(12)}</span></div>
+    <div class="acts"><button class="btn outline" id="btnCapture" ${live ? '' : 'disabled'} title="Guarda los últimos ${o.buffer_seconds || ''} s del búfer para que la IA produzca el clip">✂ Crear clip ahora</button>
+      <button class="btn" onclick="importVideo()">＋ Importar vídeo</button></div>`;
+  const r = $('#readyCard'); if (r._last !== html) { r.innerHTML = html; r._last = html; const b = $('#btnCapture'); if (b) b.onclick = captureNow; }
+}
+async function captureNow() {
+  const b = $('#btnCapture'); if (b) b.disabled = true;
+  try { await api('/api/capture/save', { method: 'POST' }); toast('Clip pedido a OBS: la IA lo producirá y aparecerá en Mis clips', 5000); }
+  catch (e) { toast(e.message, 6000); }
+  setTimeout(() => { if (b) b.disabled = false; }, 4000);
 }
 
 function pubDots(c) {

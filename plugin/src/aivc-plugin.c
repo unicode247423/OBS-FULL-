@@ -28,6 +28,7 @@
 #include <util/threading.h>
 #include <math.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -38,7 +39,7 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.3.1"
+#define PLUGIN_VERSION "0.3.2"
 #define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)
@@ -101,6 +102,11 @@ struct aivc {
 
 static struct aivc *g = NULL;
 
+/* aivc-dock.c */
+void aivc_dock_register(void);
+void aivc_dock_restore_cb(void *data);
+void aivc_dock_on_exit(void);
+
 /* ------------------------------------------------------------------ */
 /* Utilidades                                                          */
 /* ------------------------------------------------------------------ */
@@ -109,6 +115,26 @@ static struct aivc *g = NULL;
 /* Almacenamiento compartido con el motor y el panel                     */
 /* %LOCALAPPDATA%\AIViralClips\storage.json: {"root": ..., "exports": ...} */
 /* ------------------------------------------------------------------ */
+
+/* archivo dentro de %LOCALAPPDATA%\AIViralClips (compartido con el panel) */
+static char *shared_path(const char *name)
+{
+#ifdef _WIN32
+	wchar_t w[1024];
+	DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", w, 1024);
+	if (!n || n >= 1024)
+		return NULL;
+	char *base = NULL;
+	os_wcs_to_utf8_ptr(w, 0, &base);
+	struct dstr d = {0};
+	dstr_printf(&d, "%s\\AIViralClips\\%s", base, name);
+	bfree(base);
+	return d.array;
+#else
+	UNUSED_PARAMETER(name);
+	return NULL;
+#endif
+}
 
 static char *storage_path(void)
 {
@@ -730,12 +756,60 @@ static void detect_attach(void)
 	}
 }
 
+/* Enlace con el Panel del Creador (proceso aparte): estado de OBS y petición «Crear clip ahora» */
+static float link_status_t = 10.0f, link_req_t = 0.0f;
+static void link_tick(float seconds)
+{
+	link_req_t += seconds;
+	if (link_req_t >= 0.5f) {
+		link_req_t = 0.0f;
+		char *req = shared_path("save_request");
+		if (req && os_file_exists(req)) {
+			os_unlink(req);
+			if (g->ring_active) {
+				blog_aivc(LOG_INFO, "Clip pedido desde el Panel del Creador");
+				save_clip("panel");
+			} else {
+				blog_aivc(LOG_WARNING, "Clip pedido desde el panel, pero el búfer no está activo");
+			}
+			link_status_t = 10.0f;
+		}
+		bfree(req);
+	}
+	link_status_t += seconds;
+	if (link_status_t < 2.0f)
+		return;
+	link_status_t = 0.0f;
+	char *path = shared_path("obs_status.json");
+	if (!path)
+		return;
+	obs_data_t *d = obs_data_create();
+	obs_data_set_string(d, "plugin_version", PLUGIN_VERSION);
+	obs_data_set_int(d, "time", (long long)time(NULL));
+	obs_data_set_bool(d, "ring_active", g->ring_active);
+	obs_data_set_int(d, "buffer_seconds", g->buffer_seconds);
+	obs_data_set_int(d, "width", g->ring_w);
+	obs_data_set_int(d, "height", g->ring_h);
+	obs_data_set_string(d, "encoder", g->venc_id);
+	obs_data_set_bool(d, "auto_detect", g->auto_detect);
+	obs_data_set_bool(d, "continuous", g->continuous);
+	obs_data_set_bool(d, "detecting", os_atomic_load_long(&g->trigger_pending) != 0);
+	obs_data_set_int(d, "clips_session", g->clips_session);
+	obs_data_set_string(d, "last_trigger", g->last_trigger);
+	obs_data_set_bool(d, "streaming", obs_frontend_streaming_active());
+	obs_data_set_bool(d, "recording", obs_frontend_recording_active());
+	obs_data_save_json_safe(d, path, "tmp", NULL);
+	obs_data_release(d);
+	bfree(path);
+}
+
 static void tick_cb(void *param, float seconds)
 {
 	UNUSED_PARAMETER(param);
 	aivc_capture_tick(seconds);
 	if (!g)
 		return;
+	link_tick(seconds);
 	uint64_t now = os_gettime_ns();
 	if (g->continuous && g->ring_active && !os_atomic_load_long(&g->trigger_pending)) {
 		/* captura continua: guardar cada (búfer − 10 s) y dejar que la IA elija o descarte */
@@ -1171,6 +1245,7 @@ static void frontend_event_cb(enum obs_frontend_event event, void *data)
 	} else if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED) {
 		detect_attach();
 	} else if (event == OBS_FRONTEND_EVENT_EXIT) {
+		aivc_dock_on_exit(); /* OBS ya guardó la geometría y la disposición de paneles */
 		save_hotkey();
 		studio_stop();
 		detect_detach();
@@ -1194,6 +1269,8 @@ bool obs_module_load(void)
 	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
 	obs_frontend_add_tools_menu_item("AI Viral Clips", tools_menu_cb, NULL);
 	obs_frontend_add_tools_menu_item(T("Menu.Studio"), studio_menu_cb, NULL);
+	obs_frontend_add_tools_menu_item(T("Menu.RestoreDock"), aivc_dock_restore_cb, NULL);
+	aivc_dock_register(); /* antes de que OBS cree los paneles y restaure su disposición */
 	obs_frontend_add_event_callback(frontend_event_cb, NULL);
 	obs_add_tick_callback(tick_cb, NULL);
 

@@ -14,7 +14,7 @@ a{color:var(--acc2)}
 .brand small{display:block;color:var(--mut);font-size:11px}
 .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:14px;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#1a0e00;font-weight:800}
 nav a{position:relative;display:flex;gap:11px;align-items:center;padding:9px 11px;border-radius:10px;color:var(--txt);text-decoration:none;margin-bottom:2px}
-nav a i{font-style:normal;width:18px;text-align:center;color:var(--mut)}
+nav a i{font-style:normal;width:18px;height:18px;flex:none;color:var(--mut)}nav a i svg{width:18px;height:18px;display:block}
 nav a:hover{background:#1b1f28}nav a.on{background:var(--accbg)}nav a.on i{color:var(--acc)}
 nav a.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:3px;background:var(--acc)}
 nav a em{margin-left:auto;font-style:normal;font-size:11px;background:var(--acc);color:#1a0e00;border-radius:10px;padding:0 6px;font-weight:700}
@@ -118,16 +118,69 @@ video.src{width:100%;max-height:260px;background:#000;border-radius:10px}
 .pub-status{margin-top:12px;display:flex;flex-direction:column;gap:6px}
 .ps{background:#12151b;border-radius:9px;padding:8px 10px;font-size:13px}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#232833;border:1px solid #3a4150;border-left:3px solid var(--acc);padding:10px 16px;border-radius:10px;z-index:50;box-shadow:0 10px 30px rgba(0,0,0,.5);max-width:90vw}
-/* panel estrecho (acoplado en OBS) */
-@media (max-width:760px){
+/* inicio (diseñado para el panel acoplado) */
+.logo{object-fit:contain;background:none}
+.hero{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.hero-logo{width:44px;height:44px;flex:none}
+.hero-t{flex:1;min-width:0}.hero-t h1{text-transform:uppercase;letter-spacing:.02em}.hero-t p{margin:0;font-size:12px}
+.live{flex:none;font-size:12px;font-weight:650;padding:5px 11px;border-radius:20px;border:1px solid;white-space:nowrap}
+.live.on{color:var(--ok);border-color:#1f6b4b;background:rgba(61,220,151,.08)}
+.live.warn{color:var(--warn);border-color:#6b4a12;background:rgba(255,176,32,.08)}
+.live.off{color:var(--mut);border-color:var(--line)}
+.stat .ic{float:left;font-size:20px;margin:2px 10px 0 0;color:var(--acc)}
+.sec-row{display:flex;justify-content:space-between;align-items:baseline;margin:20px 0 10px}.sec-row h3{margin:0}
+.sec-row a{text-decoration:none;font-size:13px;font-weight:600}
+.grid.strip{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.strip>.clip:nth-child(n+7){display:none}
+.ready{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:12px}
+.ready .rs{display:flex;align-items:center;gap:10px}.ready .rs b{display:block;font-size:13px}.ready .rs small{color:var(--mut);font-size:11px}
+.ready .ok{width:22px;height:22px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;background:var(--ok);color:#06281a}
+.ready .ok.warn{background:var(--warn);color:#2a1800}.ready .ok.off{background:#2a2f3b;color:var(--mut)}
+.eq{margin-left:auto;display:flex;gap:2px;align-items:center;height:22px}
+.eq i{width:3px;border-radius:2px;background:linear-gradient(var(--acc2),var(--acc));animation:eq 1s ease-in-out infinite}
+.eq i:nth-child(2n){animation-delay:-.3s}.eq i:nth-child(3n){animation-delay:-.6s}.eq i:nth-child(5n){animation-delay:-.8s}
+.eq.idle i{animation:none;height:4px!important;opacity:.4}
+@keyframes eq{0%,100%{height:5px}50%{height:22px}}
+.ready .acts{display:flex;gap:8px;flex-wrap:wrap}.ready .acts .btn{flex:1;justify-content:center}
+.btn.outline{background:transparent;border:1.5px solid var(--acc);color:var(--acc2);font-weight:650}
+.btn.outline:hover{background:var(--accbg)}
+.offline{position:fixed;inset:0;z-index:60;background:rgba(10,12,16,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px}
+body.dock main{padding:14px 16px}
+/* tamaños de panel: editor apilado cuando no hay espacio para dos columnas */
+@media (max-width:999px){
+  .ed-body{flex-direction:column;overflow:auto}.ed-left{width:100%;overflow:visible}.phone{height:62vh;max-height:640px}
+  .ed-right{border-left:0;flex:none}.tab{overflow:visible}
+  .toggles{grid-template-columns:1fr}
+}
+@media (max-width:899px){
+  .strip>.clip:nth-child(n+5){display:none}
+  .stats{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+  .stat{padding:10px 12px}.stat b{font-size:19px}.stat span{font-size:11px}.stat .ic{font-size:17px}
+  .grid.strip{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px}
+  .strip .clip .f,.strip .clip .m,.strip .b-score{display:none}.strip .clip .info{padding:6px 8px}.strip .clip .t{font-size:12px}
+  .strip .badge{font-size:10px;padding:2px 5px}
+  .sec-row{margin:16px 0 8px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
+  h1{font-size:19px}
+}
+/* panel acoplado mediano: barra lateral compacta con texto */
+@media (min-width:520px) and (max-width:899px){
+  .rail{width:150px;padding:12px 7px}.brand{padding:0 4px 12px}.brand .bt b{font-size:13px}
+  nav a{padding:9px 9px;gap:9px;font-size:13px}
+  main{padding:14px 16px}
+  .top-actions input{width:150px}.ed-actions .btn span{display:none}
+}
+/* panel acoplado estrecho */
+@media (max-width:519px){
   body{flex-direction:column}
   .rail{width:auto;flex-direction:row;align-items:center;padding:6px 8px;border-right:0;border-bottom:1px solid var(--line)}
   .brand{padding:0 8px 0 0}.brand .bt,.rail-foot{display:none}
   nav{display:flex;gap:2px;overflow-x:auto}nav a{padding:8px 10px;margin:0}nav a span{display:none}nav a i{font-size:16px}
   nav a.on::before{left:8px;right:8px;top:auto;bottom:0;width:auto;height:3px}
-  main{padding:12px}.grid{grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:10px}
-  .top-actions input{width:100%}h1{font-size:18px}
-  .ed-body{flex-direction:column;overflow:auto}.ed-left{width:100%}.phone{height:58vh}.ed-right{border-left:0}
-  .toggles{grid-template-columns:1fr}.ed-actions .btn span{display:none}
+  main{padding:12px}.grid{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+  .strip>.clip:nth-child(n+4){display:none}
+  nav a i,nav a i svg{width:19px;height:19px}
+  .top-actions input{width:100%}h1{font-size:17px}.hero-logo{width:36px;height:36px}
+  .phone{height:56vh}.ed-actions .btn span{display:none}
   .store{grid-template-columns:1fr auto}.store .w{grid-column:1/3}
 }

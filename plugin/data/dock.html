@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>AI Viral Clips</title>
+<style>
+html,body{margin:0;height:100%;background:#0e1014;color:#eceef3;font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+body{display:grid;place-items:center;text-align:center}
+.logo{width:56px;height:56px;margin:0 auto 14px;border-radius:16px;display:grid;place-items:center;background:linear-gradient(135deg,#ff7a1a,#ffae42);color:#1a0e00;font-size:24px;font-weight:800}
+.spin{width:28px;height:28px;margin:16px auto 0;border-radius:50%;border:3px solid #2a2f3b;border-top-color:#ff7a1a;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+small{color:#8f97a8}
+</style>
+</head>
+<body>
+<div>
+  <div class="logo">▶</div>
+  <b>AI Viral Clips</b><br><small id="msg">Iniciando el Panel del Creador…</small>
+  <div class="spin"></div>
+</div>
+<script>
+// Espera a que el servidor del panel (aivc-studio.exe, proceso aparte) responda y abre el panel en modo acoplado.
+const BASE = 'http://127.0.0.1:17860/';
+let tries = 0;
+function probe() {
+  const img = new Image();
+  img.onload = () => location.replace(BASE + '?dock=1');
+  img.onerror = () => {
+    tries++;
+    if (tries === 20) document.getElementById('msg').textContent = 'Esperando al Panel del Creador… (se inicia con OBS)';
+    setTimeout(probe, tries < 20 ? 500 : 2000);
+  };
+  img.src = BASE + 'web/logo.svg?t=' + Date.now();
+}
+probe();
+</script>
+</body>
+</html>

@@ -99,3 +99,35 @@
 9. Reinicio de OBS → carpeta y rutas conservadas — superada.
 10. Vídeo enviado a la Papelera desde el Explorador → «Vídeo no encontrado» y error claro al abrir — superada.
     El reencuentro tras renombrar a mano solo se probó en el laboratorio Linux, no en Windows.
+
+## 0.3.2 — 2026-12-05 (Panel del Creador integrado en OBS)
+- Antes: el plugin no creaba ningún panel; «Panel del Creador» abría el navegador externo y el panel que se veía en OBS
+  era un «panel de navegador personalizado» añadido a mano, guardado en la zona superior (2064×698 px) sobre la vista previa.
+- Ahora el plugin registra el panel «AI Viral Clips» como panel acoplable nativo de OBS (lista ExtraBrowserDocks) en
+  obs_module_load, antes de que OBS cree los paneles y restaure su disposición (orden comprobado en el código de OBS 32).
+  OBS lo gestiona como cualquier panel propio: mover, redimensionar, desacoplar, reacoplar, cerrar y recordar posición.
+- Primera instalación: se coloca a la derecha de la vista previa con ancho cómodo (26 % del ancho, 420–640 px) reescribiendo
+  la disposición guardada (formato QMainWindow::saveState de Qt 6, validado contra Qt 6.12 real); el resultado se vuelve a
+  leer completo antes de guardarlo y, si algo no cuadra, no se toca nada.
+- El panel duplicado añadido a mano (misma dirección 127.0.0.1:17860) se retira para no tener dos.
+- Ventana maximizada: OBS restaura los paneles antes de maximizar, con el tamaño «normal», y Qt los encogía en cada
+  arranque. Al cerrar OBS se iguala el tamaño normal al maximizado para que los anchos elegidos se conserven.
+- Cargador local (data/dock.html) que espera al servidor del panel (proceso aparte) y abre http://127.0.0.1:17860/?dock=1;
+  el panel muestra «Reconectando…» si el servidor deja de responder y vuelve solo.
+- Herramientas: «Abrir el panel en una ventana grande» y «Restaurar el panel acoplado».
+- Enlace OBS ↔ panel: el plugin escribe obs_status.json cada 2 s (búfer, detección, emisión/grabación) y atiende la
+  petición «Crear clip ahora» del panel (origen «panel»). Endpoints nuevos: estado «obs» en /api/status y POST /api/capture/save.
+- Interfaz: Inicio pensado para el panel (estado En línea / Búfer detenido / OBS cerrado, búfer, clips, últimos clips,
+  «Crear clip ahora»), iconos SVG, tres tamaños: estrecho (<520 px, barra de iconos), mediano (520–899 px, menú lateral
+  compacto con texto) y ancho; editor apilado por debajo de 1000 px y «Ventana grande» para trabajar cómodo.
+
+### Pruebas en Windows (OBS portátil 32.2.2, 05/12/2026)
+- Se acopla solo a la derecha de la vista previa en la primera instalación, sin taparla; el panel superior antiguo desaparece — superada.
+- Redimensionar arrastrando el borde (la interfaz pasa a menú lateral y luego a vista ancha) — superada.
+- Desacoplar (doble clic en el título) y mover la ventana flotante sobre la vista previa — superada.
+- Reacoplar arrastrando a la derecha (OBS muestra la zona azul) — superada. El doble clic en la ventana flotante no reacopla
+  (comportamiento de OBS), hay que arrastrarla.
+- Reiniciar OBS: misma posición y mismo ancho (≈1000 px elegido a mano) — superada tras la corrección del tamaño normal.
+- Un solo «AI Viral Clips» en el menú Paneles — superada.
+- «Crear clip ahora» desde el panel → clip guardado por OBS (origen panel), producido y exportado — superada.
+- Sin probar aún: OBS sin disposición guardada (instalación limpia: el panel se coloca en el segundo arranque) y OBS 33.
