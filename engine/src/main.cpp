@@ -2579,6 +2579,8 @@ static int export_profile_main(const fs::path &dir0, const json &prof, const std
 	return 0;
 }
 
+#include "react.hpp"
+
 static int rerender_main(const fs::path &dir0, bool preview = false, const json &edit_override = json())
 {
 	fs::path dir = fs::absolute(dir0);
@@ -3062,6 +3064,35 @@ static int engine_main(const std::vector<std::string> &args)
 				return 2;
 			}
 			return export_profile_main(d, prof, fmt);
+		} else if (a == "--react") {
+			react::Opts ro;
+			auto val = [&](const char *k) {
+				for (size_t q = 0; q + 1 < args.size(); q++)
+					if (args[q] == k)
+						return args[q + 1];
+				return std::string();
+			};
+			ro.content = utf8_path(val("--content"));
+			ro.camera = utf8_path(val("--camera"));
+			ro.outdir = val("--outdir").empty() ? fs::path() : utf8_path(val("--outdir"));
+			ro.exportdir = val("--exportdir").empty() ? fs::path() : utf8_path(val("--exportdir"));
+			ro.project = val("--project").empty() ? fs::path() : utf8_path(val("--project"));
+			if (!val("--format").empty())
+				ro.format = val("--format");
+			if (!val("--layout").empty())
+				ro.layout = val("--layout");
+			if (!val("--corner").empty())
+				ro.corner = val("--corner");
+			if (!val("--lang").empty())
+				ro.lang = val("--lang");
+			if (!val("--offset").empty())
+				ro.offset = std::atof(val("--offset").c_str());
+			if (!val("--start").empty())
+				ro.start = std::atof(val("--start").c_str());
+			if (!val("--end").empty())
+				ro.end = std::atof(val("--end").c_str());
+			ro.subs = val("--subs") != "0";
+			return react::main_react(ro);
 		} else if (a == "--masterdir") {
 			g_masterdir_override = utf8_path(next());
 		} else if (a == "--rescore-all") {

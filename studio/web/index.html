@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Viral Clips</title>
-<link rel="stylesheet" href="/web/style.css?v=0.4.0b">
+<link rel="stylesheet" href="/web/style.css?v=0.5.0">
 </head>
 <body>
 <aside class="rail">
@@ -12,6 +12,7 @@
   <nav>
     <a href="#inicio" data-view="inicio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg></i><span>Inicio</span></a>
     <a href="#clips" data-view="clips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h4l-3 4M10 7l3-4h4l-3 4"/><path d="M10.5 11v5l4-2.5z"/></svg></i><span>Vídeos terminados</span></a>
+    <a href="#studio" data-view="studio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12"/><path d="M11 11.5V4a1.5 1.5 0 0 1 3 0v7.5"/><path d="M14 11.5V5.5a1.5 1.5 0 0 1 3 0V13"/><path d="M17 9.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-5-2.7L4.6 14a1.6 1.6 0 0 1 2.6-1.8L8 13.5"/></svg></i><span>Reaction Studio</span></a>
     <a href="#actividad" data-view="actividad"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></i><span>Actividad de IA</span><em id="navJobs"></em></a>
     <a href="#publicaciones" data-view="publicaciones"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14"/><path d="M21 3l-7 18-4-7-7-4z"/></svg></i><span>Publicaciones</span></a>
     <a href="#cuentas" data-view="cuentas"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.8-.3 5 1.4 5.5 4.4"/></svg></i><span>Cuentas</span></a>
@@ -61,6 +62,118 @@
       <div class="big">🎬</div><h2>Aún no hay clips</h2>
       <p class="hint">Arrastra cualquier tarjeta a una carpeta, al escritorio o a la web de una red social para llevarte el vídeo.</p>
       <p>La IA revisa tu directo cada 4,5 minutos y guarda aquí los mejores momentos. También puedes pulsar <b>Guardar clip ahora</b> en OBS o importar una grabación.</p>
+    </div>
+  </section>
+
+
+  <!-- AI REACTION STUDIO -->
+  <section id="v-studio" class="view">
+    <header class="top">
+      <div><h1>AI Reaction Studio</h1><p class="muted">Tu cámara sobre el contenido, controlada con las manos y dirigida por la IA</p></div>
+      <span class="live off" id="rsPill">● Sin conexión</span>
+    </header>
+    <div class="tabs rs-tabs" id="rsTabs">
+      <button data-rt="gest" class="on gx">Gestos</button><button data-rt="comp" class="gx">Composición</button>
+      <button data-rt="dir" class="gx">Director</button><button data-rt="src" class="gx">Cámara y fuentes</button><button data-rt="post" class="gx">Edición posterior</button>
+    </div>
+
+    <div class="rt on" id="rt-gest">
+      <div class="rs-grid">
+        <div class="rs-left">
+          <div class="rs-stage" id="rsStage"><canvas id="rsCanvas" width="640" height="360"></canvas>
+            <div class="rs-badge" id="rsGesture">—</div><div class="rs-armed hidden" id="rsArmed">Control activo</div>
+            <div class="rs-pending hidden" id="rsPending"><b id="rsPendingTxt"></b><span>Pulgar arriba para confirmar · puño para cancelar</span>
+              <div class="row"><button class="btn primary gx" id="rsConfirm">Confirmar</button><button class="btn gx" id="rsCancel">Cancelar</button></div></div>
+          </div>
+          <div class="rs-last" id="rsLast">Haz un gesto delante de la cámara</div>
+          <div class="rs-events" id="rsEvents"></div>
+        </div>
+        <div class="rs-right">
+          <div class="toggles one">
+            <label class="tg"><input type="checkbox" id="rsGestOn"><span></span><div><b>Control por gestos</b><small>El motor de visión corre fuera de OBS solo mientras esté activado</small></div></label>
+            <label class="tg"><input type="checkbox" id="rsPractice"><span></span><div><b>Modo práctica</b><small>Reconoce los gestos y muestra la acción, pero no la ejecuta</small></div></label>
+            <label class="tg"><input type="checkbox" id="rsNeedArm"><span></span><div><b>Activar con la mano abierta</b><small>Evita acciones por gestos accidentales</small></div></label>
+            <label class="tg"><input type="checkbox" id="rsInvert"><span></span><div><b>Mover como en un espejo</b><small>La cámara sigue tu mano tal como la ves en pantalla</small></div></label>
+          </div>
+          <label>Sensibilidad del arrastre <input type="range" id="rsGain" min="0.8" max="3.5" step="0.1"> <b id="rsGainTxt"></b></label>
+          <div class="row"><button class="btn gx" id="rsRecal">Recalibrar</button></div>
+          <h4>Gestos y acciones</h4>
+          <div id="rsMap" class="rs-map"></div>
+          <h4>Secuencias</h4>
+          <div id="rsSeq" class="rs-map"></div>
+          <div class="row"><button class="btn ghost" id="rsSeqAdd">＋ Secuencia</button><button class="btn primary" id="rsSave">Guardar gestos</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rt" id="rt-comp">
+      <div class="rs-grid">
+        <div class="rs-left">
+          <div class="rs-canvas-prev" id="rsPrev"><div class="rs-cam" id="rsCamBox"></div></div>
+          <p class="hint" id="rsCompInfo"></p>
+          <div class="rs-nudge">
+            <button class="btn gx" data-n="-0.04,0,1">◀</button><button class="btn gx" data-n="0,-0.05,1">▲</button><button class="btn gx" data-n="0,0.05,1">▼</button><button class="btn gx" data-n="0.04,0,1">▶</button>
+            <button class="btn gx" data-n="0,0,1.12">＋</button><button class="btn gx" data-n="0,0,0.89">－</button><button class="btn gx" id="rsVis">👁 Mostrar / ocultar</button>
+          </div>
+        </div>
+        <div class="rs-right">
+          <h4>Diseños</h4>
+          <div id="rsLayouts" class="rs-layouts"></div>
+          <h4>Guardar la posición actual</h4>
+          <div class="row"><label>Nombre<input id="rsLName" placeholder="Mi diseño"></label>
+            <label>Forma<select id="rsLShape"><option value="rounded">Redondeada</option><option value="circle">Circular</option><option value="square">Rectangular</option><option value="none">Sin forma</option></select></label></div>
+          <label>Transparencia <input type="range" id="rsLOpacity" min="0.3" max="1" step="0.05" value="1"></label>
+          <button class="btn primary" id="rsLSave">Guardar diseño</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="rt" id="rt-dir">
+      <div class="rs-grid">
+        <div class="rs-left">
+          <label class="tg"><input type="checkbox" id="rsDirOn"><span></span><div><b>Director inteligente</b><small>Destaca tu reacción, cede espacio al contenido y no tapa caras ni texto</small></div></label>
+          <div class="rs-reason" id="rsReason">—</div>
+          <h4>Tu expresión</h4>
+          <div id="rsMeters" class="rs-meters"></div>
+          <h4>Contenido: importancia de cada esquina</h4>
+          <div class="rs-corners" id="rsCorners"><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="rs-right">
+          <label>Tamaño normal <input type="range" id="rsSmall" min="0.12" max="0.35" step="0.01"> <b id="rsSmallTxt"></b></label>
+          <label>Tamaño en reacciones <input type="range" id="rsLarge" min="0.2" max="0.55" step="0.01"> <b id="rsLargeTxt"></b></label>
+          <button class="btn primary" id="rsDirSave">Guardar director</button>
+          <p class="hint">El director espera unos segundos antes de cada cambio y se pausa 20 s cuando mueves la cámara tú.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="rt" id="rt-src">
+      <div class="card">
+        <h3>Cámara y contenido</h3>
+        <p class="muted">Elige tu webcam y la captura del contenido. AI Viral Clips les añade el filtro «Visión», que solo envía imágenes reducidas al motor externo cuando lo usas.</p>
+        <div class="row"><label>Mi cámara<select id="rsCamSel"></select></label><button class="btn gx" id="rsCamSetup">Preparar</button></div>
+        <div class="row"><label>Contenido (pantalla, juego o vídeo)<select id="rsContSel"></select></label><button class="btn gx" id="rsContSetup">Preparar</button></div>
+        <label>Procesador<select id="rsGpu"><option value="cpu">CPU (recomendado: modelos pequeños, menos latencia)</option><option value="dml">GPU con DirectML (RTX 3070 u otra DirectX 12)</option></select></label>
+        <button class="btn primary" id="rsSrcSave">Guardar</button>
+        <div id="rsEngine" class="muted small mono"></div>
+      </div>
+    </div>
+
+    <div class="rt" id="rt-post">
+      <div class="card">
+        <h3>Reacción a partir de grabaciones</h3>
+        <p class="muted">Une la grabación de tu cámara con el vídeo original: se sincronizan por el audio, la IA decide cuándo destacar tu reacción y conserva las pistas de audio por separado.</p>
+        <div class="row"><label>Vídeo original<input id="rpContent" readonly placeholder="Elegir…"></label><button class="btn" id="rpPickContent">Elegir</button></div>
+        <div class="row"><label>Grabación de tu cámara<input id="rpCamera" readonly placeholder="Elegir…"></label><button class="btn" id="rpPickCamera">Elegir</button></div>
+        <div class="row"><label>Desfase (s, vacío = automático)<input id="rpOffset" type="number" step="0.05"></label>
+          <label>Formato<select id="rpFormat"><option value="9x16">Vertical 9:16</option><option value="16x9">Horizontal 16:9</option></select></label>
+          <label>Diseño<select id="rpLayout"><option value="smart">Inteligente (director)</option><option value="pip">Cámara pequeña</option><option value="split">Pantalla dividida</option><option value="circle">Cámara redonda</option></select></label></div>
+        <div class="row"><label class="tg inline"><input type="checkbox" id="rpSubs" checked><span></span><div><b>Subtítulos</b><small>Tu voz y los diálogos del contenido con estilos distintos</small></div></label></div>
+        <button class="btn primary" id="rpGo">Crear reacción</button>
+        <div id="rpStatus" class="muted small"></div>
+      </div>
+      <div class="card"><h3>Mis reacciones</h3><p class="muted">Corrige y vuelve a componer: desfase, diseño, formato y recorte. Las grabaciones originales no se tocan.</p>
+        <div id="rpList" class="rp-list"></div></div>
     </div>
   </section>
 
@@ -249,6 +362,7 @@
 <div id="offline" class="offline hidden"><div class="spin"></div><b>Reconectando con AI Viral Clips…</b>
   <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/web/app.js?v=0.4.0b"></script>
+<div id="gxCursor" class="gx-cursor hidden"><i></i></div>
+<script src="/web/app.js?v=0.5.0"></script>
 </body>
 </html>

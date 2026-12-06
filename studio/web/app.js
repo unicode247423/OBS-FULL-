@@ -639,3 +639,211 @@ async function loadAutoPub() {
   };
   $$('#autoPub [data-q]').forEach((b) => (b.onclick = async () => { await api(`/api/autopublish/queue/${b.dataset.q}/${b.dataset.a}`, { method: 'POST' }); el._last = ''; loadAutoPub(); }));
 }
+
+// ---------- v0.5: AI Reaction Studio ----------
+const RS = { cfg: null, live: null, since: 0, timer: null, sources: [], dwell: null, events: [] };
+const G_LABEL = { open_palm: 'Mano abierta', fist: 'Puño cerrado', thumbs_up: 'Pulgar arriba', thumbs_down: 'Pulgar abajo', point: 'Señalar', two: 'Dos dedos',
+  three: 'Tres dedos', four: 'Cuatro dedos', pinch: 'Pellizcar (agarrar)', spread: 'Separar los dedos', squeeze: 'Juntar los dedos', swipe_left: 'Mano a la izquierda',
+  swipe_right: 'Mano a la derecha', swipe_up: 'Mano arriba', swipe_down: 'Mano abajo', two_hands: 'Acercar / alejar las manos', none: '—' };
+const A_LABEL = { none: 'Nada', activate: 'Activar el control', cancel: 'Cancelar / soltar', confirm: 'Confirmar', move_cam: 'Agarrar y mover la cámara',
+  bigger: 'Agrandar la cámara', smaller: 'Reducir la cámara', resize_two_hands: 'Cambiar el tamaño con dos manos', cam_left: 'Cámara a la izquierda', cam_right: 'Cámara a la derecha',
+  cam_up: 'Cámara arriba', cam_down: 'Cámara abajo', next_layout: 'Siguiente diseño', prev_layout: 'Diseño anterior', save_clip: 'Guardar clip', toggle_director: 'Activar / pausar el director',
+  toggle_cam: 'Mostrar / ocultar la cámara', next_scene: 'Siguiente escena', prev_scene: 'Escena anterior', toggle_recording: 'Iniciar / detener la grabación' };
+const GESTURE_KEYS = ['open_palm', 'fist', 'thumbs_up', 'thumbs_down', 'point', 'two', 'three', 'four', 'pinch', 'spread', 'squeeze', 'swipe_left', 'swipe_right', 'swipe_up', 'swipe_down', 'two_hands'];
+const STATIC_G = ['open_palm', 'fist', 'thumbs_up', 'thumbs_down', 'point', 'two', 'three', 'four'];
+const rsCmd = (body) => api('/api/studio/cmd', { method: 'POST', body }).catch((e) => toast(e.message, 5000));
+
+$$('#rsTabs button').forEach((b) => (b.onclick = () => {
+  $$('#rsTabs button').forEach((x) => x.classList.toggle('on', x === b));
+  $$('#v-studio .rt').forEach((t) => t.classList.toggle('on', t.id === 'rt-' + b.dataset.rt));
+  if (b.dataset.rt === 'src') rsSources();
+}));
+
+async function rsLoad() {
+  try { RS.cfg = await api('/api/studio/config'); } catch (e) { return; }
+  const c = RS.cfg;
+  $('#rsGestOn').checked = !!c.gestures_enabled; $('#rsNeedArm').checked = c.require_activation !== false; $('#rsInvert').checked = c.invert_x !== false;
+  $('#rsGain').value = c.gain || 1.8; $('#rsGainTxt').textContent = (+$('#rsGain').value).toFixed(1) + '×';
+  $('#rsDirOn').checked = !!c.director_enabled; $('#rsSmall').value = c.director?.small ?? 0.22; $('#rsLarge').value = c.director?.large ?? 0.34; rsDirTxt();
+  $('#rsGpu').value = c.gpu || 'cpu';
+  const opts = (sel) => Object.entries(A_LABEL).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  const confirmSet = new Set((c.confirm || []).map((x) => x.action));
+  $('#rsMap').innerHTML = GESTURE_KEYS.map((g) => `<div class="mrow"><span>${esc(G_LABEL[g])}</span><select data-g="${g}">${opts(c.actions?.[g] || 'none')}</select></div>`).join('') +
+    `<p class="hint">Piden confirmación (pulgar arriba): ${['toggle_cam', 'toggle_recording', 'next_scene', 'prev_scene', 'save_clip', 'next_layout'].map((a) =>
+      `<label class="chk"><input type="checkbox" data-conf="${a}" ${confirmSet.has(a) || a === 'toggle_recording' ? 'checked' : ''} ${a === 'toggle_recording' ? 'disabled' : ''}> ${esc(A_LABEL[a])}</label>`).join(' ')}</p>`;
+  rsSeqRender();
+  rsLayoutsRender();
+}
+function rsSeqRender() {
+  const seqs = RS.cfg.sequences || [];
+  const gsel = (v) => STATIC_G.map((g) => `<option value="${g}" ${g === v ? 'selected' : ''}>${esc(G_LABEL[g])}</option>`).join('');
+  const asel = (v) => Object.entries(A_LABEL).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  $('#rsSeq').innerHTML = seqs.map((s, i) => `<div class="mrow seq" data-i="${i}"><select data-s="0">${gsel(s.steps?.[0])}</select><span>→</span><select data-s="1">${gsel(s.steps?.[1])}</select>
+    <span>=</span><select data-sa>${asel(s.action)}</select><button class="btn ghost" data-sdel="${i}">✕</button></div>`).join('') || '<p class="muted small">Sin secuencias.</p>';
+  $$('#rsSeq [data-sdel]').forEach((b) => (b.onclick = () => { rsReadSeq(); RS.cfg.sequences.splice(+b.dataset.sdel, 1); rsSeqRender(); }));
+}
+function rsReadSeq() {
+  RS.cfg.sequences = $$('#rsSeq .seq').map((r) => ({ steps: [r.querySelector('[data-s="0"]').value, r.querySelector('[data-s="1"]').value], action: r.querySelector('[data-sa]').value }));
+}
+$('#rsSeqAdd').onclick = () => { rsReadSeq(); (RS.cfg.sequences ||= []).push({ steps: ['fist', 'open_palm'], action: 'toggle_cam' }); rsSeqRender(); };
+$('#rsGain').oninput = () => ($('#rsGainTxt').textContent = (+$('#rsGain').value).toFixed(1) + '×');
+async function rsSaveCfg(part, msg) {
+  try { const r = await api('/api/studio/config', { method: 'POST', body: part }); RS.cfg = r.config; toast(msg || 'Guardado'); } catch (e) { toast(e.message, 5000); }
+}
+$('#rsSave').onclick = () => {
+  const actions = {}; $$('#rsMap [data-g]').forEach((s) => (actions[s.dataset.g] = s.value));
+  const confirm = $$('#rsMap [data-conf]').filter((c) => c.checked).map((c) => ({ action: c.dataset.conf }));
+  rsReadSeq();
+  rsSaveCfg({ actions, confirm, sequences: RS.cfg.sequences, require_activation: $('#rsNeedArm').checked, invert_x: $('#rsInvert').checked, gain: +$('#rsGain').value }, 'Gestos guardados');
+};
+$('#rsGestOn').onchange = () => { rsCmd({ type: 'gestures', a: $('#rsGestOn').checked ? 1 : 0 }); };
+$('#rsPractice').onchange = () => rsCmd({ type: 'calibration', a: $('#rsPractice').checked ? 1 : 0 });
+$('#rsNeedArm').onchange = $('#rsInvert').onchange = () => rsSaveCfg({ require_activation: $('#rsNeedArm').checked, invert_x: $('#rsInvert').checked }, 'Guardado');
+$('#rsRecal').onclick = () => { rsCmd({ type: 'recalibrate' }); toast('Recalibrando: deja las manos quietas un momento'); };
+$('#rsConfirm').onclick = () => rsCmd({ type: 'confirm', a: 1 });
+$('#rsCancel').onclick = () => rsCmd({ type: 'confirm', a: 0 });
+$('#rsDirOn').onchange = () => rsCmd({ type: 'director', a: $('#rsDirOn').checked ? 1 : 0 });
+function rsDirTxt() { $('#rsSmallTxt').textContent = Math.round($('#rsSmall').value * 100) + ' %'; $('#rsLargeTxt').textContent = Math.round($('#rsLarge').value * 100) + ' %'; }
+$('#rsSmall').oninput = $('#rsLarge').oninput = rsDirTxt;
+$('#rsDirSave').onclick = () => rsSaveCfg({ director: { small: +$('#rsSmall').value, large: +$('#rsLarge').value } }, 'Director guardado');
+$$('.rs-nudge [data-n]').forEach((b) => (b.onclick = () => { const [x, y, k] = b.dataset.n.split(',').map(Number); rsCmd({ type: 'nudge', x, y, dx: k }); }));
+$('#rsVis').onclick = () => rsCmd({ type: 'cam_visible', a: 2 });
+
+function rsLayoutsRender() {
+  const ls = RS.cfg?.layouts || [];
+  $('#rsLayouts').innerHTML = ls.map((l, i) => `<div class="lrow"><button class="btn gx" data-l="${esc(l.name)}">${esc(l.name)}</button>
+    <small class="muted">${esc({ rounded: 'redondeada', circle: 'circular', square: 'rectangular', none: 'sin forma' }[l.shape] || l.shape)}${l.split ? ' · pantalla dividida' : ''} · ${Math.round((l.w || 0) * 100)} %</small>
+    <button class="btn ghost" data-ldel="${i}" title="Borrar">✕</button></div>`).join('');
+  $$('#rsLayouts [data-l]').forEach((b) => (b.onclick = () => rsCmd({ type: 'layout', text: b.dataset.l })));
+  $$('#rsLayouts [data-ldel]').forEach((b) => (b.onclick = () => { const ls2 = [...RS.cfg.layouts]; ls2.splice(+b.dataset.ldel, 1); rsSaveCfg({ layouts: ls2 }, 'Diseño borrado').then(rsLayoutsRender); }));
+}
+$('#rsLSave').onclick = async () => {
+  const p = RS.live?.plugin; if (!p) return toast('OBS no está conectado');
+  const name = $('#rsLName').value.trim() || 'Mi diseño ' + ((RS.cfg.layouts || []).length + 1);
+  const ls = (RS.cfg.layouts || []).filter((l) => l.name !== name);
+  ls.push({ name, x: +p.cam[0].toFixed(3), y: +p.cam[1].toFixed(3), w: +p.cam[2].toFixed(3), shape: $('#rsLShape').value, opacity: +$('#rsLOpacity').value, border: $('#rsLShape').value === 'none' ? 0 : 6 });
+  await rsSaveCfg({ layouts: ls }, 'Diseño guardado: ' + name); rsLayoutsRender();
+};
+
+async function rsSources() {
+  try { RS.sources = await api('/api/studio/sources'); } catch (e) { RS.sources = []; }
+  const p = RS.live?.plugin || {};
+  const opt = (sel) => '<option value="">(elige una fuente)</option>' + RS.sources.map((s) => `<option value="${esc(s.name)}" ${s.name === sel ? 'selected' : ''}>${esc(s.name)}${s.feed ? ' · ' + (s.feed === 'camera' ? 'cámara ✓' : 'contenido ✓') : ''}</option>`).join('');
+  $('#rsCamSel').innerHTML = opt(RS.cfg?.camera_source || p.cam_source);
+  $('#rsContSel').innerHTML = opt(RS.cfg?.content_source || p.content_source);
+}
+$('#rsCamSetup').onclick = async () => { const n = $('#rsCamSel').value; if (!n) return toast('Elige tu cámara');
+  await rsCmd({ type: 'setup_feed', text: n, a: 0 }); await rsSaveCfg({ camera_source: n }, 'Cámara preparada: ' + n); setTimeout(rsSources, 3500); };
+$('#rsContSetup').onclick = async () => { const n = $('#rsContSel').value; if (!n) return toast('Elige la fuente del contenido');
+  await rsCmd({ type: 'setup_feed', text: n, a: 1 }); await rsSaveCfg({ content_source: n }, 'Contenido preparado: ' + n); setTimeout(rsSources, 3500); };
+$('#rsSrcSave').onclick = () => rsSaveCfg({ gpu: $('#rsGpu').value }, 'Guardado: se usará al reiniciar el motor de visión');
+
+// --- vista en vivo ---
+const HAND_EDGES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
+function rsDraw(d) {
+  const cv = $('#rsCanvas'), g = cv.getContext('2d'), W = cv.width, H = cv.height;
+  g.fillStyle = '#0b0d11'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = 'rgba(255,255,255,.06)'; for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(W * i / 4, 0); g.lineTo(W * i / 4, H); g.stroke(); }
+  const mir = RS.cfg?.invert_x !== false; // dibujar como un espejo: como te ves
+  const X = (x) => (mir ? 1 - x : x) * W, Y = (y) => y * H;
+  if (d.face?.present) { const b = d.face.box; g.strokeStyle = 'rgba(61,220,151,.6)'; g.lineWidth = 2; g.strokeRect(Math.min(X(b[0]), X(b[2])), Y(b[1]), Math.abs(X(b[2]) - X(b[0])), Y(b[3]) - Y(b[1])); }
+  for (const h of d.hands || []) {
+    const act = h.gesture === 'pinch' ? '#3ddc97' : '#ff7a1a';
+    g.strokeStyle = act; g.lineWidth = 3; g.lineCap = 'round';
+    for (const [a, b] of HAND_EDGES) { g.beginPath(); g.moveTo(X(h.lm[a][0]), Y(h.lm[a][1])); g.lineTo(X(h.lm[b][0]), Y(h.lm[b][1])); g.stroke(); }
+    g.fillStyle = '#fff'; for (const p of h.lm) { g.beginPath(); g.arc(X(p[0]), Y(p[1]), 3, 0, 7); g.fill(); }
+    g.fillStyle = act; g.font = '600 15px Segoe UI, sans-serif'; g.fillText(G_LABEL[h.gesture] || h.gesture, X(h.lm[0][0]) - 30, Y(h.lm[0][1]) + 24);
+  }
+  if (!d.hands?.length) { g.fillStyle = 'rgba(255,255,255,.35)'; g.font = '15px Segoe UI, sans-serif'; g.fillText(d.engine?.status === 'listo' ? 'Muestra la mano a la cámara' : 'Motor de visión: ' + (d.engine?.status || 'detenido'), 20, H - 20); }
+}
+function rsUpdate(d) {
+  RS.live = d;
+  const p = d.plugin || {}, e = d.engine || {};
+  const pill = $('#rsPill');
+  if (!d.online) { pill.className = 'live off'; pill.textContent = '● OBS sin AI Viral Clips 0.5'; }
+  else if (e.status === 'listo') { pill.className = 'live on'; pill.textContent = `● ${e.provider} · ${e.fps} fps · ${e.ms_hands} ms`; }
+  else { pill.className = 'live warn'; pill.textContent = '● Visión: ' + (e.status || (p.gestures || p.director ? 'arrancando' : 'en reposo')); }
+  if (document.activeElement !== $('#rsGestOn')) $('#rsGestOn').checked = !!p.gestures;
+  if (document.activeElement !== $('#rsDirOn')) $('#rsDirOn').checked = !!p.director;
+  $('#rsPractice').checked = !!p.calibration;
+  const h0 = (d.hands || [])[0];
+  $('#rsGesture').textContent = h0 ? (G_LABEL[h0.gesture] || '…') + (p.calibration && RS.cfg ? ' → ' + (A_LABEL[RS.cfg.actions?.[h0.gesture]] || 'nada') : '') : '—';
+  $('#rsArmed').classList.toggle('hidden', !p.armed);
+  $('#rsArmed').textContent = p.dragging ? 'Moviendo la cámara' : 'Control activo';
+  $('#rsPending').classList.toggle('hidden', !p.pending);
+  $('#rsPendingTxt').textContent = p.pending ? '¿' + (A_LABEL[p.pending] || p.pending) + '?' : '';
+  $('#rsLast').textContent = p.last_action || 'Haz un gesto delante de la cámara';
+  for (const ev of d.events || []) { RS.events.unshift((ev.type === 'gesture' ? G_LABEL[ev.gesture] : ({ pinch_start: 'Agarrar', pinch_end: 'Soltar', swipe_left: 'Deslizar ←', swipe_right: 'Deslizar →', swipe_up: 'Deslizar ↑', swipe_down: 'Deslizar ↓', spread: 'Separar dedos', squeeze: 'Juntar dedos', hands_apart: 'Separar manos', hands_closer: 'Acercar manos', sequence: 'Secuencia', hands_lost: 'Manos fuera' }[ev.type] || ev.type))); }
+  RS.events = RS.events.filter((x) => x !== 'pinch_move').slice(0, 8);
+  RS.since = d.event_head || RS.since;
+  $('#rsEvents').innerHTML = RS.events.map((x) => `<span>${esc(x)}</span>`).join('');
+  rsDraw(d);
+  // composición
+  if (p.cam) { const b = $('#rsCamBox'); b.style.left = p.cam[0] * 100 + '%'; b.style.top = p.cam[1] * 100 + '%'; b.style.width = p.cam[2] * 100 + '%'; b.style.height = p.cam[3] * 100 + '%'; b.classList.toggle('off', !p.cam_visible); }
+  $('#rsCompInfo').textContent = p.cam_source ? `Cámara: ${p.cam_source}${p.layout ? ' · diseño ' + p.layout : ''}${p.content_source ? ' · contenido: ' + p.content_source : ''}` : 'Prepara tu cámara en «Cámara y fuentes».';
+  // director
+  $('#rsReason').textContent = p.director ? (p.director_reason || 'Observando…') : 'Director apagado';
+  const s = d.signals || {}, ex = d.expr || {};
+  $('#rsMeters').innerHTML = [['Alegría', s.smile], ['Sorpresa', s.surprise], ['Intensidad', s.intensity], ['Movimiento', s.motion]].map(([n, v]) =>
+    `<div class="meter"><span>${n}</span><div class="bar"><i style="width:${Math.round((v || 0) * 100)}%"></i></div></div>`).join('') + (d.face?.present ? '' : '<p class="muted small">No se ve tu rostro.</p>');
+  const cb = d.content?.busy || [0, 0, 0, 0];
+  $$('#rsCorners i').forEach((el, i) => { el.style.opacity = d.content?.valid ? 0.15 + cb[i] * 0.85 : 0.1; el.textContent = d.content?.valid ? Math.round(cb[i] * 100) : ''; });
+  $('#rsEngine').textContent = `Motor de visión: ${e.status || 'detenido'}${e.message ? ' · ' + e.message : ''}${e.fps ? ` · ${e.fps} fps · manos ${e.ms_hands} ms · rostro ${e.ms_face} ms` : ''}`;
+  rsPointer(d);
+}
+async function rsTick() {
+  if (location.hash !== '#studio') { RS.timer = null; $('#gxCursor').classList.add('hidden'); return; }
+  try { rsUpdate(await api('/api/studio/live?since=' + RS.since)); } catch (e) { }
+  RS.timer = setTimeout(rsTick, 120);
+}
+// señalar con el índice = cursor; mantenerlo 1,2 s sobre un botón lo pulsa
+function rsPointer(d) {
+  const cur = $('#gxCursor'), h = (d.hands || []).find((x) => x.gesture === 'point');
+  if (!h || !d.plugin?.gestures) { cur.classList.add('hidden'); RS.dwell = null; return; }
+  const mir = RS.cfg?.invert_x !== false;
+  const tip = h.lm[8], x = ((mir ? 1 - tip[0] : tip[0]) - 0.15) / 0.7 * innerWidth, y = (tip[1] - 0.12) / 0.6 * innerHeight;
+  const cx = Math.max(0, Math.min(innerWidth - 1, x)), cy = Math.max(0, Math.min(innerHeight - 1, y));
+  cur.classList.remove('hidden'); cur.style.left = cx + 'px'; cur.style.top = cy + 'px';
+  const el = document.elementFromPoint(cx, cy)?.closest('.gx');
+  if (!el) { RS.dwell = null; cur.style.setProperty('--p', 0); return; }
+  if (!RS.dwell || RS.dwell.el !== el) RS.dwell = { el, t0: performance.now() };
+  const p = Math.min(1, (performance.now() - RS.dwell.t0) / 1200);
+  cur.style.setProperty('--p', p);
+  if (p >= 1) { el.click(); el.classList.add('gx-hit'); setTimeout(() => el.classList.remove('gx-hit'), 400); RS.dwell = { el, t0: performance.now() + 1500 }; }
+}
+window.addEventListener('hashchange', () => { if (location.hash === '#studio') { rsLoad(); if (!RS.timer) rsTick(); } });
+if (location.hash === '#studio') { rsLoad(); rsTick(); }
+
+// --- edición posterior (reacciones a partir de grabaciones) ---
+async function rpPick(id) {
+  toast('Elige el archivo en la ventana que se abre…');
+  try { const r = await api('/api/pick-video', { method: 'POST' }); if (r.path) $(id).value = r.path; } catch (e) { toast(e.message); }
+}
+$('#rpPickContent').onclick = () => rpPick('#rpContent');
+$('#rpPickCamera').onclick = () => rpPick('#rpCamera');
+$('#rpGo').onclick = async () => {
+  const body = { content: $('#rpContent').value, camera: $('#rpCamera').value, format: $('#rpFormat').value, layout: $('#rpLayout').value, subs: $('#rpSubs').checked };
+  if ($('#rpOffset').value !== '') body.offset = +$('#rpOffset').value;
+  try { await api('/api/react', { method: 'POST', body }); $('#rpStatus').textContent = 'Creando la reacción: sincronizar, analizar tu cámara y componer puede tardar unos minutos. Aparecerá en Vídeos terminados.'; toast('Creando la reacción…', 5000); }
+  catch (e) { toast(e.message, 6000); }
+};
+function rpRender() {
+  const list = clips.filter((c) => c.type === 'reaccion');
+  $('#rpList').innerHTML = list.map((c) => { const r = c.react || {};
+    return `<div class="rp" data-id="${esc(c.id)}"><img src="/media/${encodeURIComponent(c.folder)}/thumb.jpg?v=${c.thumb_v}" onerror="this.style.visibility='hidden'">
+      <div><b>${esc(c.title)}</b><small class="muted">${esc(c.status)} · ${fmtDur(c.duration_final)} · desfase ${(+r.offset || 0).toFixed(2)} s${r.offset_manual ? ' (manual)' : r.offset_confidence ? ' (auto, confianza ' + (+r.offset_confidence).toFixed(1) + ')' : ''} · ${(r.emphasis || []).length} reacciones destacadas</small>
+      <div class="row"><label>Desfase<input type="number" step="0.05" data-k="offset" value="${(+r.offset || 0).toFixed(2)}"></label>
+        <label>Diseño<select data-k="layout">${['smart', 'pip', 'split', 'circle'].map((l) => `<option ${l === r.layout ? 'selected' : ''} value="${l}">${{ smart: 'Inteligente', pip: 'Cámara pequeña', split: 'Dividida', circle: 'Redonda' }[l]}</option>`).join('')}</select></label>
+        <label>Formato<select data-k="format"><option value="9x16" ${r.format === '9x16' ? 'selected' : ''}>9:16</option><option value="16x9" ${r.format === '16x9' ? 'selected' : ''}>16:9</option></select></label>
+        <label>Desde (s)<input type="number" step="0.5" data-k="start" value="${r.start > 0 ? r.start : ''}"></label><label>Hasta (s)<input type="number" step="0.5" data-k="end" value="${r.end > 0 ? r.end : ''}"></label></div>
+      <div class="row"><button class="btn primary" data-a="go">Volver a componer</button><button class="btn" data-a="open">Abrir</button></div></div></div>`; }).join('') || '<p class="muted small">Aún no hay reacciones compuestas.</p>';
+  $$('#rpList .rp').forEach((el) => {
+    el.querySelector('[data-a=open]').onclick = () => openEditor(el.dataset.id);
+    el.querySelector('[data-a=go]').onclick = async () => {
+      const body = { project: el.dataset.id };
+      el.querySelectorAll('[data-k]').forEach((i) => { if (i.value !== '') body[i.dataset.k] = i.type === 'number' ? +i.value : i.value; });
+      try { await api('/api/react', { method: 'POST', body }); toast('Volviendo a componer…', 4000); } catch (e) { toast(e.message, 6000); }
+    };
+  });
+}
+$$('#rsTabs button').forEach((b) => b.addEventListener('click', () => { if (b.dataset.rt === 'post') rpRender(); }));

@@ -9,7 +9,7 @@ OUT=${OUT:-build/win64}
 mkdir -p "$OUT" build/inc
 printf '#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n' > build/inc/obsconfig.h
 x86_64-w64-mingw32-gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -shared \
-  -o "$OUT/ai-viral-clips.dll" plugin/src/aivc-plugin.c plugin/src/aivc-capture.c plugin/src/aivc-dock.c -I build/inc -I "$OBS_HDR/libobs" -I "$OBS_HDR/frontend/api" \
+  -o "$OUT/ai-viral-clips.dll" plugin/src/aivc-plugin.c plugin/src/aivc-capture.c plugin/src/aivc-dock.c plugin/src/aivc-reaction.c -I build/inc -I "$OBS_HDR/libobs" -I "$OBS_HDR/frontend/api" \
   -L "$IMPLIB" -lobs -lobs-frontend-api -lshell32 -lwinmm -lole32 -luuid -lgdi32 -static-libgcc -Wl,-Bstatic -lpthread -Wl,--exclude-libs,ALL -s
 # detector de rostros con AVX2 (el motor comprueba la CPU antes de usarlo)
 mkdir -p build/fd
@@ -25,5 +25,8 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -D_WIN32_WINNT=0x0A00 
 # ventana nativa para arrastrar / copiar vídeos (respaldo del arrastre desde el panel)
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -o "$OUT/aivc-dragtile.exe" tools/dragtile/dragtile.cpp -s \
   -static -static-libgcc -static-libstdc++ -lole32 -lshell32 -luuid -lgdi32 -lcomctl32
+# AI Reaction Studio: motor de visión (manos, gestos, rostro, expresiones) — ONNX Runtime se carga en tiempo de ejecución
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -I third_party/onnxruntime/include -I engine/src/facedetect -o "$OUT/aivc-vision.exe" \
+  vision/src/vision.cpp build/fd/*.o -static -static-libgcc -static-libstdc++ -s
 rm -rf "$OUT/web" && cp -r studio/web "$OUT/web"
 echo "Listo: $OUT"

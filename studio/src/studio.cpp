@@ -39,10 +39,11 @@
 #include "net.hpp"
 #include "publish.hpp"
 #include "../../engine/src/naming.hpp"
+#include "../../shared/protocol/aivc_vision.h"
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.4.0";
+static const char *STUDIO_VERSION = "0.5.0";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -1167,6 +1168,201 @@ static std::string queue_gate(const json &item, const json &cfg, const json &acc
 	return "";
 }
 
+// ---------------------------------------------------------------------------
+// AI Reaction Studio: memoria compartida con el plugin y el motor de visión
+// ---------------------------------------------------------------------------
+struct ReactionShm {
+	aivc_live_shm *live = nullptr;
+	aivc_state_shm *st = nullptr;
+	aivc_control_shm *ctl = nullptr;
+#ifdef _WIN32
+	HANDLE hl = nullptr, hs = nullptr, hc = nullptr;
+	template <typename T> static T *open(const wchar_t *name, HANDLE &h)
+	{
+		if (!h)
+			h = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+		if (!h)
+			return nullptr;
+		return (T *)MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(T));
+	}
+	void ensure()
+	{
+		if (!live)
+			live = open<aivc_live_shm>(AIVC_SHM_LIVE, hl);
+		if (!ctl)
+			ctl = open<aivc_control_shm>(AIVC_SHM_CONTROL, hc);
+		if (!st)
+			st = open<aivc_state_shm>(AIVC_SHM_STATE, hs);
+	}
+#else
+	void ensure() {}
+#endif
+};
+static ReactionShm g_rs;
+static std::mutex g_rs_mx;
+
+template <typename T> static bool seq_copy(const T *src, T &dst)
+{
+	for (int i = 0; i < 4; i++) {
+		uint32_t s0 = src->seq;
+		if (s0 & 1)
+			continue;
+		memcpy(&dst, (const void *)src, sizeof(T));
+		if (src->seq == s0)
+			return true;
+	}
+	return false;
+}
+
+static json studio_live(uint32_t since)
+{
+	std::lock_guard<std::mutex> lk(g_rs_mx);
+	g_rs.ensure();
+	json out = {{"online", false}};
+	if (!g_rs.live || g_rs.live->magic != AIVC_VISION_MAGIC)
+		return out;
+	static aivc_live_shm L;
+	if (!seq_copy(g_rs.live, L))
+		return out;
+	out["online"] = true;
+	out["plugin"] = {{"gestures", L.gestures_on != 0},    {"director", L.director_on != 0}, {"calibration", L.calibration != 0},
+			 {"cam_visible", L.cam_visible != 0}, {"engine", L.engine_running != 0}, {"armed", L.reserved[0] != 0},
+			 {"dragging", L.reserved[1] != 0},   {"cam", {L.cam_x, L.cam_y, L.cam_w, L.cam_h}}, {"canvas", {L.canvas_w, L.canvas_h}},
+			 {"cam_source", L.cam_source},	     {"content_source", L.content_source}, {"layout", L.layout},
+			 {"last_action", L.last_action},     {"pending", L.pending}, {"director_reason", L.director_reason}};
+	if (!g_rs.st || g_rs.st->magic != AIVC_VISION_MAGIC) {
+		out["engine"] = {{"status", L.engine_running ? "arrancando" : "detenido"}};
+		return out;
+	}
+	static aivc_state_shm S;
+	if (!seq_copy(g_rs.st, S))
+		return out;
+	static const char *ST[] = {"arrancando", "listo", "sin fotogramas", "error"};
+	out["engine"] = {{"status", S.status < 4 ? ST[S.status] : "?"}, {"message", S.message}, {"fps", std::round(S.fps * 10) / 10},
+			 {"ms_hands", std::round(S.ms_hands * 10) / 10}, {"ms_face", std::round(S.ms_face * 10) / 10},
+			 {"provider", S.provider ? "GPU (DirectML)" : "CPU"}};
+	json hands = json::array();
+	for (int i = 0; i < 2; i++) {
+		const aivc_hand &h = S.hands[i];
+		if (!h.present)
+			continue;
+		json lm = json::array();
+		for (int k = 0; k < 21; k++)
+			lm.push_back({std::round(h.lm[k][0] * 1000) / 1000, std::round(h.lm[k][1] * 1000) / 1000});
+		hands.push_back({{"slot", i}, {"gesture", aivc_gesture_id(h.gesture)}, {"raw", aivc_gesture_id(h.raw_gesture)}, {"pinch", h.pinch},
+				 {"fingers", h.fingers}, {"right", h.right != 0}, {"score", h.score}, {"lm", lm}});
+	}
+	out["hands"] = hands;
+	out["face"] = {{"present", S.face_present != 0}, {"box", {S.face_box[0], S.face_box[1], S.face_box[2], S.face_box[3]}}};
+	static const char *EX[] = {"enfado", "asco", "miedo", "alegría", "neutral", "tristeza", "sorpresa"};
+	json ex = json::object();
+	for (int i = 0; i < AIVC_EXPR; i++)
+		ex[EX[i]] = std::round(S.expr[i] * 100) / 100;
+	out["expr"] = ex;
+	out["signals"] = {{"smile", S.smile}, {"surprise", S.surprise}, {"intensity", S.intensity}, {"motion", S.motion}};
+	out["content"] = {{"valid", S.content_valid != 0}, {"busy", {S.content_busy[0], S.content_busy[1], S.content_busy[2], S.content_busy[3]}}};
+	json ev = json::array();
+	uint32_t head = S.event_head;
+	for (uint32_t id = head > 12 ? head - 12 : 1; id <= head && head; id++) {
+		const aivc_event_rec &e = S.events[id % AIVC_EVENTS];
+		if (e.id != id || id <= since)
+			continue;
+		ev.push_back({{"id", id}, {"type", aivc_event_id(e.type)}, {"gesture", e.type == AIVC_E_GESTURE ? aivc_gesture_id(e.a) : ""}});
+	}
+	out["events"] = ev;
+	out["event_head"] = head;
+	return out;
+}
+
+static bool studio_cmd(const json &b, std::string &err)
+{
+	static const std::map<std::string, uint32_t> T = {
+		{"gestures", AIVC_C_SET_GESTURES},	  {"director", AIVC_C_SET_DIRECTOR}, {"calibration", AIVC_C_SET_CALIBRATION},
+		{"recalibrate", AIVC_C_RECALIBRATE}, {"layout", AIVC_C_APPLY_LAYOUT},   {"cam_visible", AIVC_C_CAM_VISIBLE},
+		{"reload", AIVC_C_RELOAD_CONFIG},    {"confirm", AIVC_C_CONFIRM},	   {"nudge", AIVC_C_NUDGE},
+		{"setup_feed", AIVC_C_SETUP_FEED},   {"remove_feed", AIVC_C_REMOVE_FEED}};
+	auto it = T.find(b.value("type", ""));
+	if (it == T.end()) {
+		err = "orden desconocida";
+		return false;
+	}
+	std::lock_guard<std::mutex> lk(g_rs_mx);
+	g_rs.ensure();
+	if (!g_rs.ctl || g_rs.ctl->magic != AIVC_VISION_MAGIC) {
+		err = "OBS no está abierto con AI Viral Clips 0.5";
+		return false;
+	}
+	uint32_t id = g_rs.ctl->head + 1;
+	aivc_cmd_rec &c = g_rs.ctl->cmds[id % AIVC_CMDS];
+	memset(&c, 0, sizeof(c));
+	c.type = it->second;
+	c.a = (uint32_t)b.value("a", 0);
+	c.x = b.value("x", 0.0f);
+	c.y = b.value("y", 0.0f);
+	c.dx = b.value("dx", 0.0f);
+	snprintf(c.text, sizeof(c.text), "%s", b.value("text", "").c_str());
+	c.id = id;
+#ifdef _WIN32
+	MemoryBarrier();
+#endif
+	g_rs.ctl->head = id;
+	return true;
+}
+
+static json studio_default_config()
+{
+	return {{"gestures_enabled", false},
+		{"director_enabled", false},
+		{"require_activation", true},
+		{"invert_x", true},
+		{"gain", 1.8},
+		{"arm_seconds", 12},
+		{"gpu", "cpu"},
+		{"camera_source", ""},
+		{"content_source", ""},
+		{"gestures", {{"stable_frames", 4}, {"repeat_cooldown", 1.2}, {"swipe_distance", 0.22}, {"deadzone", 0.012}}},
+		{"director", {{"small", 0.22}, {"large", 0.34}}},
+		{"actions",
+		 {{"open_palm", "activate"},
+		  {"fist", "cancel"},
+		  {"thumbs_up", "confirm"},
+		  {"thumbs_down", "cancel"},
+		  {"point", "none"},
+		  {"two", "next_layout"},
+		  {"three", "save_clip"},
+		  {"four", "toggle_director"},
+		  {"pinch", "move_cam"},
+		  {"spread", "bigger"},
+		  {"squeeze", "smaller"},
+		  {"swipe_left", "cam_left"},
+		  {"swipe_right", "cam_right"},
+		  {"swipe_up", "cam_up"},
+		  {"swipe_down", "cam_down"},
+		  {"two_hands", "resize_two_hands"}}},
+		{"confirm", json::array({{{"action", "toggle_cam"}}, {{"action", "toggle_recording"}}, {{"action", "next_scene"}}, {{"action", "prev_scene"}}})},
+		{"sequences", json::array({{{"steps", {"fist", "open_palm"}}, {"action", "toggle_cam"}}})},
+		{"layouts", json::array({
+				    {{"name", "PiP abajo derecha"}, {"x", 0.74}, {"y", 0.69}, {"w", 0.23}, {"shape", "rounded"}, {"opacity", 1.0}, {"border", 6}},
+				    {{"name", "Cámara redonda"}, {"x", 0.78}, {"y", 0.62}, {"w", 0.19}, {"shape", "circle"}, {"opacity", 1.0}, {"border", 8}},
+				    {{"name", "PiP arriba izquierda"}, {"x", 0.03}, {"y", 0.04}, {"w", 0.23}, {"shape", "rounded"}, {"opacity", 1.0}, {"border", 6}},
+				    {{"name", "Cámara destacada"}, {"x", 0.58}, {"y", 0.40}, {"w", 0.39}, {"shape", "rounded"}, {"opacity", 1.0}, {"border", 6}},
+				    {{"name", "Pantalla dividida"}, {"x", 0.5}, {"y", 0.0}, {"w", 0.5}, {"shape", "none"}, {"opacity", 1.0}, {"border", 0},
+				     {"split", true}, {"content_x", 0.0}, {"content_y", 0.0}, {"content_w", 0.5}, {"content_h", 1.0}},
+			    })}};
+}
+
+static json studio_config()
+{
+	json d = studio_default_config();
+	try {
+		json f = json::parse(read_file(g_data_dir / "reaction_studio.json"));
+		for (auto &[k, v] : f.items())
+			d[k] = v;
+	} catch (...) {
+	}
+	return d;
+}
+
 static void publish_thread(fs::path dir, std::string platform, std::string file, std::string title, std::string desc,
 			   std::string privacy, std::string job);
 
@@ -2129,6 +2325,83 @@ int studio_main(int argc, char **argv)
 		q["items"] = keep;
 		queue_save(q);
 		json_reply(res, {{"ok", found}});
+	});
+
+	// ---------------- AI Reaction Studio ----------------
+	srv.Get("/api/studio/live", [](const httplib::Request &req, httplib::Response &res) {
+		uint32_t since = req.has_param("since") ? (uint32_t)std::atoll(req.get_param_value("since").c_str()) : 0;
+		json_reply(res, studio_live(since));
+	});
+	srv.Post("/api/studio/cmd", [](const httplib::Request &req, httplib::Response &res) {
+		std::string err;
+		if (!studio_cmd(body_json(req), err))
+			return json_reply(res, {{"error", err}}, 409);
+		json_reply(res, {{"ok", true}});
+	});
+	srv.Get("/api/studio/config", [](const httplib::Request &, httplib::Response &res) { json_reply(res, studio_config()); });
+	srv.Post("/api/studio/config", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req), cur = studio_config();
+		for (auto &[k, v] : b.items())
+			cur[k] = v;
+		// límites seguros
+		cur["gain"] = std::max(0.5, std::min(4.0, cur.value("gain", 1.8)));
+		cur["arm_seconds"] = std::max(3.0, std::min(120.0, cur.value("arm_seconds", 12.0)));
+		std::string gpu = cur.value("gpu", "cpu");
+		if (gpu != "cpu" && gpu != "dml")
+			cur["gpu"] = "cpu";
+		if (cur["layouts"].is_array() && cur["layouts"].size() > 16)
+			return json_reply(res, {{"error", "Máximo 16 diseños"}}, 400);
+		write_file_atomic(g_data_dir / "reaction_studio.json", cur.dump(2));
+		std::string err;
+		studio_cmd({{"type", "reload"}, {"a", 1}}, err); // si OBS está abierto, aplicar ya
+		json_reply(res, {{"ok", true}, {"config", cur}});
+	});
+	srv.Get("/api/studio/sources", [](const httplib::Request &, httplib::Response &res) {
+		try {
+			json_reply(res, json::parse(read_file(g_data_dir / "studio_sources.json")));
+		} catch (...) {
+			json_reply(res, json::array());
+		}
+	});
+
+	// ---------------- AI Reaction Studio: edición posterior ----------------
+	srv.Post("/api/pick-video", [](const httplib::Request &, httplib::Response &res) { json_reply(res, {{"path", pick_video_file()}}); });
+	srv.Post("/api/react", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req);
+		std::vector<std::string> args = {"--react", "--outdir", u8(g_clips_root), "--exportdir", u8(exports_dir())};
+		std::string project = b.value("project", "");
+		if (!project.empty()) {
+			fs::path d = clip_dir_for(project);
+			if (d.empty())
+				return json_reply(res, {{"error", "proyecto no encontrado"}}, 404);
+			args.push_back("--project");
+			args.push_back(u8(d));
+		} else {
+			std::string c = b.value("content", ""), k = b.value("camera", "");
+			std::error_code ec;
+			if (c.empty() || k.empty() || !fs::exists(fs::u8path(c), ec) || !fs::exists(fs::u8path(k), ec))
+				return json_reply(res, {{"error", "Elige el vídeo original y la grabación de tu cámara"}}, 400);
+			args.insert(args.end(), {"--content", c, "--camera", k});
+		}
+		for (auto k : {"format", "layout", "corner", "lang"})
+			if (b.contains(k) && b[k].is_string() && !b[k].get<std::string>().empty()) {
+				args.push_back(std::string("--") + k);
+				args.push_back(b[k].get<std::string>());
+			}
+		for (auto k : {"offset", "start", "end"})
+			if (b.contains(k) && b[k].is_number()) {
+				args.push_back(std::string("--") + k);
+				args.push_back(std::to_string(b[k].get<double>()));
+			}
+		args.push_back("--subs");
+		args.push_back(b.value("subs", true) ? "1" : "0");
+		std::string job = add_job("react", project.empty() ? "Reacción nueva" : "Volver a componer " + project);
+		std::thread([args, job]() {
+			set_job(job, "procesando", 0.2, "sincronizando, analizando y componiendo");
+			int rc = run_engine(args, g_data_dir / "react_run.log");
+			set_job(job, rc == 0 ? "listo" : "error", 1, rc == 0 ? "" : rc == 4 ? "las fuentes no coinciden en el tiempo" : "ver engine.log del proyecto");
+		}).detach();
+		json_reply(res, {{"ok", true}, {"job", job}});
 	});
 
 	srv.Post("/api/import", [](const httplib::Request &req, httplib::Response &res) {

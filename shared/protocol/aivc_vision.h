@@ -1,0 +1,205 @@
+/* AI Viral Clips — protocolo de memoria compartida entre el plugin de OBS, el motor de visión
+ * (aivc-vision) y el Panel del Creador. C puro: lo incluyen el plugin (C) y los ejecutables (C++).
+ *
+ *  - FRAME   (plugin → visión): fotograma reducido de la cámara (RGBA) y, aparte, del contenido.
+ *  - STATE   (visión → plugin/panel): manos, gestos, rostro, expresión y eventos de gesto.
+ *  - CONTROL (panel → plugin): órdenes rápidas (aplicar diseño, activar gestos, recalibrar…).
+ *  - LIVE    (plugin → panel): estado del estudio en directo (posición de la cámara, diseño, acción pendiente).
+ *
+ * Escritura con contador de secuencia: el escritor incrementa seq a impar, escribe y lo deja par;
+ * el lector copia y repite si seq cambió o era impar. Sin bloqueos que puedan congelar OBS.
+ */
+#ifndef AIVC_VISION_H
+#define AIVC_VISION_H
+#include <stdint.h>
+
+#define AIVC_SHM_FRAME L"Local\\AIViralClipsVisionFrame"
+#define AIVC_SHM_STATE L"Local\\AIViralClipsVisionState"
+#define AIVC_SHM_CONTROL L"Local\\AIViralClipsStudioControl"
+#define AIVC_SHM_LIVE L"Local\\AIViralClipsStudioLive"
+#define AIVC_VISION_MUTEX L"Local\\AIViralClipsVisionEngine"
+
+#define AIVC_VISION_MAGIC 0x41495631u /* "AIV1" */
+#define AIVC_FRAME_MAX_W 960
+#define AIVC_FRAME_MAX_H 540
+#define AIVC_CONTENT_MAX_W 480
+#define AIVC_CONTENT_MAX_H 270
+
+#pragma pack(push, 8)
+
+typedef struct aivc_frame_shm {
+	uint32_t magic, version;
+	volatile uint32_t seq;   /* par = estable */
+	uint32_t w, h;           /* tamaño real del fotograma de cámara (RGBA, sin relleno) */
+	uint64_t ts_ns;          /* os_gettime_ns del plugin */
+	uint32_t mirrored;       /* 1 si la imagen ya viene en espejo (como se ve en el directo) */
+	uint32_t plugin_pid;     /* el motor se cierra si el plugin desaparece */
+	volatile uint32_t stop;  /* el plugin pide al motor que termine */
+	volatile uint32_t want;  /* bits AIVC_WANT_*: qué análisis hacen falta ahora */
+	volatile uint32_t recalibrate; /* contador: si cambia, el motor reinicia filtros y fondos */
+	uint32_t cw, ch;         /* fotograma del contenido (0 = no hay) */
+	volatile uint32_t cseq;
+	uint64_t cts_ns;
+	uint32_t reserved[8];
+	uint8_t rgba[AIVC_FRAME_MAX_W * AIVC_FRAME_MAX_H * 4];
+	uint8_t content_rgba[AIVC_CONTENT_MAX_W * AIVC_CONTENT_MAX_H * 4];
+} aivc_frame_shm;
+
+enum {
+	AIVC_WANT_HANDS = 1,
+	AIVC_WANT_FACE = 2,
+	AIVC_WANT_EXPRESSION = 4,
+	AIVC_WANT_CONTENT = 8,
+};
+
+/* Gestos estáticos (por mano) */
+enum aivc_gesture {
+	AIVC_G_NONE = 0,
+	AIVC_G_OPEN_PALM,
+	AIVC_G_FIST,
+	AIVC_G_THUMBS_UP,
+	AIVC_G_THUMBS_DOWN,
+	AIVC_G_POINT,
+	AIVC_G_TWO,      /* índice + corazón (victoria) */
+	AIVC_G_THREE,
+	AIVC_G_PINCH,    /* pulgar e índice juntos */
+	AIVC_G_FOUR,
+	AIVC_G_COUNT
+};
+
+/* Eventos (gestos estables, movimientos y secuencias) */
+enum aivc_event {
+	AIVC_E_NONE = 0,
+	AIVC_E_GESTURE,       /* gesto estático estable: a = gesto, b = mano */
+	AIVC_E_PINCH_START,   /* x,y = punto de agarre (0..1) */
+	AIVC_E_PINCH_MOVE,    /* x,y = posición actual; dx,dy = desplazamiento desde el inicio */
+	AIVC_E_PINCH_END,
+	AIVC_E_SWIPE_LEFT,
+	AIVC_E_SWIPE_RIGHT,
+	AIVC_E_SWIPE_UP,
+	AIVC_E_SWIPE_DOWN,
+	AIVC_E_SPREAD,        /* separar los dedos (de pellizco a mano abierta): agrandar */
+	AIVC_E_SQUEEZE,       /* juntar los dedos (de mano abierta a pellizco): reducir */
+	AIVC_E_HANDS_APART,   /* dos manos que se separan: dx = cambio relativo de distancia */
+	AIVC_E_HANDS_CLOSER,
+	AIVC_E_SEQUENCE,      /* secuencia configurada reconocida: a = índice de secuencia */
+	AIVC_E_HANDS_LOST,
+	AIVC_E_COUNT
+};
+
+typedef struct aivc_hand {
+	uint32_t present;
+	uint32_t right;      /* 1 = mano derecha (tal como se ve) */
+	float score;         /* confianza del modelo de puntos */
+	float lm[21][3];     /* puntos normalizados 0..1 (x, y) y z relativo */
+	float box[4];        /* x1, y1, x2, y2 normalizados */
+	uint32_t gesture;    /* aivc_gesture estable */
+	uint32_t raw_gesture;/* gesto del último fotograma */
+	float pinch;         /* 0 = separados … 1 = juntos */
+	float cx, cy;        /* centro de la palma suavizado */
+	uint32_t fingers;    /* bits: pulgar=1, índice=2, corazón=4, anular=8, meñique=16 */
+	uint32_t reserved[3];
+} aivc_hand;
+
+typedef struct aivc_event_rec {
+	uint32_t id;      /* número de evento creciente */
+	uint32_t type;    /* aivc_event */
+	uint32_t a, b;
+	float x, y, dx, dy;
+	uint64_t ts_ns;
+} aivc_event_rec;
+
+#define AIVC_EVENTS 64
+#define AIVC_EXPR 7 /* angry, disgust, fearful, happy, neutral, sad, surprised */
+
+typedef struct aivc_state_shm {
+	uint32_t magic, version;
+	volatile uint32_t seq;
+	uint32_t engine_pid;
+	uint64_t frame_ts_ns;    /* fotograma al que corresponde */
+	uint64_t updated_ns;     /* reloj monotónico del motor */
+	float fps;               /* fotogramas analizados por segundo */
+	float ms_hands, ms_face; /* tiempo de inferencia */
+	uint32_t provider;       /* 0 = CPU, 1 = DirectML (GPU) */
+	uint32_t status;         /* 0 = arrancando, 1 = listo, 2 = sin fotogramas, 3 = error */
+	char message[128];
+	aivc_hand hands[2];
+	uint32_t face_present;
+	float face_box[4];
+	float face_lm[5][2];
+	float expr[AIVC_EXPR];   /* probabilidades suavizadas */
+	float smile, surprise, intensity; /* señales derivadas 0..1 */
+	float motion;            /* movimiento general en la cámara 0..1 */
+	float content_busy[4];   /* importancia de cada esquina del contenido (0..1): TL, TR, BL, BR */
+	float content_face[4];   /* rostro del contenido (x1,y1,x2,y2) o todo 0 */
+	uint32_t content_valid;
+	volatile uint32_t event_head; /* id del último evento escrito */
+	aivc_event_rec events[AIVC_EVENTS]; /* anillo: events[id % AIVC_EVENTS] */
+	uint32_t reserved[16];
+} aivc_state_shm;
+
+/* Órdenes del panel al plugin */
+enum aivc_cmd {
+	AIVC_C_NONE = 0,
+	AIVC_C_SET_GESTURES,   /* a = 0/1 */
+	AIVC_C_RECALIBRATE,
+	AIVC_C_APPLY_LAYOUT,   /* text = JSON del diseño */
+	AIVC_C_CAM_VISIBLE,    /* a = 0/1/2 (2 = alternar) */
+	AIVC_C_SET_DIRECTOR,   /* a = 0/1 */
+	AIVC_C_RELOAD_CONFIG,  /* releer reaction_studio.json (gestos, acciones, diseños) */
+	AIVC_C_CONFIRM,        /* a = 1 confirmar, 0 cancelar la acción pendiente */
+	AIVC_C_NUDGE,          /* x, y = desplazamiento; dx = factor de tamaño */
+	AIVC_C_SET_CALIBRATION,/* a = 1: modo práctica (se reconocen gestos pero no se ejecutan acciones) */
+	AIVC_C_SETUP_FEED,     /* text = nombre de la fuente; a = 0 cámara, 1 contenido: añade el filtro de visión */
+	AIVC_C_REMOVE_FEED,    /* text = nombre de la fuente */
+};
+
+#define AIVC_CMDS 32
+typedef struct aivc_cmd_rec {
+	uint32_t id, type, a, b;
+	float x, y, dx, dy;
+	char text[1024];
+} aivc_cmd_rec;
+
+typedef struct aivc_control_shm {
+	uint32_t magic, version;
+	volatile uint32_t head; /* id de la última orden */
+	uint32_t reserved;
+	aivc_cmd_rec cmds[AIVC_CMDS];
+} aivc_control_shm;
+
+typedef struct aivc_live_shm {
+	uint32_t magic, version;
+	volatile uint32_t seq;
+	uint32_t plugin_pid;
+	uint64_t updated_ns;
+	uint32_t gestures_on, director_on, calibration, cam_visible;
+	uint32_t engine_running, engine_provider;
+	float cam_x, cam_y, cam_w, cam_h; /* rectángulo de la cámara en el lienzo, normalizado */
+	float canvas_w, canvas_h;
+	char cam_source[128];
+	char content_source[128];
+	char layout[64];
+	char last_action[128];   /* última acción ejecutada por un gesto */
+	char pending[128];       /* acción que espera confirmación (pulgar arriba) */
+	uint64_t pending_until_ns;
+	uint64_t last_action_ns;
+	char director_reason[128];
+	uint32_t reserved[16];
+} aivc_live_shm;
+
+#pragma pack(pop)
+
+static inline const char *aivc_gesture_id(uint32_t g)
+{
+	static const char *ids[] = {"none", "open_palm", "fist", "thumbs_up", "thumbs_down", "point", "two", "three", "pinch", "four"};
+	return g < AIVC_G_COUNT ? ids[g] : "none";
+}
+static inline const char *aivc_event_id(uint32_t e)
+{
+	static const char *ids[] = {"none",	 "gesture",	 "pinch_start",	  "pinch_move", "pinch_end",
+				    "swipe_left", "swipe_right", "swipe_up",	  "swipe_down", "spread",
+				    "squeeze",	 "hands_apart", "hands_closer", "sequence",	 "hands_lost"};
+	return e < AIVC_E_COUNT ? ids[e] : "none";
+}
+#endif

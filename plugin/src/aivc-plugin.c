@@ -39,7 +39,7 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.4.0"
+#define PLUGIN_VERSION "0.5.0"
 #define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)
@@ -1272,6 +1272,7 @@ bool obs_module_load(void)
 
 	obs_register_source(&control_info);
 	aivc_capture_register();
+	aivc_reaction_register(); /* AI Reaction Studio (gestos y director; la IA corre en aivc-vision) */
 	aivc_keep_awake();
 	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
 	obs_frontend_add_tools_menu_item("AI Viral Clips", tools_menu_cb, NULL);
@@ -1288,6 +1289,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	aivc_reaction_unload();
 	if (!g)
 		return;
 	obs_remove_tick_callback(tick_cb, NULL);
@@ -1309,4 +1311,26 @@ void obs_module_unload(void)
 const char *obs_module_description(void)
 {
 	return "AI Viral Clips: búfer continuo, detección de momentos y producción de clips para redes sociales.";
+}
+
+/* ------------------------------------------------------------------ */
+/* Ayudantes para AI Reaction Studio (aivc-reaction.c)                  */
+/* ------------------------------------------------------------------ */
+char *aivc_shared_path(const char *name)
+{
+	return shared_path(name);
+}
+char *aivc_find_engine(void)
+{
+	return find_engine();
+}
+void aivc_mic_levels(float *short_db, float *base_db)
+{
+	if (!g) {
+		*short_db = -90.0f;
+		*base_db = -60.0f;
+		return;
+	}
+	*short_db = (float)g->det[0].short_db;
+	*base_db = (float)g->det[0].baseline_db;
 }

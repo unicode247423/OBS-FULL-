@@ -658,8 +658,10 @@ bool aivc_add_youtube(const char *url)
 struct rcam {
 	obs_source_t *ctx;
 	gs_effect_t *effect;
-	gs_eparam_t *p_mul, *p_add, *p_corner, *p_border, *p_bcolor, *p_aa;
+	gs_eparam_t *p_mul, *p_add, *p_corner, *p_border, *p_bcolor, *p_aa, *p_opacity, *p_aspect;
 	int shape; /* 0 círculo, 1 redondeado, 2 cuadrado */
+	bool keep_aspect; /* AI Reaction Studio: rectángulo redondeado con la proporción de la cámara */
+	float opacity;
 	float zoom, offx, offy;
 	int border_px;
 	uint32_t bcolor;
@@ -683,6 +685,8 @@ static void rcam_update(void *data, obs_data_t *s)
 	f->offy = (float)obs_data_get_double(s, "offy");
 	f->border_px = (int)obs_data_get_int(s, "border");
 	f->bcolor = (uint32_t)obs_data_get_int(s, "border_color");
+	f->keep_aspect = obs_data_get_bool(s, "keep_aspect") && f->shape != 0;
+	f->opacity = (float)obs_data_get_double(s, "opacity");
 }
 
 static void rcam_defaults(obs_data_t *s)
@@ -693,6 +697,8 @@ static void rcam_defaults(obs_data_t *s)
 	obs_data_set_default_double(s, "offy", 0.0);
 	obs_data_set_default_int(s, "border", 8);
 	obs_data_set_default_int(s, "border_color", 0xFFFFFFFF);
+	obs_data_set_default_double(s, "opacity", 1.0);
+	obs_data_set_default_bool(s, "keep_aspect", false);
 }
 
 static void *rcam_create(obs_data_t *s, obs_source_t *ctx)
@@ -712,6 +718,8 @@ static void *rcam_create(obs_data_t *s, obs_source_t *ctx)
 		f->p_border = gs_effect_get_param_by_name(f->effect, "border");
 		f->p_bcolor = gs_effect_get_param_by_name(f->effect, "border_color");
 		f->p_aa = gs_effect_get_param_by_name(f->effect, "aa");
+		f->p_opacity = gs_effect_get_param_by_name(f->effect, "opacity"); /* efecto ≥ 0.5 */
+		f->p_aspect = gs_effect_get_param_by_name(f->effect, "aspect");
 	} else
 		blog(LOG_ERROR, "[ai-viral-clips] No se pudo cargar aivc_cam.effect");
 	rcam_update(f, s);
@@ -736,6 +744,21 @@ static uint32_t rcam_size(struct rcam *f)
 
 static uint32_t rcam_width(void *data)
 {
+	struct rcam *f = data;
+	if (f->keep_aspect) {
+		obs_source_t *t = obs_filter_get_target(f->ctx);
+		return t ? obs_source_get_base_width(t) : 0;
+	}
+	return rcam_size(data);
+}
+
+static uint32_t rcam_height(void *data)
+{
+	struct rcam *f = data;
+	if (f->keep_aspect) {
+		obs_source_t *t = obs_filter_get_target(f->ctx);
+		return t ? obs_source_get_base_height(t) : 0;
+	}
 	return rcam_size(data);
 }
 
@@ -750,8 +773,9 @@ static void rcam_render(void *data, gs_effect_t *unused)
 		obs_source_skip_video_filter(f->ctx);
 		return;
 	}
-	float sw = (float)side / f->zoom;
-	float mx = sw / cx, my = sw / cy;
+	uint32_t ow = f->keep_aspect ? cx : side, oh = f->keep_aspect ? cy : side;
+	float sw = (float)ow / f->zoom, sh = (float)oh / f->zoom;
+	float mx = sw / cx, my = sh / cy;
 	float freex = 1.0f - mx, freey = 1.0f - my;
 	float ax = freex * (0.5f + 0.5f * f->offx), ay = freey * (0.5f + 0.5f * f->offy);
 	if (!obs_source_process_filter_begin(f->ctx, GS_RGBA, OBS_NO_DIRECT_RENDERING))
@@ -767,9 +791,13 @@ static void rcam_render(void *data, gs_effect_t *unused)
 	gs_effect_set_float(f->p_border, (float)f->border_px / (float)side);
 	gs_effect_set_vec4(f->p_bcolor, &col);
 	gs_effect_set_float(f->p_aa, 1.5f / (float)side);
+	if (f->p_opacity)
+		gs_effect_set_float(f->p_opacity, f->opacity);
+	if (f->p_aspect)
+		gs_effect_set_float(f->p_aspect, (float)ow / (float)oh);
 	gs_blend_state_push();
 	gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
-	obs_source_process_filter_end(f->ctx, f->effect, side, side);
+	obs_source_process_filter_end(f->ctx, f->effect, ow, oh);
 	gs_blend_state_pop();
 }
 
@@ -787,6 +815,8 @@ static obs_properties_t *rcam_props(void *data)
 	obs_properties_add_float_slider(pp, "offy", T("SmartCam.OffY"), -1.0, 1.0, 0.01);
 	obs_properties_add_int_slider(pp, "border", T("SmartCam.Border"), 0, 60, 1);
 	obs_properties_add_color_alpha(pp, "border_color", T("SmartCam.BorderColor"));
+	obs_properties_add_bool(pp, "keep_aspect", "Mantener la proporción de la cámara (rectángulo redondeado)");
+	obs_properties_add_float_slider(pp, "opacity", "Opacidad", 0.1, 1.0, 0.01);
 	return pp;
 }
 
@@ -802,7 +832,7 @@ static struct obs_source_info rcam_info = {
 	.get_properties = rcam_props,
 	.video_render = rcam_render,
 	.get_width = rcam_width,
-	.get_height = rcam_width,
+	.get_height = rcam_height,
 };
 
 
