@@ -10,20 +10,20 @@ mkdir -p "$OUT" build/inc
 printf '#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n' > build/inc/obsconfig.h
 x86_64-w64-mingw32-gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -shared \
   -o "$OUT/ai-viral-clips.dll" plugin/src/aivc-plugin.c plugin/src/aivc-capture.c plugin/src/aivc-dock.c -I build/inc -I "$OBS_HDR/libobs" -I "$OBS_HDR/frontend/api" \
-  -L "$IMPLIB" -lobs -lobs-frontend-api -lshell32 -lwinmm -lole32 -luuid -lgdi32 -static-libgcc -Wl,-Bstatic -lpthread -Wl,--exclude-libs,ALL
+  -L "$IMPLIB" -lobs -lobs-frontend-api -lshell32 -lwinmm -lole32 -luuid -lgdi32 -static-libgcc -Wl,-Bstatic -lpthread -Wl,--exclude-libs,ALL -s
 # detector de rostros con AVX2 (el motor comprueba la CPU antes de usarlo)
 mkdir -p build/fd
 for f in engine/src/facedetect/*.cpp; do
   x86_64-w64-mingw32-g++ -std=c++17 -O3 -mavx2 -mfma -D_ENABLE_AVX2 -c "$f" -o "build/fd/$(basename "$f" .cpp).o"
 done
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -municode -I engine/src/facedetect -o "$OUT/aivc-engine.exe" \
-  engine/src/main.cpp build/fd/*.o -static -static-libgcc -static-libstdc++ -lbcrypt -lurlmon -lwinmm
+  engine/src/main.cpp build/fd/*.o -static -static-libgcc -static-libstdc++ -s -lbcrypt -lurlmon -lwinmm
 # Panel del Creador (servidor local + interfaz web)
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -D_WIN32_WINNT=0x0A00 -o "$OUT/aivc-studio.exe" \
-  studio/src/studio.cpp studio/src/net.cpp studio/src/publish.cpp -static -static-libgcc -static-libstdc++ \
+  studio/src/studio.cpp studio/src/net.cpp studio/src/publish.cpp -static -static-libgcc -static-libstdc++ -s \
   -lws2_32 -lwinhttp -lcrypt32 -lbcrypt -lcomdlg32 -lshell32 -lole32 -luuid
 # ventana nativa para arrastrar / copiar vídeos (respaldo del arrastre desde el panel)
-x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -o "$OUT/aivc-dragtile.exe" tools/dragtile/dragtile.cpp \
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -o "$OUT/aivc-dragtile.exe" tools/dragtile/dragtile.cpp -s \
   -static -static-libgcc -static-libstdc++ -lole32 -lshell32 -luuid -lgdi32 -lcomctl32
 rm -rf "$OUT/web" && cp -r studio/web "$OUT/web"
 echo "Listo: $OUT"
