@@ -407,6 +407,15 @@ static bool is_generic_title(const std::string &t)
 	for (auto &g : legacy)
 		if (title_key(g) == k)
 			return true;
+	// frase de repuesto numerada, «… (4)»: se puede mejorar
+	size_t p = t.rfind(" (");
+	if (p != std::string::npos && t.size() > p + 3 && t.back() == ')') {
+		bool digits = true;
+		for (size_t i = p + 2; i + 1 < t.size(); i++)
+			digits = digits && std::isdigit((unsigned char)t[i]);
+		if (digits)
+			return true;
+	}
 	return false;
 }
 
@@ -512,7 +521,46 @@ static std::string make_title_v2(const std::vector<Word> &words, double a, doubl
 		if (!used.count(title_key(t)))
 			return t;
 	}
-	for (int k = 2; k < 1000; k++) { // todas usadas: numerar
+	// todas usadas: misma frase con una palabra de lo que se dijo cerca del pico, o con un final natural
+	static const std::set<std::string> STOPW = {"porque", "cuando", "donde", "entonces", "también", "tambien", "ahora", "nada", "todo", "todos",
+						    "esto", "esta", "este", "estos", "estas", "pero", "como", "para", "vamos", "bueno", "verdad",
+						    "mira", "oye", "sabes", "tienes", "tengo", "puedo", "puede", "quiero", "estoy", "están", "estan"};
+	std::string kw;
+	double best = 1e9;
+	for (auto &w : words) {
+		if (w.end < a || w.start > b)
+			continue;
+		std::string t = trim(w.text);
+		while (!t.empty() && !std::isalnum((unsigned char)t.back()) && (unsigned char)t.back() < 0x80)
+			t.pop_back();
+		while (!t.empty() && !std::isalnum((unsigned char)t[0]) && (unsigned char)t[0] < 0x80)
+			t.erase(0, 1);
+		std::string low = t;
+		for (auto &c : low)
+			c = (char)std::tolower((unsigned char)c);
+		if (t.size() < 5 || t.size() > 16 || STOPW.count(low))
+			continue;
+		double d = std::fabs((w.start + w.end) / 2 - peak);
+		if (d < best) {
+			best = d;
+			kw = low;
+		}
+	}
+	if (!kw.empty())
+		for (size_t k = 0; k < pool.size(); k++) {
+			std::string t = pool[(h + k) % pool.size()] + " con «" + kw + "»";
+			if (!used.count(title_key(t)))
+				return t;
+		}
+	static const std::vector<std::string> ENDS = {" en pleno directo", " sin avisar", " en el último segundo", " y nadie lo esperaba",
+						      " otra vez", " de la noche", " a mitad de partida", " cuando menos lo esperaba"};
+	for (size_t e = 0; e < ENDS.size(); e++)
+		for (size_t k = 0; k < pool.size(); k++) {
+			std::string t = pool[(h + k) % pool.size()] + ENDS[(h / 7 + e) % ENDS.size()];
+			if (!used.count(title_key(t)))
+				return t;
+		}
+	for (int k = 2; k < 1000; k++) { // último recurso: numerar
 		std::string t = pool[h % pool.size()] + " (" + std::to_string(k) + ")";
 		if (!used.count(title_key(t)))
 			return t;

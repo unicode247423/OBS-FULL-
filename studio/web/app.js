@@ -178,7 +178,6 @@ function bindCards(sel) {
       const url = `${location.origin}/file/${encodeURIComponent(el.dataset.id)}/${el.dataset.fmt}`;
       e.dataTransfer.effectAllowed = 'copy';
       e.dataTransfer.setData('DownloadURL', `video/mp4:${el.dataset.fname}:${url}`);
-      e.dataTransfer.setData('text/uri-list', url);
       if (v) v.pause();
     };
     el.querySelectorAll('.qa button').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); quickAction(el.dataset.id, b.dataset.a); }));
