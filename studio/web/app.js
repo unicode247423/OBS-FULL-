@@ -38,6 +38,7 @@ function show(view) {
   $$('nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === view));
   if (view === 'cuentas') loadAccounts();
   if (view === 'ajustes') loadSettings();
+  if (view === 'publicaciones') loadAutoPub();
 }
 function route() {
   const h = location.hash.slice(1);
@@ -55,8 +56,10 @@ async function refresh() {
   $('#engineState').innerHTML = (status.engine_found ? '<span style="color:var(--ok)">●</span> Motor listo' : '<span style="color:var(--bad)">●</span> Motor no encontrado') + `<br><span class="small">v${esc(status.version)}</span>`;
   const active = (status.jobs || []).filter((j) => !['listo', 'publicado', 'error'].includes(j.status));
   $('#navJobs').textContent = active.length || '';
+  applyMode(status.defaults?.work_mode || 'manual');
   renderJobs(active); renderGrid(); renderHome(); renderPubs();
   if (cur) { const n = clips.find((c) => c.id === cur.id); if (n) updateEditorLive(n); }
+  if (location.hash === '#publicaciones') loadAutoPub();
 }
 async function refreshStorage() { try { storage = await api('/api/storage'); } catch (e) { } renderHome(); }
 
@@ -128,19 +131,29 @@ function card(c) {
   const fmt = c.main_fmt || '9x16', path = (c.paths || {})[fmt], miss = (c.missing || []).length > 0;
   const st = c.status === 'procesando' ? '<span class="badge b-state proc">Procesando</span>' : c.status === 'error' ? '<span class="badge b-state err">Error</span>' : miss ? '<span class="badge b-state err">Sin archivo</span>' : '';
   const lay = (c.layouts || {})['9x16'];
-  return `<div class="clip" data-id="${esc(c.id)}">
+  const fi = (c.files_info || {})[fmt] || {};
+  const res = fi.width ? `${fi.width}×${fi.height}${fi.fps ? ' · ' + Math.round(fi.fps) + ' fps' : ''}` : '';
+  const role = c.event_role === 'duplicado' ? '<span class="badge b-ev dup" title="' + esc(c.event_reason || '') + '">Duplicado</span>' : c.event_role === 'version' || c.event_role === 'versión' ? '<span class="badge b-ev" title="' + esc(c.event_reason || '') + '">Versión</span>' : '';
+  const canDrag = path && !miss && c.status === 'listo';
+  return `<div class="clip" data-id="${esc(c.id)}" ${canDrag ? `draggable="true" data-fname="${esc(baseName(path))}" data-fmt="${fmt}"` : ''}>
     <div class="thumb"><img loading="lazy" src="/media/${encodeURIComponent(c.folder)}/thumb.jpg?v=${c.thumb_v}" onerror="this.style.display='none'">
       ${path && !miss ? `<video muted loop playsinline preload="none" data-src="/file/${encodeURIComponent(c.id)}/${fmt}?v=${encodeURIComponent(c.updated || '')}"></video>` : ''}
       <span class="badge b-score">★ ${Math.round(c.score || 0)}</span>${st}
       ${c.type_label ? `<span class="badge b-type">${esc(c.type_label)}</span>` : lay ? `<span class="badge b-type">${LAY[lay] || lay}</span>` : ''}
-      <span class="badge b-dur">${fmtDur(c.duration_final)}</span></div>
+      <span class="badge b-dur">${fmtDur(c.duration_final)}</span>${role}</div>
     <div class="info"><div class="t">${esc(c.title || 'Clip')}</div>
       <div class="f ${miss ? 'miss' : ''}" title="${esc(path || '')}">${miss ? 'Vídeo no encontrado' : esc(baseName(path))}</div>
-      <div class="m"><span>${esc((c.created || '').slice(5, 16))}</span><span class="dots">${pubDots(c)}</span></div></div></div>`;
+      <div class="m"><span>${esc((c.created || '').slice(5, 16))}${res ? ' · ' + res : ''}</span><span class="dots">${pubDots(c)}</span></div>
+      ${canDrag ? `<div class="qa"><button data-a="play" title="Reproducir">▶</button><button data-a="folder" title="Abrir ubicación">📁</button><button data-a="copy" title="Copiar el vídeo (Ctrl+V para pegar)">⧉</button><button data-a="drag" title="Ventana para arrastrar">✥</button><button data-a="export" title="Re-exportar">⇪</button></div>` : ''}</div></div>`;
 }
+let trash = null, listView = false;
 function renderGrid() {
   const q = $('#search').value.toLowerCase(), f = $('#filter').value;
+  if (f === 'trash') return renderTrash(q);
   const list = clips.filter((c) => {
+    const dup = c.event_role === 'duplicado';
+    if (f === 'dup') { if (!c.event_role || c.event_role === 'principal') return false; }
+    else if (dup) return false; // los duplicados se ocultan salvo en su filtro
     if (q && !((c.title || '') + ' ' + (c.transcript || '') + ' ' + (c.file_base || '')).toLowerCase().includes(q)) return false;
     const pub = Object.values(c.publish || {}).some((x) => x.status === 'publicado');
     if (f === 'listo' && c.status !== 'listo') return false;
@@ -151,7 +164,9 @@ function renderGrid() {
     if (f.startsWith('t:') && c.type !== f.slice(2)) return false;
     return true;
   });
-  $('#clipCount').textContent = `${clips.length} clips · la puntuación es una estimación, no una promesa de visualizaciones`;
+  const hidden = clips.filter((c) => c.event_role === 'duplicado').length;
+  const nv = clips.length - hidden; $('#clipCount').textContent = `${nv} ${nv === 1 ? 'vídeo' : 'vídeos'}${hidden ? ` · ${hidden} duplicados ocultos` : ''} · la puntuación es una estimación, no una promesa de visualizaciones`;
+  $('#grid').classList.toggle('as-list', listView);
   $('#empty').classList.toggle('hidden', clips.length > 0);
   const html = list.map(card).join('');
   const g = $('#grid'); if (g._last !== html) { g.innerHTML = html; g._last = html; bindCards('#grid'); }
@@ -159,6 +174,14 @@ function renderGrid() {
 function bindCards(sel) {
   $$(sel + ' .clip').forEach((el) => {
     const v = el.querySelector('video');
+    if (el.draggable) el.ondragstart = (e) => { // arrastre nativo desde el panel: el navegador entrega una copia del vídeo
+      const url = `${location.origin}/file/${encodeURIComponent(el.dataset.id)}/${el.dataset.fmt}`;
+      e.dataTransfer.effectAllowed = 'copy';
+      e.dataTransfer.setData('DownloadURL', `video/mp4:${el.dataset.fname}:${url}`);
+      e.dataTransfer.setData('text/uri-list', url);
+      if (v) v.pause();
+    };
+    el.querySelectorAll('.qa button').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); quickAction(el.dataset.id, b.dataset.a); }));
     el.onmouseenter = () => { if (v) { if (!v.src) v.src = v.dataset.src; v.play().catch(() => {}); } };
     el.onmouseleave = () => { if (v) v.pause(); };
     el.onclick = () => openEditor(el.dataset.id);
@@ -206,6 +229,11 @@ function openEditor(id) {
   $('#srcVideo').src = '/source/' + encodeURIComponent(c.id); drawTimeline();
   $('#edScore').innerHTML = `<span class="sc">★ ${Math.round(c.score || 0)}/100</span> <span class="muted">${esc(c.score_note || '')}</span>
     <ul>${(c.reasons || []).map((r) => `<li>${esc(r.explicacion)} <span class="muted">(${esc(r.factor)} ${esc(r.valor)})</span></li>`).join('')}</ul>`;
+  $('#cropX').value = ed.crop_x ?? 0.5; $('#cropY').value = ed.crop_y ?? 0.5; $('#cropZ').value = ed.crop_zoom ?? 1;
+  $('#gainDb').value = ed.gain_db ?? 0; $('#gainTxt').textContent = ($('#gainDb').value > 0 ? '+' : '') + $('#gainDb').value + ' dB';
+  $('#manualBox').classList.toggle('hidden', (ed.layout || 'auto') !== 'manual');
+  $('#edPrev').classList.add('hidden'); prevAt = (c.preview || {}).at || '';
+  loadSubs(c); expSig = JSON.stringify(c.exports || []); renderExport();
   renderFile(); renderFmtTabs(); loadVideo(); renderPublish(); loadAccounts(true);
   if (!location.hash.startsWith('#clip=')) history.replaceState(null, '', '#clip=' + id);
 }
@@ -236,6 +264,11 @@ function loadVideo() {
 }
 function updateEditorLive(n) {
   const was = cur.status; cur = n;
+  const pv = n.preview || {};
+  if (pv.at && pv.at !== prevAt) { prevAt = pv.at; $('#edPreview').disabled = false;
+    if (pv.ok) { const v = $('#edVideo'); v.src = `/media/${encodeURIComponent(n.folder)}/${pv.file}?v=${encodeURIComponent(pv.at)}`; v.dataset.url = 'preview'; v.play().catch(() => {}); $('#edPrev').classList.remove('hidden'); toast(`Vista previa lista en ${Math.round(pv.seconds || 0)} s`); }
+    else toast('La vista previa falló (ver preview.log)'); }
+  const exSig = JSON.stringify(n.exports || []); if (exSig !== expSig) { expSig = exSig; renderExport(); }
   if (was === 'procesando' && n.status !== 'procesando') {
     $('#edVideo').dataset.url = ''; renderFmtTabs(); loadVideo(); drawTimeline();
     toast(n.status === 'listo' ? 'Clip producido de nuevo' : 'La producción falló (ver engine.log)');
@@ -259,7 +292,7 @@ $('#cutReset').onclick = () => { const mo = cur.moment || {}; $('#cutStart').val
 $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
   $$('.tab').forEach((t) => t.classList.toggle('on', t.id === 't-' + b.dataset.tab));
-  $('.apply').classList.toggle('hidden', b.dataset.tab === 'publish' || b.dataset.tab === 'text');
+  $('.apply').classList.toggle('hidden', ['publish', 'text', 'export'].includes(b.dataset.tab));
 }));
 $('#edClose').onclick = () => { $('#editor').classList.add('hidden'); $('#edVideo').pause(); $('#srcVideo').pause(); cur = null; location.hash = '#clips'; };
 async function openFile(play) {
@@ -278,8 +311,7 @@ $('#edApply').onclick = async () => {
   if (!formats.length) return toast('Elige al menos un formato');
   const a = +$('#cutStart').value, b = +$('#cutEnd').value;
   if (!(b - a >= 3)) return toast('El corte debe durar al menos 3 segundos');
-  const edit = { layout: getSeg('layoutSeg'), caption_style: getSeg('capSeg'), transition_style: getSeg('trSeg'), progress_bar: $('#fxBar').checked, start: a, end: b, hook_text: $('#txHook').value.trim() };
-  for (const [el, k] of Object.entries(fxMap)) edit[k] = $('#' + el).checked;
+  const edit = collectEdit(a, b);
   try { await api(`/api/clips/${cur.id}/edit`, { method: 'POST', body: { edit, formats } });
     cur.status = 'procesando'; $('#edBusy').classList.remove('hidden'); toast('Produciendo con tus ajustes…'); refresh(); } catch (e) { toast('Error: ' + e.message); }
 };
@@ -325,7 +357,14 @@ $('#pubGo').onclick = async () => {
   if (!platforms.length) return toast('Marca al menos una red conectada (sección Cuentas)');
   try {
     await api(`/api/clips/${cur.id}/meta`, { method: 'POST', body: { platform_texts: collectPlatformTexts() } });
-    const r = await api(`/api/clips/${cur.id}/publish`, { method: 'POST', body: { platforms, privacy: $('#pubPrivacy').value } });
+    let r = await api(`/api/clips/${cur.id}/publish`, { method: 'POST', body: { platforms, privacy: $('#pubPrivacy').value } });
+    if (r.duplicates?.length) {
+      const list = r.duplicates.map((d) => `• ${PLAT[d.platform]?.n || d.platform}: ${d.at}${d.url ? ' (' + d.url + ')' : ''}`).join('\n');
+      if (confirm(`Este vídeo ya se publicó:\n${list}\n\n¿Publicarlo otra vez de todos modos?`)) {
+        const again = await api(`/api/clips/${cur.id}/publish`, { method: 'POST', body: { platforms: r.duplicates.map((d) => d.platform), privacy: $('#pubPrivacy').value, force: true } });
+        r = { started: [...r.started, ...again.started], errors: [...r.errors.filter((e) => !r.duplicates.some((d) => e.startsWith(d.platform + ':'))), ...again.errors] };
+      } else r.errors = r.errors.filter((e) => !r.duplicates.some((d) => e.startsWith(d.platform + ':')));
+    }
     toast(r.started.length ? 'Subiendo a ' + r.started.join(', ') : 'No se inició ninguna subida'); if (r.errors?.length) setTimeout(() => toast(r.errors.join(' · '), 6000), 1500); refresh();
   } catch (e) { toast('Error: ' + e.message); }
 };
@@ -359,6 +398,7 @@ async function loadSettings() {
   const s = storage || {};
   $('#storage').innerHTML = storeRow('Carpeta principal', s.root, 'root', s.root_pending ? `Cambiará a ${s.root_pending} al reiniciar OBS` : 'Búfer y proyectos') +
     storeRow('Vídeos exportados', s.exports, 'exports', 'Vídeos con el título de la IA') +
+    storeRow('Másteres', s.masters, 'masters', s.masters?.exists ? 'Copia de alta calidad de cada clip' : 'Se crea con el primer clip') +
     storeRow('Originales (búfer)', s.raw, null, 'Dentro de la carpeta principal') + storeRow('Proyectos', s.projects, null, 'Miniaturas, subtítulos y registros');
   const st = await api('/api/settings'), a = st.app || {};
   $('#defCat').value = st.defaults?.category || 'gaming'; $('#defLang').value = st.defaults?.lang || 'auto'; $('#defFmt').value = st.defaults?.formats || '9x16';
@@ -367,6 +407,8 @@ async function loadSettings() {
   $('#fbId').value = a.meta?.app_id || ''; $('#fbSecret').value = a.meta?.app_secret || ''; $('#fbVer').value = a.meta?.graph_version || '';
   const acc = await api('/api/accounts');
   $('#ytRedir').textContent = 'URI de redirección: ' + acc.youtube.redirect; $('#ttRedir').textContent = 'URI de redirección (Desktop): ' + acc.tiktok.redirect; $('#fbRedir').textContent = 'URI de redirección OAuth: ' + acc.meta.redirect;
+  $('#keepMasters').checked = s.keep_masters !== false;
+  setSeg('modeSeg', st.defaults?.work_mode || 'manual'); modeHint(); loadUsage(); loadProfiles();
   $('#info').textContent = `Panel ${status.version}\nMotor: ${status.engine}\nApps incluidas en el producto: ${st.builtin_apps ? 'sí' : 'no'}`;
 }
 window.pickStorage = async (key) => {
@@ -385,3 +427,216 @@ $('#btnExports').onclick = async () => { await refreshStorage(); if (storage?.ex
 // ---------- inicio ----------
 $('#search').oninput = renderGrid; $('#filter').onchange = renderGrid;
 route(); refresh(); refreshStorage(); setInterval(refresh, 3000); setInterval(refreshStorage, 30000);
+
+
+// ---------- v0.4: arrastrar, copiar, biblioteca, edición, exportación, espacio y publicación automática ----------
+let prevAt = '', expSig = '', subs = [], profiles = [];
+const GB = (b) => (b / 1073741824).toFixed(b > 1073741824 * 10 ? 0 : 1) + ' GB';
+const MB = (b) => b >= 1073741824 ? GB(b) : Math.round(b / 1048576) + ' MB';
+
+async function quickAction(id, a) {
+  const c = clips.find((x) => x.id === id); if (!c) return;
+  const fmt = c.main_fmt || '9x16';
+  try {
+    if (a === 'play' || a === 'folder') { const r = await api(`/api/clips/${id}/open?fmt=${fmt}${a === 'play' ? '&play=1' : ''}`, { method: 'POST' }); toast((a === 'play' ? 'Abriendo ' : 'Carpeta abierta: ') + baseName(r.path)); }
+    else if (a === 'copy') { const r = await api(`/api/clips/${id}/copy?fmt=${fmt}`, { method: 'POST' }); toast('Vídeo copiado: pégalo con Ctrl+V en una carpeta, el escritorio o la web (' + baseName(r.path) + ')', 5000); }
+    else if (a === 'drag') { await api(`/api/clips/${id}/dragtile?fmt=${fmt}`, { method: 'POST' }); toast('Arrastra el vídeo desde la ventanita que acaba de abrirse', 5000); }
+    else if (a === 'export') { openEditor(id); $('[data-tab=export]').click(); }
+  } catch (e) { toast(e.message, 6000); refresh(); }
+}
+$('#edCopy').onclick = () => quickAction(cur.id, 'copy');
+$('#edDrag').onclick = () => quickAction(cur.id, 'drag');
+$('#btnView').onclick = () => { listView = !listView; $('#btnView').textContent = listView ? '☰' : '▦'; $('#grid')._last = ''; renderGrid(); };
+$('#filter').addEventListener('change', () => { trash = null; $('#grid')._last = ''; renderGrid(); });
+
+async function renderTrash(q) {
+  if (!trash) { trash = []; try { trash = await api('/api/trash'); } catch (e) { } }
+  const list = trash.filter((c) => !q || (c.title || '').toLowerCase().includes(q));
+  $('#clipCount').textContent = `${trash.length} en la papelera · los vídeos se conservan hasta que los restaures o los borres tú desde la carpeta`;
+  $('#empty').classList.add('hidden');
+  const html = list.map((c) => `<div class="clip trashed"><div class="thumb"><img loading="lazy" src="/trash-media/${encodeURIComponent(c.folder)}/thumb.jpg" onerror="this.style.display='none'">
+    <span class="badge b-score">★ ${Math.round(c.score || 0)}</span><span class="badge b-dur">${fmtDur(c.duration_final)}</span></div>
+    <div class="info"><div class="t">${esc(c.title || 'Clip')}</div><div class="m"><span>${esc((c.created || '').slice(5, 16))}</span></div>
+    <div class="qa"><button data-f="${esc(c.folder)}" class="restore">↺ Restaurar</button></div></div></div>`).join('') || '<p class="muted">La papelera está vacía.</p>';
+  const g = $('#grid'); g.innerHTML = html; g._last = '';
+  $$('#grid .restore').forEach((b) => (b.onclick = async () => {
+    try { const r = await api(`/api/trash/${encodeURIComponent(b.dataset.f)}/restore`, { method: 'POST' }); toast(r.ok ? 'Clip restaurado' : r.errors.join(' · ')); trash = null; await refresh(); renderGrid(); }
+    catch (e) { toast(e.message, 6000); }
+  }));
+}
+
+// edición: encuadre manual, volumen, subtítulos
+$('#layoutSeg').addEventListener('click', () => $('#manualBox').classList.toggle('hidden', getSeg('layoutSeg') !== 'manual'));
+$('#gainDb').oninput = () => ($('#gainTxt').textContent = ($('#gainDb').value > 0 ? '+' : '') + $('#gainDb').value + ' dB');
+function collectEdit(a, b) {
+  const edit = { layout: getSeg('layoutSeg'), caption_style: getSeg('capSeg'), transition_style: getSeg('trSeg'), progress_bar: $('#fxBar').checked, start: a, end: b, hook_text: $('#txHook').value.trim(),
+    crop_x: +$('#cropX').value, crop_y: +$('#cropY').value, crop_zoom: +$('#cropZ').value, gain_db: +$('#gainDb').value };
+  for (const [el, k] of Object.entries(fxMap)) edit[k] = $('#' + el).checked;
+  const lines = collectSubs(); edit.caption_lines = lines.edited ? lines.lines : [];
+  return edit;
+}
+async function loadSubs(c) {
+  subs = []; $('#subsList').innerHTML = '<p class="muted">Cargando…</p>';
+  const saved = (c.edit || {}).caption_lines || [];
+  if (saved.length) { subs = saved.map((x) => ({ ...x, orig: null })); return drawSubs(true); }
+  let words = [];
+  try { const r = await fetch(`/media/${encodeURIComponent(c.folder)}/words.json`); if (r.ok) words = await r.json(); } catch (e) { }
+  if (!Array.isArray(words)) words = words.words || [];
+  const a = +(c.moment || {}).start || 0, b = +(c.moment || {}).end || 1e9;
+  let line = null;
+  for (const w of words) {
+    const ws = +(w.start ?? w.s ?? 0), we = +(w.end ?? w.e ?? ws), t = String(w.text ?? w.w ?? w.word ?? '').trim();
+    if (!t || we < a || ws > b) continue;
+    if (!line || line.n >= 5 || ws - line.end > 0.7) { line = { start: ws, end: we, text: t, n: 1 }; subs.push(line); }
+    else { line.end = we; line.text += ' ' + t; line.n++; }
+  }
+  subs.forEach((x) => (x.orig = x.text)); drawSubs(false);
+}
+function drawSubs(edited) {
+  $('#subsList').innerHTML = subs.length ? subs.map((x, i) => `<div class="sub"><span class="muted small">${x.start.toFixed(1)}–${x.end.toFixed(1)} s</span><input data-i="${i}" value="${esc(x.text)}"></div>`).join('')
+    : '<p class="muted">Este clip no tiene voz transcrita, así que no hay subtítulos que editar.</p>';
+  $('#subsList').dataset.edited = edited ? '1' : '';
+  $$('#subsList input').forEach((el) => (el.oninput = () => { subs[+el.dataset.i].text = el.value; $('#subsList').dataset.edited = '1'; }));
+}
+function collectSubs() {
+  const edited = $('#subsList').dataset.edited === '1' && subs.some((x) => x.orig === null || x.text !== x.orig);
+  return { edited, lines: subs.map((x) => ({ start: +x.start.toFixed(2), end: +x.end.toFixed(2), text: x.text.trim() })).filter((x) => x.text) };
+}
+$('#subsReset').onclick = async () => { if (!cur) return; cur.edit = { ...(cur.edit || {}), caption_lines: [] }; await loadSubs(cur); toast('Se usará la transcripción automática'); };
+
+$('#edPreview').onclick = async () => {
+  const a = +$('#cutStart').value, b = +$('#cutEnd').value;
+  if (!(b - a >= 3)) return toast('El corte debe durar al menos 3 segundos');
+  try { await api(`/api/clips/${cur.id}/preview`, { method: 'POST', body: { edit: collectEdit(a, b) } }); $('#edPreview').disabled = true; toast('Generando la vista previa rápida…', 5000);
+    setTimeout(() => ($('#edPreview').disabled = false), 90000); } catch (e) { toast(e.message, 6000); }
+};
+$('#prevBack').onclick = () => { $('#edVideo').dataset.url = ''; $('#edPrev').classList.add('hidden'); loadVideo(); };
+
+// exportación por perfil
+async function loadProfilesData() { try { profiles = (await api('/api/profiles')).profiles; } catch (e) { } return profiles; }
+async function renderExport() {
+  if (!cur) return; if (!profiles.length) await loadProfilesData();
+  const dur = cur.duration_final || cur.duration || 0;
+  $('#expProfiles').innerHTML = profiles.map((p) => {
+    const over = p.max_seconds && dur > p.max_seconds;
+    return `<div class="xp"><div><b>${esc(p.name)}</b><small class="muted">${p.width}×${p.height} · ${p.fps} fps · ${p.video_kbps ? p.video_kbps / 1000 + ' Mbps' : 'calidad ' + (p.quality || 20)}${p.folder ? ' · ' + esc(p.folder) : ''}</small>
+      ${over ? `<small style="color:var(--warn)">Dura ${Math.round(dur)} s; ${esc(p.name)} admite hasta ${p.max_seconds} s</small>` : ''}</div><button class="btn" data-p="${esc(p.id)}">Exportar</button></div>`;
+  }).join('');
+  $$('#expProfiles button').forEach((b) => (b.onclick = async () => {
+    try { const r = await api(`/api/clips/${cur.id}/export`, { method: 'POST', body: { profile: b.dataset.p, format: curFmt } }); toast('Exportando…' + (r.warnings?.length ? ' ' + r.warnings.join(' ') : ''), 5000); refresh(); }
+    catch (e) { toast(e.message, 6000); }
+  }));
+  const ex = cur.exports || [];
+  $('#expList').innerHTML = ex.map((e) => `<div class="xp"><div><b>${esc(e.profile_name || e.profile)}</b>${e.stale ? ' <span class="pill warn">anterior a la última edición</span>' : ''}
+      <small class="muted">${esc(baseName(e.path))} · ${e.width}×${e.height} · ${Math.round(e.fps || 0)} fps · ${MB(e.bytes || 0)} · ${esc(e.at || '')}</small></div>
+      <span class="xa"><button class="btn ghost" data-a="play" data-p="${esc(e.profile)}" title="Reproducir">▶</button><button class="btn ghost" data-a="folder" data-p="${esc(e.profile)}" title="Abrir ubicación">📁</button>
+      <button class="btn ghost" data-a="copy" data-p="${esc(e.profile)}" title="Copiar">⧉</button><button class="btn ghost" data-a="drag" data-p="${esc(e.profile)}" title="Arrastrar">✥</button></span></div>`).join('')
+    || '<p class="muted small">Todavía no hay exportaciones con perfil. El vídeo principal ya está guardado con el perfil Original.</p>';
+  $$('#expList button').forEach((b) => (b.onclick = async () => {
+    try { await api(`/api/clips/${cur.id}/export-open`, { method: 'POST', body: { profile: b.dataset.p, action: b.dataset.a } });
+      toast(b.dataset.a === 'copy' ? 'Vídeo copiado: pégalo con Ctrl+V' : b.dataset.a === 'drag' ? 'Arrastra el vídeo desde la ventanita' : 'Abierto'); } catch (e) { toast(e.message, 6000); }
+  }));
+}
+
+// modo de trabajo
+const MODE_HINT = { auto: 'La IA crea los clips y, si activas la publicación automática, los pone en cola para tus redes (con límites y sin duplicados).',
+  manual: 'La IA crea los clips; tú decides qué publicar y cuándo.', export: 'Solo se crean y exportan vídeos. Se ocultan las opciones de publicación.' };
+function modeHint() { $('#modeHint').textContent = MODE_HINT[getSeg('modeSeg')] || ''; }
+function applyMode(m) {
+  document.body.classList.toggle('mode-export', m === 'export');
+  document.body.classList.toggle('mode-auto', m === 'auto');
+}
+$('#modeSeg').addEventListener('click', async () => { modeHint(); const m = getSeg('modeSeg'); applyMode(m);
+  try { await api('/api/settings', { method: 'POST', body: { defaults: { work_mode: m } } }); toast('Modo guardado'); } catch (e) { toast(e.message); } });
+
+// espacio y másteres
+async function loadUsage() {
+  let u; try { u = await api('/api/storage/usage'); } catch (e) { return; }
+  const row = (n, x, note) => `<div class="u"><b>${n}</b><span>${MB(x.unique_bytes)}${x.bytes !== x.unique_bytes ? ` <small class="muted">(${MB(x.bytes - x.unique_bytes)} compartidos con el máster)</small>` : ''}</span><small class="muted">${x.files} archivos${note ? ' · ' + note : ''}</small></div>`;
+  $('#usage').innerHTML = row('Másteres', u.masters, '') + row('Vídeos exportados', u.exports, '') + row('Grabaciones del búfer', u.raw, 'se conservan siempre') +
+    row('Proyectos', u.projects, 'miniaturas, subtítulos, registros') + row('Papelera', u.trash, '') + (u.raw_trash.files ? row('Grabaciones apartadas', u.raw_trash, 'raw\\_papelera') : '') +
+    `<div class="u tot"><b>Total</b><span>${MB(u.total_bytes)}</span><small class="muted">${u.exports.free_mb >= 0 ? (u.exports.free_mb / 1024).toFixed(1) + ' GB libres en el disco de exportación' : ''}</small></div>`;
+}
+$('#keepMasters').onchange = async () => { try { await api('/api/storage', { method: 'POST', body: { keep_masters: $('#keepMasters').checked } }); toast($('#keepMasters').checked ? 'Se guardará un máster de cada clip' : 'Los próximos clips no guardarán máster'); } catch (e) { toast(e.message); } };
+$('#mastersDry').onclick = async () => {
+  const days = prompt('Calcular la limpieza de másteres de clips con más de cuántos días (0 = todos):', '30'); if (days === null) return;
+  const body = { mode: +days > 0 ? 'older' : 'all', days: +days, dry_run: true };
+  const r = await api('/api/masters/clean', { method: 'POST', body });
+  const n = r.masters.length;
+  $('#cleanOut').innerHTML = `<div class="alert">${n} másteres · se liberarían <b>${MB(r.freed_bytes)}</b>${r.shared_bytes ? ` · ${MB(r.shared_bytes)} son el mismo archivo que el vídeo exportado y no liberan espacio` : ''}${r.skipped.length ? ` · ${r.skipped.length} se conservan porque son la única copia` : ''}
+    ${n ? `<br><button class="btn danger" id="mastersGo">Eliminar estos ${n} másteres</button>` : ''}</div>`;
+  const g = $('#mastersGo'); if (g) g.onclick = async () => {
+    if (!confirm(`¿Eliminar ${n} másteres? Los vídeos exportados no se tocan, pero ya no podrás re-exportar esos clips con la calidad del máster.`)) return;
+    const d = await api('/api/masters/clean', { method: 'POST', body: { ...body, dry_run: false } }); toast(`Másteres eliminados: ${d.masters.length} · liberado ${MB(d.freed_bytes)}`, 6000); $('#cleanOut').innerHTML = ''; loadUsage();
+  };
+};
+$('#rawReport').onclick = async () => {
+  const r = await api('/api/storage/raw');
+  const unused = r.files.filter((f) => !f.clips.length && !f.in_use);
+  $('#cleanOut').innerHTML = `<div class="alert">${r.files.length} grabaciones en el búfer · ${unused.length} sin ningún clip (${MB(r.unused_bytes)}).<br><span class="small">${esc(r.note)}</span>
+    <div class="rawl">${r.files.map((f) => `<label><input type="checkbox" value="${esc(f.name)}" ${f.clips.length || f.in_use ? 'disabled' : ''}> ${esc(f.name)} · ${MB(f.bytes)} · ${f.clips.length ? f.clips.length + ' clips la usan' : f.in_use ? 'grabándose' : 'sin clips'}</label>`).join('')}</div>
+    ${unused.length ? '<button class="btn" id="rawMove">Mover las marcadas a la papelera de grabaciones</button>' : ''}</div>`;
+  const m = $('#rawMove'); if (m) m.onclick = async () => {
+    const names = $$('.rawl input:checked').map((x) => x.value); if (!names.length) return toast('Marca alguna grabación');
+    if (!confirm(`Mover ${names.length} grabaciones a raw\\_papelera? No se borran: puedes devolverlas.`)) return;
+    const d = await api('/api/storage/raw/trash', { method: 'POST', body: { names } }); toast(`Movidas: ${d.moved.length}${d.errors.length ? ' · ' + d.errors.join(' · ') : ''}`, 6000); $('#cleanOut').innerHTML = ''; loadUsage();
+  };
+};
+
+// perfiles
+async function loadProfiles() { await loadProfilesData(); renderProfiles(); }
+function renderProfiles() {
+  $('#profiles').innerHTML = profiles.map((p, i) => `<div class="prof" data-i="${i}"><input data-k="name" value="${esc(p.name)}" title="Nombre">
+    <input data-k="width" type="number" value="${p.width}" title="Ancho"><input data-k="height" type="number" value="${p.height}" title="Alto">
+    <input data-k="fps" type="number" value="${p.fps}" title="Fotogramas por segundo"><input data-k="video_kbps" type="number" value="${p.video_kbps || 0}" title="Kbps de vídeo (0 = calidad constante)">
+    <input data-k="audio_kbps" type="number" value="${p.audio_kbps || 192}" title="Kbps de audio"><input data-k="folder" value="${esc(p.folder || '')}" placeholder="Carpeta (vacío = exportados)" title="Carpeta de este perfil">
+    <button class="btn ghost" data-del="${i}" title="Quitar">✕</button></div>`).join('') + '<p class="hint">Nombre · ancho × alto · fps · kbps de vídeo (0 = calidad constante) · kbps de audio · carpeta</p>';
+  $$('#profiles [data-del]').forEach((b) => (b.onclick = () => { readProfiles(); profiles.splice(+b.dataset.del, 1); renderProfiles(); }));
+}
+function readProfiles() {
+  $$('#profiles .prof').forEach((row) => { const p = profiles[+row.dataset.i]; if (!p) return;
+    row.querySelectorAll('input').forEach((el) => { p[el.dataset.k] = el.type === 'number' ? +el.value : el.value; }); });
+}
+$('#profAdd').onclick = () => { readProfiles(); profiles.push({ id: 'perfil-' + Date.now().toString(36), name: 'Nuevo perfil', width: 1080, height: 1920, fps: 30, video_kbps: 8000, audio_kbps: 192, folder: '' }); renderProfiles(); };
+$('#profSave').onclick = async () => { try { readProfiles(); const r = await api('/api/profiles', { method: 'POST', body: { profiles } }); profiles = r.profiles; renderProfiles(); toast('Perfiles guardados'); } catch (e) { toast(e.message, 6000); } };
+$('#profReset').onclick = async () => { if (!confirm('¿Restaurar los perfiles de fábrica? Se pierden los cambios.')) return; const r = await api('/api/profiles', { method: 'POST', body: { reset: true } }); profiles = r.profiles; renderProfiles(); toast('Perfiles de fábrica restaurados'); };
+
+// cola de publicación desde el editor
+$('#pubQueue').onclick = async () => {
+  const platforms = $$('#pubTargets input[type=checkbox]:checked').map((x) => x.value);
+  if (!platforms.length) return toast('Marca al menos una red');
+  try { await api(`/api/clips/${cur.id}/meta`, { method: 'POST', body: { platform_texts: collectPlatformTexts() } });
+    const r = await api('/api/autopublish/queue', { method: 'POST', body: { clip_id: cur.id, platforms, confirmed: true } });
+    toast(`En la cola: ${r.added.map((x) => PLAT[x.platform]?.n).join(', ') || 'nada'}${r.errors.length ? ' · ' + r.errors.join(' · ') : ''}`, 6000); } catch (e) { toast(e.message, 6000); }
+};
+
+// publicación automática
+const QST = { pendiente: 'En espera', simulado: 'Simulado', enviado: 'Enviado', bloqueado: 'Bloqueado' };
+async function loadAutoPub() {
+  let d; try { d = await api('/api/autopublish'); } catch (e) { return; }
+  const s = d.settings, el = $('#autoPub');
+  const plat = Object.entries(d.policies).map(([k, pol]) => { const pc = s.platforms[k] || {}, u = d.usage[k] || {};
+    return `<div class="ap"><label class="tg"><input type="checkbox" data-ap="${k}" data-f="enabled" ${pc.enabled ? 'checked' : ''}><span></span><div><b>${esc(pol.name)}</b><small>${esc(pol.note)}</small></div></label>
+      <div class="row"><label>Máx. en 24 h<input type="number" min="0" max="${pol.cap_24h}" data-ap="${k}" data-f="daily_limit" value="${pc.daily_limit}"></label>
+      <label>Espera mínima (min)<input type="number" min="${pol.min_gap_min}" data-ap="${k}" data-f="min_gap_min" value="${pc.min_gap_min}"></label>
+      <span class="muted small">Tope oficial ${pol.cap_24h}/24 h · hoy: ${u.published_24h} publicadas${u.simulated_24h ? `, ${u.simulated_24h} simuladas` : ''}</span></div></div>`; }).join('');
+  const q = d.queue.slice().reverse().map((it) => `<div class="qrow"><span class="dot" style="background:${PLAT[it.platform]?.c};color:#fff">${PLAT[it.platform]?.ic}</span>
+    <div><b>${esc(it.title)}</b><div class="muted small">${esc(PLAT[it.platform]?.n)} · ${esc(it.origin === 'auto' ? 'automático' : 'desde el panel')} · ${esc(it.added)}${it.reason ? ' · ' + esc(it.reason) : ''}${it.dup_url ? ` · <a href="${esc(it.dup_url)}" target="_blank">ver publicación</a>` : ''}</div></div>
+    <span class="qs ${esc(it.status)}">${esc(QST[it.status] || it.status)}</span>
+    <span>${it.status === 'pendiente' && !it.confirmed && !d.policies[it.platform]?.auto_allowed ? `<button class="btn ghost" data-q="${esc(it.id)}" data-a="confirm">Confirmar</button>` : ''}
+    ${it.status === 'bloqueado' || it.status === 'simulado' ? `<button class="btn ghost" data-q="${esc(it.id)}" data-a="retry">Reintentar</button>` : ''}<button class="btn ghost" data-q="${esc(it.id)}" data-a="remove">✕</button></span></div>`).join('');
+  const html = `<h3>Publicación automática <span class="pill">${s.enabled ? (s.dry_run ? 'simulación' : 'activa') : 'apagada'}</span></h3>
+    <p class="muted">Solo usa las APIs oficiales de cada red. Respeta sus límites, deja una espera entre publicaciones y nunca publica dos veces el mismo vídeo en la misma red. Los clips que ya existían no se publican solos: solo los nuevos.</p>
+    <div class="toggles two"><label class="tg"><input type="checkbox" id="apOn" ${s.enabled ? 'checked' : ''}><span></span><div><b>Activar</b><small>Pone en cola los clips nuevos que superen la puntuación</small></div></label>
+      <label class="tg"><input type="checkbox" id="apSim" ${s.dry_run ? 'checked' : ''}><span></span><div><b>Modo simulación</b><small>Comprueba límites y duplicados sin subir nada</small></div></label></div>
+    <label>Puntuación mínima <input type="number" id="apMin" min="0" max="100" value="${s.min_score}"></label>
+    ${plat}<button class="btn primary" id="apSave">Guardar</button>
+    <h4>Cola</h4>${q || '<p class="muted small">La cola está vacía.</p>'}`;
+  if (el._last === html) return; el._last = html; el.innerHTML = html;
+  $('#apSave').onclick = async () => {
+    const platforms = {}; $$('[data-ap]').forEach((x) => { (platforms[x.dataset.ap] ||= {})[x.dataset.f] = x.type === 'checkbox' ? x.checked : +x.value; });
+    if ($('#apOn').checked && !$('#apSim').checked && !confirm('La publicación automática subirá vídeos a tus redes sin preguntarte cada vez (salvo TikTok, que siempre pide confirmación). ¿Activarla?')) return;
+    try { await api('/api/autopublish', { method: 'POST', body: { enabled: $('#apOn').checked, dry_run: $('#apSim').checked, min_score: +$('#apMin').value, platforms } }); toast('Publicación automática guardada'); el._last = ''; loadAutoPub(); } catch (e) { toast(e.message); }
+  };
+  $$('#autoPub [data-q]').forEach((b) => (b.onclick = async () => { await api(`/api/autopublish/queue/${b.dataset.q}/${b.dataset.a}`, { method: 'POST' }); el._last = ''; loadAutoPub(); }));
+}

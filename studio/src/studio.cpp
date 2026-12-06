@@ -1478,6 +1478,14 @@ int studio_main(int argc, char **argv)
 		}
 		serve_file(g_clips_root / "clips" / fs::u8path(folder) / fs::u8path(file), res);
 	});
+	srv.Get(R"(/trash-media/([^/]+)/([^/]+))", [](const httplib::Request &req, httplib::Response &res) {
+		std::string folder = req.matches[1], file = req.matches[2];
+		if (!safe_name(folder) || !safe_name(file)) {
+			res.status = 400;
+			return;
+		}
+		serve_file(g_clips_root / "clips" / "_papelera" / fs::u8path(folder) / fs::u8path(file), res);
+	});
 	srv.Get(R"(/source/([A-Za-z0-9\-]+))", [](const httplib::Request &req, httplib::Response &res) {
 		fs::path d = clip_dir_for(req.matches[1]);
 		json m = d.empty() ? json() : read_meta(d);

@@ -11,7 +11,7 @@
   <div class="brand"><img class="logo" src="/web/logo.svg" alt=""><div class="bt"><b>AI Viral Clips</b><small>para OBS</small></div></div>
   <nav>
     <a href="#inicio" data-view="inicio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg></i><span>Inicio</span></a>
-    <a href="#clips" data-view="clips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h4l-3 4M10 7l3-4h4l-3 4"/><path d="M10.5 11v5l4-2.5z"/></svg></i><span>Mis clips</span></a>
+    <a href="#clips" data-view="clips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h4l-3 4M10 7l3-4h4l-3 4"/><path d="M10.5 11v5l4-2.5z"/></svg></i><span>Vídeos terminados</span></a>
     <a href="#actividad" data-view="actividad"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></i><span>Actividad de IA</span><em id="navJobs"></em></a>
     <a href="#publicaciones" data-view="publicaciones"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14"/><path d="M21 3l-7 18-4-7-7-4z"/></svg></i><span>Publicaciones</span></a>
     <a href="#cuentas" data-view="cuentas"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.8-.3 5 1.4 5.5 4.4"/></svg></i><span>Cuentas</span></a>
@@ -40,15 +40,17 @@
   <!-- MIS CLIPS -->
   <section id="v-clips" class="view">
     <header class="top">
-      <div><h1>Mis clips</h1><p class="muted" id="clipCount">Cargando…</p></div>
+      <div><h1>Vídeos terminados</h1><p class="muted" id="clipCount">Cargando…</p></div>
       <div class="top-actions">
         <input id="search" type="search" placeholder="Buscar…">
         <select id="filter">
           <option value="all">Todos</option><option value="listo">Listos</option><option value="procesando">Procesando</option>
           <option value="pub">Publicados</option><option value="nopub">Sin publicar</option><option value="missing">Archivo no encontrado</option>
+          <option value="dup">Duplicados y versiones</option><option value="trash">Papelera</option>
           <option value="t:risas">Risas</option><option value="t:pelea">Peleas / escándalos</option><option value="t:consejo">Consejos / frases</option>
           <option value="t:baile">Baile / música</option><option value="t:epico">Épicos</option>
         </select>
+        <button class="btn" id="btnView" title="Cuadrícula / lista">▦</button>
         <button class="btn" id="btnExports" title="Abrir la carpeta de vídeos exportados">📁</button>
         <button class="btn primary" onclick="importVideo()">＋ Importar</button>
       </div>
@@ -57,6 +59,7 @@
     <div id="grid" class="grid"></div>
     <div id="empty" class="empty hidden">
       <div class="big">🎬</div><h2>Aún no hay clips</h2>
+      <p class="hint">Arrastra cualquier tarjeta a una carpeta, al escritorio o a la web de una red social para llevarte el vídeo.</p>
       <p>La IA revisa tu directo cada 4,5 minutos y guarda aquí los mejores momentos. También puedes pulsar <b>Guardar clip ahora</b> en OBS o importar una grabación.</p>
     </div>
   </section>
@@ -70,6 +73,8 @@
   <!-- PUBLICACIONES -->
   <section id="v-publicaciones" class="view">
     <header class="top"><div><h1>Publicaciones</h1><p class="muted">Estado de cada vídeo enviado a tus redes</p></div></header>
+    <div class="card" id="autoPub"></div>
+    <h3 class="sec">Historial</h3>
     <div id="pubList" class="list"></div>
   </section>
 
@@ -86,6 +91,25 @@
       <h3>Dónde se guardan los vídeos</h3>
       <p class="muted">Los vídeos terminados se guardan con el título que pone la IA, junto a una ficha <code>.json</code> y <code>.txt</code> con su título y descripción.</p>
       <div id="storage"></div>
+    </div>
+    <div class="card">
+      <h3>Espacio ocupado</h3>
+      <p class="muted">Cada clip guarda un <b>máster</b> de alta calidad. El vídeo exportado con el perfil Original es un enlace a ese máster, así que no ocupa el doble.</p>
+      <label class="tg"><input type="checkbox" id="keepMasters"><span></span><div><b>Guardar máster de cada clip</b><small>Permite re-exportar con otros perfiles sin perder calidad</small></div></label>
+      <div id="usage" class="usage"></div>
+      <div class="row"><button class="btn" id="mastersDry">Calcular limpieza de másteres…</button><button class="btn" id="rawReport">Revisar grabaciones del búfer…</button></div>
+      <div id="cleanOut"></div>
+    </div>
+    <div class="card form">
+      <h3>Modo de trabajo</h3>
+      <div class="seg" id="modeSeg"><button data-v="auto">Automático</button><button data-v="manual">Manual</button><button data-v="export">Solo exportar</button></div>
+      <p class="hint" id="modeHint"></p>
+    </div>
+    <div class="card form">
+      <h3>Perfiles de exportación</h3>
+      <p class="muted">Resolución, fotogramas, calidad y carpeta de cada destino. Se exporta desde el máster, sin volver a procesar el clip.</p>
+      <div id="profiles"></div>
+      <div class="row"><button class="btn" id="profAdd">＋ Nuevo perfil</button><button class="btn primary" id="profSave">Guardar perfiles</button><button class="btn ghost" id="profReset">Restaurar los de fábrica</button></div>
     </div>
     <div class="card form">
       <h3>Producción por defecto (importar)</h3>
@@ -125,11 +149,14 @@
     <div class="ed-actions">
       <button class="btn" id="edOpen" title="Abrir la carpeta y seleccionar el vídeo">📁 <span>Abrir carpeta</span></button>
       <button class="btn" id="edPlay" title="Abrir el vídeo con el reproductor de Windows">▶ <span>Abrir vídeo</span></button>
+      <button class="btn" id="edCopy" title="Copiar el vídeo: luego pégalo con Ctrl+V en una carpeta o en la web">⧉ <span>Copiar vídeo</span></button>
+      <button class="btn" id="edDrag" title="Abre una ventana pequeña desde la que puedes arrastrar el vídeo a cualquier sitio">✥ <span>Arrastrar</span></button>
       <button class="btn" id="edBig" title="Abrir el editor en una ventana grande">⤢ <span>Ventana grande</span></button>
       <button class="btn danger" id="edDelete" title="Mover a la papelera">🗑</button>
     </div>
   </div>
   <div class="ed-file" id="edFile"></div>
+  <div class="ed-prev hidden" id="edPrev"><b>Vista previa</b> a media resolución, sin guardar <button class="btn ghost small" id="prevBack">Ver el vídeo terminado</button></div>
   <div class="ed-body">
     <div class="ed-left">
       <div class="fmt-tabs" id="fmtTabs"></div>
@@ -142,12 +169,19 @@
     <div class="ed-right">
       <div class="tabs">
         <button data-tab="edit" class="on">Edición</button><button data-tab="cut">Corte</button>
-        <button data-tab="text">Texto</button><button data-tab="publish">Publicar</button>
+        <button data-tab="subs">Subtítulos</button><button data-tab="text">Texto</button><button data-tab="export">Exportar</button><button data-tab="publish">Publicar</button>
       </div>
       <div class="tab on" id="t-edit">
         <h4>Encuadre</h4>
         <div class="seg" id="layoutSeg"><button data-v="auto">Auto</button><button data-v="face">Seguir rostro</button>
-          <button data-v="split">Cámara arriba</button><button data-v="circle">Cámara redonda</button><button data-v="blur">Fondo difuso</button><button data-v="center">Centro</button></div>
+          <button data-v="split">Cámara arriba</button><button data-v="circle">Cámara redonda</button><button data-v="blur">Fondo difuso</button><button data-v="center">Centro</button><button data-v="manual">Manual</button></div>
+        <div class="manual hidden" id="manualBox">
+          <label>Horizontal <input type="range" id="cropX" min="0" max="1" step="0.01"></label>
+          <label>Vertical <input type="range" id="cropY" min="0" max="1" step="0.01"></label>
+          <label>Zoom <input type="range" id="cropZ" min="1" max="2.5" step="0.05"></label>
+        </div>
+        <h4>Audio</h4>
+        <label class="vol">Volumen <input type="range" id="gainDb" min="-12" max="12" step="1"> <b id="gainTxt">0 dB</b></label>
         <p class="hint" id="faceInfo"></p>
         <div class="toggles">
           <label class="tg"><input type="checkbox" id="fxZoom"><span></span><div><b>Zoom de impacto</b><small>En los picos y empuje suave</small></div></label>
@@ -178,6 +212,17 @@
         <div class="row"><label>Inicio (s)<input type="number" step="0.1" id="cutStart"></label><label>Fin (s)<input type="number" step="0.1" id="cutEnd"></label><label>Duración<input id="cutLen" disabled></label></div>
         <div class="row"><button class="btn" id="markIn">⟦ Marcar inicio</button><button class="btn" id="markOut">Marcar fin ⟧</button><button class="btn ghost" id="cutReset">Restablecer</button></div>
       </div>
+      <div class="tab" id="t-subs">
+        <p class="muted">Corrige el texto de cada línea. Los tiempos son del vídeo original. Se aplican al pulsar «Aplicar y volver a producir» o en la vista previa.</p>
+        <div id="subsList" class="subs"></div>
+        <div class="row"><button class="btn ghost" id="subsReset">Volver a la transcripción</button></div>
+      </div>
+      <div class="tab" id="t-export">
+        <p class="muted">Exporta este clip con el perfil de cada red desde su máster. Puedes cambiar los perfiles en Configuración.</p>
+        <div id="expProfiles" class="exp"></div>
+        <h4>Exportaciones de este clip</h4>
+        <div id="expList" class="exp"></div>
+      </div>
       <div class="tab" id="t-text">
         <label>Título<input id="txTitle" maxlength="100"></label>
         <p class="hint" id="txFileHint"></p>
@@ -193,9 +238,10 @@
         <label>Privacidad<select id="pubPrivacy"><option value="public">Público</option><option value="unlisted">No listado (YouTube)</option>
           <option value="friends">Amigos (TikTok)</option><option value="private">Privado</option></select></label>
         <button class="btn primary wide" id="pubGo">Publicar en las redes marcadas</button>
+        <button class="btn wide" id="pubQueue">Añadir a la cola de publicación</button>
         <div id="pubStatus" class="pub-status"></div>
       </div>
-      <div class="apply"><button class="btn primary wide" id="edApply">Aplicar y volver a producir</button></div>
+      <div class="apply"><button class="btn wide" id="edPreview">Vista previa rápida</button><button class="btn primary wide" id="edApply">Aplicar y volver a producir</button></div>
     </div>
   </div>
 </div>
