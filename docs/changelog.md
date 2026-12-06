@@ -1,4 +1,22 @@
 # Registro de cambios
+## 0.4.0 — 2026-12-06 (en laboratorio)
+
+**Puntuación v2.** Siete factores explicables (interés, emoción, audio, intensidad, contexto, narrativa, calidad) medidos frente a la propia sesión; los factores sin datos no cuentan. Se acabaron los 0/100 sin motivo, el aviso de voz es el correcto (sin voz / fallo de transcripción / falta el modelo) y los títulos salen del contenido sin repetirse. «Repuntuar biblioteca» guarda `meta.v1.json` antes de cambiar nada.
+
+**Duplicados.** Captura continua y detección por audio comparten un registro de acontecimientos con hora real y un cerrojo entre procesos. El mismo momento no se produce dos veces; solo se guarda una versión con una diferencia real (petición tuya, duración muy distinta o puntuación claramente mejor). Los duplicados se ocultan en la biblioteca, sin borrarse.
+
+**Arrastrar y copiar.** Las tarjetas se arrastran directamente desde el panel (el Explorador recibe una copia del vídeo). «Copiar vídeo» lo deja en el portapapeles para pegarlo con Ctrl+V. Si el arrastre falla, «Arrastrar» abre una ventanita nativa con el archivo original.
+
+**Másteres y espacio.** Cada clip guarda un máster de alta calidad (`Masters/<id>/`). El vídeo exportado es un enlace duro al máster: no ocupa el doble. Hay carpeta configurable, interruptor para no guardar másteres, uso de disco por carpeta, limpieza de másteres con cálculo previo (y aviso cuando no libera espacio), informe de grabaciones del búfer (solo se mueven a `raw\_papelera` si lo pides; nunca se borran) y papelera de clips con restauración. Si borras un vídeo exportado, se recupera desde su máster.
+
+**Vídeos terminados.** Resolución y fps reales, duración, fecha, estado (Duplicado / Versión), acciones rápidas (reproducir, ubicación, copiar, arrastrar, re-exportar), vista de lista y papelera.
+
+**Editor y exportación.** Encuadre manual (horizontal, vertical, zoom), volumen ±12 dB, subtítulos editables línea a línea, vista previa rápida a media resolución que no cambia el clip, y perfiles de exportación configurables (TikTok, Instagram Reels, Facebook Reels, YouTube Shorts, Personalizado) con resolución, fps, bitrate, audio y carpeta propios, exportados desde el máster. Máster con más calidad (cq/crf 17, audio 320 k). Modo de trabajo: automático / manual / solo exportar.
+
+**Publicación automática (preparada, apagada por defecto).** Cola, registro de publicaciones con huella del contenido, protección contra duplicados (también al publicar a mano: pide confirmación), límites por plataforma que no se pueden superar (YouTube 100/día, Instagram 50/24 h, Facebook Reels 30/24 h y 3–90 s, TikTok con confirmación del creador en cada vídeo), espera mínima entre publicaciones y modo simulación. Los clips que ya existían nunca se publican solos.
+
+Probado en el laboratorio Linux (motor y panel reales con un clip real): producción con máster enlazado, vista previa, exportación TikTok/Facebook/YouTube, restaurar desde máster, papelera, informe y papelera de raw, limpieza (simulada), perfiles, cola en simulación, bloqueo por duplicado, cuenta no conectada, confirmación de TikTok, topes de plataforma; interfaz revisada en Chromium (ancho y acoplado) sin errores de consola. Compilado para Windows (plugin, motor, panel, ventana de arrastre). En el PC: motor y ventana de arrastre instalados en el laboratorio; plugin y panel pendientes (un proceso de OBS los tenía bloqueados).
+
 ## 2026-11-28 — Fase 0
 - Creada la estructura de trabajo y el repositorio local.
 - Respaldo de C:\ProgramData\obs-studio-hook con hashes (lab\backups).

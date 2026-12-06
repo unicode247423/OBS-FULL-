@@ -17,10 +17,13 @@ for f in engine/src/facedetect/*.cpp; do
   x86_64-w64-mingw32-g++ -std=c++17 -O3 -mavx2 -mfma -D_ENABLE_AVX2 -c "$f" -o "build/fd/$(basename "$f" .cpp).o"
 done
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -municode -I engine/src/facedetect -o "$OUT/aivc-engine.exe" \
-  engine/src/main.cpp build/fd/*.o -static -static-libgcc -static-libstdc++ -lbcrypt -lurlmon
+  engine/src/main.cpp build/fd/*.o -static -static-libgcc -static-libstdc++ -lbcrypt -lurlmon -lwinmm
 # Panel del Creador (servidor local + interfaz web)
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -D_WIN32_WINNT=0x0A00 -o "$OUT/aivc-studio.exe" \
   studio/src/studio.cpp studio/src/net.cpp studio/src/publish.cpp -static -static-libgcc -static-libstdc++ \
   -lws2_32 -lwinhttp -lcrypt32 -lbcrypt -lcomdlg32 -lshell32 -lole32 -luuid
+# ventana nativa para arrastrar / copiar vídeos (respaldo del arrastre desde el panel)
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -o "$OUT/aivc-dragtile.exe" tools/dragtile/dragtile.cpp \
+  -static -static-libgcc -static-libstdc++ -lole32 -lshell32 -luuid -lgdi32 -lcomctl32
 rm -rf "$OUT/web" && cp -r studio/web "$OUT/web"
 echo "Listo: $OUT"
