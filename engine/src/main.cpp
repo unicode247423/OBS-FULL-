@@ -571,6 +571,9 @@ struct EditOpts {
 	bool loudnorm = true;        // volumen estándar para redes (-14 LUFS)
 	double start = -1, end = -1; // recorte manual (tiempo del clip original)
 	std::string hook_text;       // vacío = título automático
+	double gain_db = 0;          // volumen final (+/- dB) tras normalizar
+	double crop_x = 0.5, crop_y = 0.5, crop_zoom = 1.0; // encuadre manual (layout «manual»)
+	json caption_lines = json::array(); // subtítulos editados: [{start, end, text}] en tiempo del clip original
 
 	json to_json() const
 	{
@@ -579,7 +582,8 @@ struct EditOpts {
 			{"captions", captions},   {"caption_style", caption_style}, {"trim_silence", trim_silence},
 			{"loudnorm", loudnorm},   {"start", start},       {"end", end},
 			{"hook_text", hook_text},  {"transition_style", transition_style}, {"progress_bar", progress_bar},
-			{"voice_enhance", voice_enhance}, {"enhance_video", enhance_video}, {"intro_punch", intro_punch}};
+			{"voice_enhance", voice_enhance}, {"enhance_video", enhance_video}, {"intro_punch", intro_punch},
+			{"gain_db", gain_db}, {"crop_x", crop_x}, {"crop_y", crop_y}, {"crop_zoom", crop_zoom}, {"caption_lines", caption_lines}};
 	}
 	void from_json(const json &j)
 	{
@@ -603,8 +607,37 @@ struct EditOpts {
 		voice_enhance = j.value("voice_enhance", voice_enhance);
 		enhance_video = j.value("enhance_video", enhance_video);
 		intro_punch = j.value("intro_punch", intro_punch);
+		gain_db = std::clamp(j.value("gain_db", gain_db), -20.0, 12.0);
+		crop_x = std::clamp(j.value("crop_x", crop_x), 0.0, 1.0);
+		crop_y = std::clamp(j.value("crop_y", crop_y), 0.0, 1.0);
+		crop_zoom = std::clamp(j.value("crop_zoom", crop_zoom), 1.0, 4.0);
+		if (j.contains("caption_lines") && j["caption_lines"].is_array())
+			caption_lines = j["caption_lines"];
 	}
 };
+
+// subtítulos editados → palabras con tiempos repartidos dentro de cada línea
+static std::vector<Word> words_from_captions(const json &caps)
+{
+	std::vector<Word> out;
+	for (auto &c : caps) {
+		if (!c.is_object())
+			continue;
+		double a = c.value("start", 0.0), b = c.value("end", 0.0);
+		std::istringstream is(c.value("text", ""));
+		std::vector<std::string> toks;
+		std::string t;
+		while (is >> t)
+			toks.push_back(t);
+		if (toks.empty() || b <= a)
+			continue;
+		double step = (b - a) / toks.size();
+		for (size_t i = 0; i < toks.size(); i++)
+			out.push_back({a + i * step, a + (i + 1) * step, toks[i]});
+	}
+	return out;
+}
+static bool g_preview = false; // vista previa rápida: 540 px de ancho, codificador rápido, sin exportar
 
 // Estilos de subtítulos (fuentes incluidas con licencia libre para uso comercial: OFL / Apache 2.0)
 struct CapStyle {
@@ -1323,6 +1356,10 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		W = H = 1080;
 	else if (fmt == "16x9")
 		W = 1920, H = 1080;
+	if (g_preview) {
+		W /= 2;
+		H /= 2;
+	}
 	const auto &keep = pl.keep;
 	double td = pl.td;
 	std::ostringstream fc;
@@ -1427,6 +1464,17 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 	if (layout == "wide") {
 		fc << "[vc]scale=" << W << ":" << H << ":force_original_aspect_ratio=decrease,pad=" << W << ":" << H
 		   << ":(ow-iw)/2:(oh-ih)/2,setsar=1[vv];";
+	} else if (layout == "manual") { // encuadre elegido a mano: posición y ampliación
+		double ch = sh / ed.crop_zoom, cw = ch * W / H;
+		if (cw > sw) {
+			cw = sw;
+			ch = cw * H / W;
+		}
+		int icw = even(cw), ich = even(ch);
+		int x0 = std::clamp(even(ed.crop_x * sw - icw / 2.0), 0, std::max(0, sw - icw));
+		int y0 = std::clamp(even(ed.crop_y * sh - ich / 2.0), 0, std::max(0, sh - ich));
+		fc << "[vc]crop=" << icw << ":" << ich << ":" << x0 << ":" << y0 << ",scale=" << W << ":" << H << ":flags=lanczos"
+		   << enhance_chain(ed, (double)H / ich) << ",setsar=1[vv];";
 	} else if (layout == "face" || layout == "center") {
 		int cw = std::min(sw, even((double)sh * W / H));
 		int x0 = (sw - cw) / 2;
@@ -1565,6 +1613,10 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		fc << "[" << acur << "]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[an];";
 		acur = "an";
 	}
+	if (std::fabs(ed.gain_db) > 0.05) {
+		fc << "[" << acur << "]volume=" << fx3(ed.gain_db) << "dB,alimiter=limit=0.97[agn];";
+		acur = "agn";
+	}
 	struct Ev {
 		double t;
 		std::string file;
@@ -1618,13 +1670,17 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		fc << "[" << acur << "]anull[aout]";
 	}
 
-	out_name = "clip_" + fmt + ".mp4";
+	out_name = (g_preview ? "preview_" : "clip_") + fmt + ".mp4";
+	std::vector<std::vector<std::string>> encs_preview = {{"-c:v", "h264_nvenc", "-preset", "p1", "-cq", "28"},
+							      {"-c:v", "libx264", "-preset", "ultrafast", "-crf", "28"}};
 	std::vector<std::vector<std::string>> encs = {
-		{"-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-maxrate", "30M",
+		{"-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "17", "-b:v", "0", "-maxrate", "40M",
 		 "-bufsize", "60M", "-spatial-aq", "1", "-aq-strength", "8", "-profile:v", "high"},
 		{"-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "19", "-qp_p", "21"},
 		{"-c:v", "h264_qsv", "-global_quality", "20"},
-		{"-c:v", "libx264", "-preset", "medium", "-crf", "19", "-profile:v", "high"}};
+		{"-c:v", "libx264", "-preset", "medium", "-crf", "17", "-profile:v", "high"}};
+	if (g_preview)
+		encs = encs_preview;
 	{
 		std::ofstream gf(dir / ("filtergraph_" + fmt + ".txt"), std::ios::binary);
 		gf << fc.str();
@@ -1645,7 +1701,7 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 						"-map", "[aout]"};
 		args.insert(args.end(), mid.begin(), mid.end());
 		args.insert(args.end(), enc.begin(), enc.end());
-		std::vector<std::string> tail = {"-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
+		std::vector<std::string> tail = {"-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", g_preview ? "128k" : "320k", "-ar", "48000",
 						 "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
 						 "-movflags", "+faststart", out_name};
 		args.insert(args.end(), tail.begin(), tail.end());
@@ -2072,10 +2128,15 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 	json outputs = json::array(), layouts = json::object();
 	for (auto &fmt : formats) {
 		int W = fmt == "16x9" ? 1920 : 1080, H = fmt == "16x9" ? 1080 : (fmt == "1x1" ? 1080 : 1920);
+		if (g_preview) {
+			W /= 2;
+			H /= 2;
+		}
 		std::string lay = ed.layout == "auto" ? pl.faces.layout : ed.layout;
 		if (fmt != "9x16" && lay == "split")
 			lay = "blur";
-		bool subs = write_ass(dir / ("subs_" + fmt + ".ass"), an.words, pl.keep, W, H, ed, hook, lay, pl.td);
+		std::vector<Word> cap_words = ed.caption_lines.empty() ? an.words : words_from_captions(ed.caption_lines);
+		bool subs = write_ass(dir / ("subs_" + fmt + ".ass"), cap_words, pl.keep, W, H, ed, hook, lay, pl.td);
 		std::string name, used;
 		if (render_format(t, an.input, dir, fmt, pl, ed, subs, an.sw, an.sh, sfx_dir, name, used)) {
 			outputs.push_back(name);
@@ -2226,6 +2287,93 @@ static void trim_source(const Tools &t, const fs::path &dir, json &meta, double 
 
 // Exporta los vídeos finales a la carpeta de exportados con el título de la IA como nombre,
 // junto a su ficha .json/.txt. El proyecto (miniatura, subtítulos, registros) se queda en su carpeta.
+// ---------------------------------------------------------------------------
+// Almacenamiento compartido (%LOCALAPPDATA%\AIViralClips\storage.json): carpeta de másteres y si se guardan
+// ---------------------------------------------------------------------------
+static fs::path engine_data_dir()
+{
+#ifdef _WIN32
+	const wchar_t *la = _wgetenv(L"LOCALAPPDATA");
+	if (la && *la)
+		return fs::path(la) / L"AIViralClips";
+#endif
+	const char *h = std::getenv("HOME");
+	return fs::path(h ? h : "/tmp") / ".aiviralclips";
+}
+static json engine_storage()
+{
+	try {
+		return json::parse(read_file(aivc::storage_file(engine_data_dir())));
+	} catch (...) {
+		return json::object();
+	}
+}
+static fs::path g_masterdir_override;
+static fs::path masters_root(const fs::path &clips_root)
+{
+	if (!g_masterdir_override.empty())
+		return g_masterdir_override;
+	json st = engine_storage();
+	std::string m = st.value("masters", "");
+	return m.empty() ? clips_root / "Masters" : aivc::from_utf8(m);
+}
+static bool keep_masters()
+{
+	return engine_storage().value("keep_masters", true);
+}
+
+// ancho, alto, fps, bytes y duración medidos con ffprobe (no supuestos)
+static json probe_file_info(const Tools &t, const fs::path &f, const fs::path &tmp)
+{
+	json info = {{"bytes", 0}};
+	std::error_code ec;
+	if (!fs::exists(f, ec))
+		return info;
+	info["bytes"] = (long long)fs::file_size(f, ec);
+	fs::path out = tmp / "probe_info.json";
+	if (run(t.ffprobe, {"-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate:format=duration,bit_rate",
+			    "-of", "json", path_utf8(f)},
+		{}, out) == 0) {
+		try {
+			std::string txt = read_file(out);
+			size_t p = txt.find('{');
+			json j = json::parse(p == std::string::npos ? txt : txt.substr(p));
+			auto &st = j["streams"][0];
+			info["width"] = st.value("width", 0);
+			info["height"] = st.value("height", 0);
+			std::string fr = st.value("r_frame_rate", "0/1");
+			double num = std::atof(fr.c_str()), den = fr.find('/') != std::string::npos ? std::atof(fr.c_str() + fr.find('/') + 1) : 1;
+			info["fps"] = den > 0 ? std::round(num / den * 100) / 100 : 0;
+			info["duration"] = std::atof(j["format"].value("duration", "0").c_str());
+			info["kbps"] = std::atof(j["format"].value("bit_rate", "0").c_str()) / 1000.0;
+		} catch (...) {
+		}
+	}
+	fs::remove(out, ec);
+	return info;
+}
+
+// enlace duro (no ocupa espacio extra) o copia si no se puede (otro disco)
+static bool link_or_copy(const fs::path &from, const fs::path &to, bool &linked, std::string &err)
+{
+	std::error_code ec;
+	fs::remove(to, ec);
+	fs::create_hard_link(from, to, ec);
+	if (!ec) {
+		linked = true;
+		return true;
+	}
+	linked = false;
+	fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+	if (ec) {
+		err = ec.message();
+		return false;
+	}
+	return true;
+}
+
+// Tras producir: el render pasa a ser el máster del clip (alta calidad, en su carpeta) y el vídeo exportado
+// con el título de la IA es un enlace a ese máster (perfil «Original»). Sin másteres, se mueve como antes.
 static bool export_outputs(const fs::path &dir, json &meta, const fs::path &exportdir)
 {
 	if (exportdir.empty())
@@ -2236,10 +2384,18 @@ static bool export_outputs(const fs::path &dir, json &meta, const fs::path &expo
 		logln("Exportar: " + meta["export_error"].get<std::string>());
 		return false;
 	}
+	Tools t = find_tools();
 	std::string id = meta.value("id", "");
+	bool masters = keep_masters();
+	fs::path mdir = masters_root(dir.parent_path().parent_path()) / aivc::from_utf8(id);
+	if (masters && !aivc::writable_dir(mdir, err)) {
+		logln("Carpeta de másteres no disponible (" + err + "); se exporta sin máster");
+		masters = false;
+	}
 	std::string base0 = aivc::safe_base(meta.value("title", ""), aivc::fallback_base(meta.value("created", ""), id));
 	std::string base = aivc::unique_base(exportdir, base0, "", id);
-	json old = meta.value("files", json::object()), files = json::object();
+	json old = meta.value("files", json::object()), files = json::object(), mfiles = json::object(), info = json::object();
+	json old_masters = meta.value("masters", json::object());
 	meta["project_dir"] = path_utf8(dir);
 	auto outs = meta.value("outputs", json::array());
 	bool ok = true;
@@ -2252,29 +2408,178 @@ static bool export_outputs(const fs::path &dir, json &meta, const fs::path &expo
 			if (prev != target)
 				aivc::remove_with_sidecars(prev);
 		}
-		if (!aivc::move_file(dir / name, target, err)) {
-			meta["export_error"] = "No se pudo guardar " + path_utf8(target) + ": " + err;
-			logln(meta["export_error"].get<std::string>());
-			ok = false;
-			continue;
+		if (masters) {
+			fs::path mf = mdir / aivc::from_utf8("master_" + fmt + ".mp4");
+			if (!aivc::move_file(dir / name, mf, err)) {
+				meta["export_error"] = "No se pudo guardar el máster " + path_utf8(mf) + ": " + err;
+				logln(meta["export_error"].get<std::string>());
+				ok = false;
+				continue;
+			}
+			mfiles[fmt] = path_utf8(mf);
+			info[fmt] = probe_file_info(t, mf, dir);
+			bool linked = false;
+			if (!link_or_copy(mf, target, linked, err)) {
+				meta["export_error"] = "No se pudo guardar " + path_utf8(target) + ": " + err;
+				logln(meta["export_error"].get<std::string>());
+				ok = false;
+				continue;
+			}
+			info[fmt]["linked_to_master"] = linked;
+		} else {
+			if (!aivc::move_file(dir / name, target, err)) {
+				meta["export_error"] = "No se pudo guardar " + path_utf8(target) + ": " + err;
+				logln(meta["export_error"].get<std::string>());
+				ok = false;
+				continue;
+			}
+			info[fmt] = probe_file_info(t, target, dir);
 		}
 		files[fmt] = path_utf8(target);
+		info[fmt]["profile"] = "original";
 		aivc::write_sidecars(target, meta, fmt);
 	}
 	for (auto &[fmt, v] : old.items()) // formatos que ya no se producen
 		if (!files.contains(fmt))
 			aivc::remove_with_sidecars(aivc::from_utf8(v.get<std::string>()));
+	for (auto &[fmt, v] : old_masters.items())
+		if (!mfiles.contains(fmt)) {
+			std::error_code ec;
+			fs::remove(aivc::from_utf8(v.get<std::string>()), ec);
+		}
 	meta["files"] = files;
+	meta["files_info"] = info;
+	if (masters)
+		meta["masters"] = mfiles;
+	else
+		meta.erase("masters");
 	meta["file_base"] = base;
 	meta["export_dir"] = path_utf8(exportdir);
 	if (ok) {
 		meta.erase("export_error");
-		logln("Exportado como " + base + ".mp4 en " + path_utf8(exportdir));
+		logln("Exportado como " + base + ".mp4 en " + path_utf8(exportdir) + (masters ? " (máster en " + path_utf8(mdir) + ")" : ""));
 	}
 	return ok;
 }
 
-static int rerender_main(const fs::path &dir0)
+// ---------------------------------------------------------------------------
+// Exportar con un perfil (TikTok, Reels, Shorts, personalizado) a partir del máster, sin volver a procesar
+// ---------------------------------------------------------------------------
+static int export_profile_main(const fs::path &dir0, const json &prof, const std::string &fmt_req)
+{
+	fs::path dir = fs::absolute(dir0);
+	json meta;
+	try {
+		meta = json::parse(read_file(dir / "meta.json"));
+	} catch (...) {
+		std::cerr << "meta.json ilegible\n";
+		return 2;
+	}
+	g_log.open(dir / "engine.log", std::ios::app);
+	Tools t = find_tools();
+	std::string fmt = fmt_req.empty() ? (meta.value("formats", json::array()).empty() ? "9x16" : meta["formats"][0].get<std::string>()) : fmt_req;
+	fs::path src;
+	if (meta.contains("masters") && meta["masters"].contains(fmt))
+		src = aivc::from_utf8(meta["masters"][fmt].get<std::string>());
+	if (src.empty() || !fs::exists(src)) { // sin máster: desde el vídeo exportado
+		if (meta.contains("files") && meta["files"].contains(fmt))
+			src = aivc::from_utf8(meta["files"][fmt].get<std::string>());
+	}
+	if (src.empty() || !fs::exists(src)) {
+		logln("Exportar con perfil: no hay máster ni vídeo de " + fmt);
+		std::cout << "sin_fuente\n";
+		return 3;
+	}
+	std::string pid = prof.value("id", "personalizado"), pname = prof.value("name", pid);
+	int W = prof.value("width", 1080), H = prof.value("height", 1920);
+	double fps = prof.value("fps", 30.0);
+	int vk = prof.value("video_kbps", 0), mk = prof.value("max_kbps", 0), ak = prof.value("audio_kbps", 192);
+	int quality = prof.value("quality", 20); // calidad constante si no hay bitrate fijo
+	double max_mb = prof.value("max_mb", 0.0);
+	json srcinfo = probe_file_info(t, src, dir);
+	double dur = srcinfo.value("duration", 0.0);
+	if (max_mb > 0 && dur > 0) { // ajustar el bitrate para no pasar del tamaño máximo
+		int fit = (int)(max_mb * 8192.0 / dur * 0.94) - ak;
+		if (fit > 300 && (vk == 0 || fit < vk))
+			vk = fit;
+	}
+	double sfps = srcinfo.value("fps", 30.0);
+	if (fps > sfps + 0.5)
+		fps = sfps; // no se inventan fotogramas
+	std::string folder = prof.value("folder", "");
+	fs::path outdir = folder.empty() ? aivc::from_utf8(meta.value("export_dir", path_utf8(dir.parent_path().parent_path() / "Exportados"))) : aivc::from_utf8(folder);
+	std::string err;
+	if (!aivc::writable_dir(outdir, err)) {
+		logln("Exportar con perfil: " + err);
+		std::cout << "sin_carpeta\n";
+		return 4;
+	}
+	std::string slug = aivc::safe_base(pid, "perfil");
+	std::string base0 = aivc::safe_base(meta.value("title", ""), aivc::fallback_base(meta.value("created", ""), meta.value("id", "")));
+	std::string suffix = "_" + slug;
+	std::string base = aivc::unique_base(outdir, base0, suffix, meta.value("id", ""));
+	fs::path target = outdir / aivc::from_utf8(base + suffix + ".mp4");
+	// encuadre: misma relación → escalar; distinta → recortar al centro (un reencuadre real exige volver a producir)
+	std::string vf = "scale=" + std::to_string(W) + ":" + std::to_string(H) + ":force_original_aspect_ratio=increase:flags=lanczos,crop=" +
+			 std::to_string(W) + ":" + std::to_string(H) + ",setsar=1,fps=" + fx3(fps) + ",format=yuv420p";
+	std::vector<std::vector<std::string>> encs;
+	if (vk > 0) {
+		std::string b = std::to_string(vk) + "k", m = std::to_string(mk > 0 ? mk : (int)(vk * 1.5)) + "k", buf = std::to_string(vk * 2) + "k";
+		encs = {{"-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-b:v", b, "-maxrate", m, "-bufsize", buf, "-profile:v", "high"},
+			{"-c:v", "h264_amf", "-rc", "vbr_peak", "-b:v", b, "-maxrate", m},
+			{"-c:v", "h264_qsv", "-b:v", b, "-maxrate", m},
+			{"-c:v", "libx264", "-preset", "medium", "-b:v", b, "-maxrate", m, "-bufsize", buf, "-profile:v", "high"}};
+	} else {
+		std::string q = std::to_string(quality);
+		encs = {{"-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", q, "-b:v", "0", "-profile:v", "high"},
+			{"-c:v", "h264_amf", "-rc", "cqp", "-qp_i", q, "-qp_p", std::to_string(quality + 2)},
+			{"-c:v", "h264_qsv", "-global_quality", q},
+			{"-c:v", "libx264", "-preset", "medium", "-crf", q, "-profile:v", "high"}};
+	}
+	int gop = std::max(1, (int)std::lround(fps / 2)); // GOP de medio segundo, como piden YouTube e Instagram
+	bool done = false;
+	for (auto &enc : encs) {
+		std::vector<std::string> args = {"-y", "-hide_banner", "-loglevel", "error", "-i", path_utf8(src), "-vf", vf};
+		args.insert(args.end(), enc.begin(), enc.end());
+		std::vector<std::string> tail = {"-g", std::to_string(gop), "-bf", "2", "-c:a", "aac", "-b:a", std::to_string(ak) + "k", "-ar", "48000",
+						 "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-movflags", "+faststart",
+						 path_utf8(target)};
+		args.insert(args.end(), tail.begin(), tail.end());
+		if (run(t.ffmpeg, args, dir, dir / ("ffmpeg_export_" + slug + ".log")) == 0 && fs::exists(target) && fs::file_size(target) > 1000) {
+			done = true;
+			logln("Exportado con perfil «" + pname + "» (" + enc[1] + "): " + path_utf8(target));
+			break;
+		}
+	}
+	if (!done) {
+		logln("Exportar con perfil «" + pname + "» falló; ver ffmpeg_export_" + slug + ".log");
+		return 5;
+	}
+	json info = probe_file_info(t, target, dir);
+	json exps = meta.value("exports", json::array()), keep = json::array();
+	for (auto &e : exps) { // sustituir la exportación anterior del mismo perfil
+		if (e.value("profile", "") == pid && e.value("format", "") == fmt) {
+			fs::path old = aivc::from_utf8(e.value("path", ""));
+			if (old != target)
+				aivc::remove_with_sidecars(old);
+			continue;
+		}
+		keep.push_back(e);
+	}
+	info["profile"] = pid;
+	info["profile_name"] = pname;
+	info["format"] = fmt;
+	info["path"] = path_utf8(target);
+	info["at"] = now_stamp("%Y-%m-%d %H:%M:%S");
+	keep.push_back(info);
+	meta["exports"] = keep;
+	aivc::write_sidecars(target, meta, fmt);
+	write_meta(dir, meta);
+	std::cout << path_utf8(target) << "\n";
+	return 0;
+}
+
+static int rerender_main(const fs::path &dir0, bool preview = false, const json &edit_override = json())
 {
 	fs::path dir = fs::absolute(dir0);
 	json meta;
@@ -2284,24 +2589,32 @@ static int rerender_main(const fs::path &dir0)
 		std::cerr << "meta.json ilegible en " << path_utf8(dir) << "\n";
 		return 2;
 	}
+	const json original = meta; // la vista previa no cambia la ficha del clip
+	g_preview = preview;
 	g_log.open(dir / "engine.log", std::ios::app);
-	logln(std::string("aivc-engine ") + ENGINE_VERSION + " · re-producción de " + path_utf8(dir));
-	meta["status"] = "procesando";
-	write_meta(dir, meta);
+	logln(std::string("aivc-engine ") + ENGINE_VERSION + (preview ? " · vista previa de " : " · re-producción de ") + path_utf8(dir));
+	if (!preview) {
+		meta["status"] = "procesando";
+		write_meta(dir, meta);
+	}
 	Tools t = find_tools();
 	Analysis an;
 	an.input = utf8_path(meta.value("source_clip", ""));
 	if (!fs::exists(an.input)) {
 		logln("El vídeo original ya no existe: " + path_utf8(an.input));
-		meta["status"] = "error";
-		meta["error"] = "Falta el vídeo original";
-		write_meta(dir, meta);
+		if (!preview) {
+			meta["status"] = "error";
+			meta["error"] = "Falta el vídeo original";
+			write_meta(dir, meta);
+		}
 		return 3;
 	}
 	an.duration = probe_duration(t, an.input, dir, an.sw, an.sh);
 	if (!load_energy(t, an, dir)) {
-		meta["status"] = "error";
-		write_meta(dir, meta);
+		if (!preview) {
+			meta["status"] = "error";
+			write_meta(dir, meta);
+		}
 		return 4;
 	}
 	try {
@@ -2311,21 +2624,39 @@ static int rerender_main(const fs::path &dir0)
 	}
 	EditOpts ed;
 	ed.from_json(meta.value("edit", json::object()));
+	if (edit_override.is_object())
+		ed.from_json(edit_override);
+	if (edit_override.is_object())
+		meta["edit"] = ed.to_json();
 	Moment m;
 	m.start = meta["moment"].value("start", 0.0);
 	m.end = meta["moment"].value("end", an.duration);
 	m.peak = meta["moment"].value("peak", (m.start + m.end) / 2);
 	std::vector<std::string> formats = meta.value("formats", std::vector<std::string>{"9x16"});
+	if (preview && formats.size() > 1)
+		formats.resize(1);
 	auto t0 = std::chrono::steady_clock::now();
 	bool ok = produce_clip(t, an, dir, m, ed, formats, profile_for(meta.value("category", "gaming")), meta);
+	std::error_code ec;
+	fs::remove(dir / "audio16k.wav", ec);
+	fs::remove(dir / "probe.json", ec);
+	if (preview) {
+		json out = original;
+		out["preview"] = {{"file", "preview_" + formats[0] + ".mp4"}, {"at", now_stamp("%Y-%m-%d %H:%M:%S")}, {"ok", ok},
+				  {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()}};
+		write_meta(dir, out);
+		logln(ok ? "Vista previa lista" : "Vista previa falló");
+		std::cout << (ok ? "preview_" + formats[0] + ".mp4" : "error") << "\n";
+		return ok ? 0 : 5;
+	}
 	if (ok) {
 		std::string ed_dir = meta.value("export_dir", "");
 		fs::path xd = ed_dir.empty() ? dir.parent_path().parent_path() / "Exportados" : utf8_path(ed_dir);
 		ok = export_outputs(dir, meta, xd);
+		if (meta.contains("exports")) // las exportaciones con perfil se hicieron con el máster anterior
+			for (auto &e : meta["exports"])
+				e["stale"] = true;
 	}
-	std::error_code ec;
-	fs::remove(dir / "audio16k.wav", ec);
-	fs::remove(dir / "probe.json", ec);
 	meta["processing_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 	meta["status"] = ok ? "listo" : "error";
 	write_meta(dir, meta);
@@ -2701,9 +3032,38 @@ static int engine_main(const std::vector<std::string> &args)
 				std::cerr << "--edit: JSON no válido\n";
 				return 2;
 			}
-		} else if (a == "--rerender")
-			return rerender_main(utf8_path(next()));
-		else if (a == "--rescore-all") {
+		} else if (a == "--rerender") {
+			fs::path d = utf8_path(next());
+			bool pv = false;
+			json eo;
+			for (size_t q = 0; q < args.size(); q++) {
+				if (args[q] == "--preview")
+					pv = true;
+				if (args[q] == "--edit" && q + 1 < args.size()) {
+					try {
+						eo = json::parse(args[q + 1]);
+					} catch (...) {
+					}
+				}
+			}
+			return rerender_main(d, pv, eo);
+		} else if (a == "--export-profile") {
+			fs::path d = utf8_path(next());
+			std::string pj = next(), fmt;
+			for (size_t q = 0; q < args.size(); q++)
+				if (args[q] == "--format" && q + 1 < args.size())
+					fmt = args[q + 1];
+			json prof;
+			try {
+				prof = fs::exists(utf8_path(pj)) ? json::parse(read_file(utf8_path(pj))) : json::parse(pj);
+			} catch (...) {
+				std::cerr << "perfil ilegible\n";
+				return 2;
+			}
+			return export_profile_main(d, prof, fmt);
+		} else if (a == "--masterdir") {
+			g_masterdir_override = utf8_path(next());
+		} else if (a == "--rescore-all") {
 			fs::path r = utf8_path(next());
 			bool ap = false;
 			for (auto &x : args)
