@@ -130,7 +130,7 @@ inline std::string unique_base(const fs::path &dir, const std::string &base, con
 }
 
 // Ficha complementaria: <base>.json (datos completos) y <base>.txt (para copiar y pegar)
-inline void write_sidecars(const fs::path &video, const json &meta, const std::string &fmt)
+inline void write_sidecars(const fs::path &video, const json &meta, const std::string &fmt, const std::string &profile = "original")
 {
 	json side = {{"id", meta.value("id", "")},
 		     {"title", meta.value("title", "")},
@@ -145,6 +145,7 @@ inline void write_sidecars(const fs::path &video, const json &meta, const std::s
 		     {"format", fmt},
 		     {"video", path_str(video.filename())},
 		     {"project_folder", meta.value("project_dir", "")},
+		     {"profile", profile},
 		     {"generated_by", "AI Viral Clips"}};
 	fs::path j = video, t = video;
 	j.replace_extension(".json");

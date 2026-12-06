@@ -2573,7 +2573,7 @@ static int export_profile_main(const fs::path &dir0, const json &prof, const std
 	info["at"] = now_stamp("%Y-%m-%d %H:%M:%S");
 	keep.push_back(info);
 	meta["exports"] = keep;
-	aivc::write_sidecars(target, meta, fmt);
+	aivc::write_sidecars(target, meta, fmt, pid);
 	write_meta(dir, meta);
 	std::cout << path_utf8(target) << "\n";
 	return 0;
@@ -3041,7 +3041,8 @@ static int engine_main(const std::vector<std::string> &args)
 					pv = true;
 				if (args[q] == "--edit" && q + 1 < args.size()) {
 					try {
-						eo = json::parse(args[q + 1]);
+						fs::path ef = utf8_path(args[q + 1]);
+						eo = fs::exists(ef) ? json::parse(read_file(ef)) : json::parse(args[q + 1]);
 					} catch (...) {
 					}
 				}

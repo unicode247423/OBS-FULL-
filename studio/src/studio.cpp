@@ -12,6 +12,10 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
+#include <memory>
+#include <iomanip>
+#include <sys/stat.h>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -211,6 +215,17 @@ struct Job {
 	std::string started;
 };
 static std::deque<Job> g_jobs;
+// un solo proceso del motor a la vez por clip (todos reescriben su meta.json)
+static std::mutex g_clipmx_guard;
+static std::map<std::string, std::unique_ptr<std::mutex>> g_clipmx;
+static std::mutex &clip_mutex(const fs::path &dir)
+{
+	std::lock_guard<std::mutex> lk(g_clipmx_guard);
+	auto &p = g_clipmx[dir.filename().string()];
+	if (!p)
+		p.reset(new std::mutex);
+	return *p;
+}
 static std::atomic<int> g_job_seq{0};
 
 static std::string add_job(const std::string &kind, const std::string &label)
@@ -309,7 +324,7 @@ static std::string first_fmt(const json &m)
 }
 
 // Busca en la carpeta de exportados un vídeo movido o renombrado por su ficha .json (mismo id)
-static bool relink(const fs::path &dir, json &m, const std::string &fmt)
+static bool relink_scan(const fs::path &dir, json &m, const std::string &fmt)
 {
 	fs::path xd = m.contains("export_dir") ? aivc::from_utf8(m["export_dir"].get<std::string>()) : exports_dir();
 	std::error_code ec;
@@ -320,8 +335,8 @@ static bool relink(const fs::path &dir, json &m, const std::string &fmt)
 			continue;
 		try {
 			json side = json::parse(read_file(e.path()));
-			if (side.value("id", "") != m.value("id", "") || side.value("format", "") != fmt)
-				continue;
+			if (side.value("id", "") != m.value("id", "") || side.value("format", "") != fmt || side.value("profile", "original") != "original")
+				continue; // las exportaciones con perfil (TikTok, Reels...) no son el vídeo principal
 			fs::path v = e.path();
 			v.replace_extension(".mp4");
 			if (fs::exists(v, ec)) {
@@ -334,6 +349,39 @@ static bool relink(const fs::path &dir, json &m, const std::string &fmt)
 		}
 	}
 	return false;
+}
+
+// Si el vídeo exportado se borró pero queda el máster, se vuelve a crear (enlace duro o copia)
+static bool restore_from_master(const fs::path &dir, json &m, const std::string &fmt)
+{
+	if (!m.contains("masters") || !m["masters"].contains(fmt) || !m.contains("files") || !m["files"].contains(fmt))
+		return false;
+	fs::path mf = aivc::from_utf8(m["masters"][fmt].get<std::string>()), target = aivc::from_utf8(m["files"][fmt].get<std::string>());
+	std::error_code ec;
+	if (!fs::exists(mf, ec) || fs::exists(target, ec))
+		return false;
+	fs::create_directories(target.parent_path(), ec);
+	fs::create_hard_link(mf, target, ec);
+	if (ec) {
+		ec.clear();
+		fs::copy_file(mf, target, ec);
+	}
+	if (ec)
+		return false;
+	aivc::write_sidecars(target, m, fmt);
+	logln("Biblioteca: vídeo restaurado desde el máster en " + u8(target));
+	return true;
+}
+static bool relink(const fs::path &dir, json &m, const std::string &fmt)
+{
+	return relink_scan(dir, m, fmt) || restore_from_master(dir, m, fmt);
+}
+
+static fs::path masters_dir()
+{
+	std::string mp = load_storage().value("masters", "");
+	fs::path p = mp.empty() ? g_clips_root / "Masters" : aivc::from_utf8(mp);
+	return p.make_preferred();
 }
 
 static json list_clips()
@@ -380,6 +428,11 @@ static json list_clips()
 		}
 		m["paths"] = paths;
 		m["missing"] = missing;
+		json mok = json::object();
+		if (m.contains("masters") && m["masters"].is_object())
+			for (auto &[k, v] : m["masters"].items())
+				mok[k] = fs::exists(aivc::from_utf8(v.get<std::string>()), e2);
+		m["masters_ok"] = mok;
 		m["main_fmt"] = first_fmt(m);
 		m.erase("transcript_words");
 		arr.push_back(m);
@@ -716,11 +769,504 @@ static void update_publish(const fs::path &dir, const std::string &platform, con
 	write_file_atomic(dir / "meta.json", m.dump(2));
 }
 
+// ---------------------------------------------------------------------------
+// Espacio ocupado (los enlaces duros se cuentan una sola vez)
+// ---------------------------------------------------------------------------
+static std::string file_key(const fs::path &p)
+{
+#ifdef _WIN32
+	HANDLE h = CreateFileW(p.wstring().c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+			       FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+	if (h == INVALID_HANDLE_VALUE)
+		return u8(p);
+	BY_HANDLE_FILE_INFORMATION fi{};
+	std::string k = u8(p);
+	if (GetFileInformationByHandle(h, &fi))
+		k = std::to_string(fi.dwVolumeSerialNumber) + ":" + std::to_string(((unsigned long long)fi.nFileIndexHigh << 32) | fi.nFileIndexLow);
+	CloseHandle(h);
+	return k;
+#else
+	struct stat st;
+	if (stat(p.c_str(), &st) != 0)
+		return u8(p);
+	return std::to_string((unsigned long long)st.st_dev) + ":" + std::to_string((unsigned long long)st.st_ino);
+#endif
+}
+
+struct DirUse {
+	long long bytes = 0, unique = 0;
+	int files = 0;
+};
+static DirUse walk_use(const fs::path &root, std::set<std::string> &seen, const std::set<std::string> &skip_names = {}, bool videos_only = false)
+{
+	DirUse u;
+	std::error_code ec;
+	if (!fs::exists(root, ec))
+		return u;
+	for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); it != fs::recursive_directory_iterator();
+	     it.increment(ec)) {
+		if (ec)
+			break;
+		if (it->is_directory(ec)) {
+			if (skip_names.count(u8(it->path().filename())))
+				it.disable_recursion_pending();
+			continue;
+		}
+		if (!it->is_regular_file(ec))
+			continue;
+		if (videos_only) {
+			std::string ext = u8(it->path().extension());
+			if (ext != ".mp4" && ext != ".mkv" && ext != ".mov")
+				continue;
+		}
+		long long sz = (long long)it->file_size(ec);
+		u.bytes += sz;
+		u.files++;
+		if (seen.insert(file_key(it->path())).second)
+			u.unique += sz;
+	}
+	return u;
+}
+static json use_json(const DirUse &u, const fs::path &p)
+{
+	return {{"path", u8(fs::path(p).make_preferred())}, {"bytes", u.bytes}, {"unique_bytes", u.unique}, {"files", u.files}, {"free_mb", aivc::free_mb(p)}};
+}
+
+static json storage_usage()
+{
+	std::set<std::string> seen;
+	fs::path raw = g_clips_root / "raw", proj = g_clips_root / "clips", mast = masters_dir(), xd = exports_dir();
+	// orden: másteres primero, así lo exportado que es enlace del máster no vuelve a contar
+	DirUse um = walk_use(mast, seen);
+	DirUse ux = walk_use(xd, seen, {}, false);
+	DirUse ur = walk_use(raw, seen, {"_papelera"});
+	DirUse urt = walk_use(raw / "_papelera", seen);
+	DirUse up = walk_use(proj, seen, {"_papelera"});
+	DirUse ut = walk_use(proj / "_papelera", seen);
+	long long total = um.unique + ux.unique + ur.unique + urt.unique + up.unique + ut.unique;
+	return {{"masters", use_json(um, mast)},	{"exports", use_json(ux, xd)},	   {"raw", use_json(ur, raw)},
+		{"raw_trash", use_json(urt, raw / "_papelera")}, {"projects", use_json(up, proj)}, {"trash", use_json(ut, proj / "_papelera")},
+		{"total_bytes", total},		{"keep_masters", load_storage().value("keep_masters", true)},
+		{"note", "Los vídeos exportados con el perfil Original son enlaces al máster: ocupan el espacio una sola vez."}};
+}
+
+// Grabaciones del búfer: cuáles usa algún clip. Nunca se borran; solo se pueden mover a raw/_papelera a petición.
+static json raw_report()
+{
+	std::map<std::string, std::vector<std::string>> used;
+	auto scan = [&](const fs::path &base) {
+		std::error_code ec;
+		if (!fs::exists(base, ec))
+			return;
+		for (auto &e : fs::directory_iterator(base, ec)) {
+			if (!e.is_directory())
+				continue;
+			json m = read_meta(e.path());
+			if (!m.is_object())
+				continue;
+			std::string sc = m.value("source_clip", "");
+			if (!sc.empty())
+				used[u8(aivc::from_utf8(sc).filename())].push_back(m.value("id", ""));
+		}
+	};
+	scan(g_clips_root / "clips");
+	scan(g_clips_root / "clips" / "_papelera");
+	json files = json::array();
+	long long unused_bytes = 0;
+	std::error_code ec;
+	auto now = fs::file_time_type::clock::now();
+	for (auto &e : fs::directory_iterator(g_clips_root / "raw", ec)) {
+		if (!e.is_regular_file())
+			continue;
+		std::string name = u8(e.path().filename());
+		long long sz = (long long)e.file_size(ec);
+		double age_min = std::chrono::duration<double>(now - e.last_write_time(ec)).count() / 60.0;
+		auto it = used.find(name);
+		json f = {{"name", name}, {"bytes", sz}, {"age_hours", std::round(age_min / 6.0) / 10.0}, {"clips", it == used.end() ? json::array() : json(it->second)}};
+		f["in_use"] = age_min < 15; // podría estar escribiéndose todavía
+		if (it == used.end() && !f["in_use"].get<bool>())
+			unused_bytes += sz;
+		files.push_back(f);
+	}
+	return {{"files", files}, {"unused_bytes", unused_bytes},
+		{"note", "Solo informa. Las grabaciones no se borran: «Mover a la papelera» las pasa a raw\\_papelera y se pueden devolver."}};
+}
+
+// ---------------------------------------------------------------------------
+// Perfiles de exportación
+// ---------------------------------------------------------------------------
+static json default_profiles()
+{
+	return json::array({
+		{{"id", "tiktok"}, {"name", "TikTok"}, {"width", 1080}, {"height", 1920}, {"fps", 60}, {"video_kbps", 10000}, {"audio_kbps", 192}, {"max_seconds", 600}, {"folder", ""}, {"builtin", true}},
+		{{"id", "instagram"}, {"name", "Instagram Reels"}, {"width", 1080}, {"height", 1920}, {"fps", 30}, {"video_kbps", 8000}, {"audio_kbps", 192}, {"max_seconds", 900}, {"folder", ""}, {"builtin", true}},
+		{{"id", "facebook"}, {"name", "Facebook Reels"}, {"width", 1080}, {"height", 1920}, {"fps", 30}, {"video_kbps", 8000}, {"audio_kbps", 192}, {"max_seconds", 90}, {"min_seconds", 3}, {"folder", ""}, {"builtin", true}},
+		{{"id", "youtube"}, {"name", "YouTube Shorts"}, {"width", 1080}, {"height", 1920}, {"fps", 60}, {"video_kbps", 12000}, {"audio_kbps", 256}, {"max_seconds", 180}, {"folder", ""}, {"builtin", true}},
+		{{"id", "personalizado"}, {"name", "Personalizado"}, {"width", 720}, {"height", 1280}, {"fps", 30}, {"video_kbps", 0}, {"quality", 22}, {"audio_kbps", 160}, {"max_mb", 0}, {"folder", ""}, {"builtin", false}},
+	});
+}
+static json load_profiles()
+{
+	try {
+		json j = json::parse(read_file(g_data_dir / "profiles.json"));
+		if (j.is_array() && !j.empty())
+			return j;
+	} catch (...) {
+	}
+	return default_profiles();
+}
+static bool clean_profile(json &p, std::string &err)
+{
+	std::string id = aivc::safe_base(p.value("id", p.value("name", "")), "");
+	for (auto &c : id)
+		c = (char)std::tolower((unsigned char)c);
+	if (id.empty()) {
+		err = "El perfil necesita un nombre";
+		return false;
+	}
+	p["id"] = id;
+	auto clampi = [&](const char *k, int lo, int hi, int def) { p[k] = std::max(lo, std::min(hi, p.value(k, def))); };
+	clampi("width", 240, 3840, 1080);
+	clampi("height", 240, 3840, 1920);
+	p["width"] = p["width"].get<int>() / 2 * 2;
+	p["height"] = p["height"].get<int>() / 2 * 2;
+	clampi("video_kbps", 0, 80000, 0);
+	clampi("audio_kbps", 64, 512, 192);
+	clampi("quality", 14, 32, 20);
+	p["fps"] = std::max(12.0, std::min(120.0, p.value("fps", 30.0)));
+	if (p.contains("folder") && p["folder"].is_string() && !p["folder"].get<std::string>().empty()) {
+		fs::path f = aivc::from_utf8(p["folder"].get<std::string>());
+		if (!f.is_absolute()) {
+			err = "La carpeta del perfil debe ser una ruta completa";
+			return false;
+		}
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Publicación automática (preparada): cola, límites por plataforma y protección contra duplicados
+// ---------------------------------------------------------------------------
+// Límites oficiales conocidos (24 h móviles). El usuario puede bajar el suyo, nunca subir por encima de éstos.
+static json platform_policies()
+{
+	return {
+		{"youtube", {{"name", "YouTube Shorts"}, {"cap_24h", 100}, {"default_limit", 6}, {"min_gap_min", 30}, {"auto_allowed", true},
+			     {"note", "Cuota por defecto: 100 llamadas videos.insert al día por proyecto. Los proyectos sin verificar suben los vídeos como privados."}}},
+		{"tiktok", {{"name", "TikTok"}, {"cap_24h", 15}, {"default_limit", 3}, {"min_gap_min", 60}, {"auto_allowed", false},
+			    {"note", "Las directrices de TikTok exigen que el creador revise cada publicación (vista previa, privacidad y declaraciones). Se pone en cola, pero hay que confirmarla a mano. Sin auditoría, solo cuentas privadas."}}},
+		{"instagram", {{"name", "Instagram Reels"}, {"cap_24h", 50}, {"default_limit", 6}, {"min_gap_min", 30}, {"auto_allowed", true},
+			       {"note", "Meta limita las publicaciones por API en 24 h móviles (50 en la referencia de media_publish)."}}},
+		{"facebook", {{"name", "Facebook Reels"}, {"cap_24h", 30}, {"default_limit", 6}, {"min_gap_min", 30}, {"auto_allowed", true}, {"min_seconds", 3}, {"max_seconds", 90},
+			      {"note", "La API de Reels admite 30 publicaciones en 24 h móviles por página y vídeos de 3 a 90 segundos."}}},
+	};
+}
+static std::mutex g_pub_mx; // cola y registro de publicaciones
+
+static json load_json_file(const fs::path &p, const json &def)
+{
+	try {
+		return json::parse(read_file(p));
+	} catch (...) {
+		return def;
+	}
+}
+static json load_autopub()
+{
+	json s = load_json_file(g_data_dir / "autopublish.json", json::object());
+	json pol = platform_policies();
+	if (!s.contains("enabled"))
+		s["enabled"] = false; // apagada hasta que el usuario la active
+	if (!s.contains("dry_run"))
+		s["dry_run"] = true; // primero, simulación
+	if (!s.contains("min_score"))
+		s["min_score"] = 80;
+	if (!s.contains("platforms") || !s["platforms"].is_object())
+		s["platforms"] = json::object();
+	for (auto &[k, v] : pol.items()) {
+		json cur = s["platforms"].value(k, json::object());
+		if (!cur.contains("enabled"))
+			cur["enabled"] = false;
+		cur["daily_limit"] = std::max(0, std::min(v["cap_24h"].get<int>(), cur.value("daily_limit", v["default_limit"].get<int>())));
+		cur["min_gap_min"] = std::max(v["min_gap_min"].get<int>(), cur.value("min_gap_min", v["min_gap_min"].get<int>()));
+		s["platforms"][k] = cur;
+	}
+	return s;
+}
+
+// Huella del contenido: tamaño + primeros y últimos 4 MB (FNV-1a 64). Detecta el mismo vídeo aunque cambie de nombre.
+static std::string content_fingerprint(const fs::path &f)
+{
+	std::ifstream in(f, std::ios::binary);
+	if (!in)
+		return "";
+	std::error_code ec;
+	unsigned long long sz = (unsigned long long)fs::file_size(f, ec), h = 1469598103934665603ULL;
+	auto mix = [&](const char *b, size_t n) {
+		for (size_t i = 0; i < n; i++) {
+			h ^= (unsigned char)b[i];
+			h *= 1099511628211ULL;
+		}
+	};
+	mix((const char *)&sz, sizeof sz);
+	std::vector<char> buf(4 << 20);
+	in.read(buf.data(), (std::streamsize)buf.size());
+	mix(buf.data(), (size_t)in.gcount());
+	if (sz > buf.size() * 2) {
+		in.clear();
+		in.seekg((std::streamoff)(sz - buf.size()));
+		in.read(buf.data(), (std::streamsize)buf.size());
+		mix(buf.data(), (size_t)in.gcount());
+	}
+	char out[17];
+	snprintf(out, sizeof out, "%016llx", h);
+	return out;
+}
+
+static long long epoch_now()
+{
+	return (long long)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// registro de publicaciones (reales y simuladas)
+static json pub_log_load()
+{
+	return load_json_file(g_data_dir / "publish_log.json", json::array());
+}
+static void pub_log_add(json e)
+{
+	std::lock_guard<std::mutex> lk(g_pub_mx);
+	json l = pub_log_load();
+	e["ts"] = epoch_now();
+	e["at"] = now_str();
+	l.push_back(e);
+	if (l.size() > 2000)
+		l.erase(l.begin(), l.begin() + (l.size() - 2000));
+	write_file_atomic(g_data_dir / "publish_log.json", l.dump(1));
+}
+
+// ¿Ya se publicó (o se está publicando) este contenido o este clip en la plataforma?
+static json find_duplicate(const std::string &platform, const std::string &clip_id, const std::string &fp)
+{
+	json l = pub_log_load();
+	long long now = epoch_now();
+	for (auto it = l.rbegin(); it != l.rend(); ++it) { // la entrada más reciente de ese contenido decide
+		auto &e = *it;
+		if (e.value("platform", "") != platform || e.value("simulated", false))
+			continue;
+		if (!((!fp.empty() && e.value("fingerprint", "") == fp) || e.value("clip_id", "") == clip_id))
+			continue;
+		std::string st = e.value("status", "");
+		if (st == "publicado" || (st == "subiendo" && now - e.value("ts", 0LL) < 7200))
+			return e;
+		return nullptr; // el último intento falló: se puede reintentar
+	}
+	return nullptr;
+}
+
+// publicaciones reales en las últimas 24 h y minutos desde la última
+static void pub_usage(const std::string &platform, int &count24, double &since_last_min, bool simulated)
+{
+	json l = pub_log_load();
+	long long now = epoch_now(), last = 0;
+	count24 = 0;
+	for (auto &e : l) {
+		if (e.value("platform", "") != platform || e.value("simulated", false) != simulated)
+			continue;
+		std::string st = e.value("status", "");
+		if (st != "publicado" && st != "subiendo" && st != "simulado")
+			continue;
+		long long ts = e.value("ts", 0LL);
+		if (now - ts < 86400)
+			count24++;
+		last = std::max(last, ts);
+	}
+	since_last_min = last ? (now - last) / 60.0 : 1e9;
+}
+
+// ---------------------------------------------------------------------------
+// Cola (publish_queue.json): {seen:[ids], items:[...]}
+// ---------------------------------------------------------------------------
+static json queue_load()
+{
+	json q = load_json_file(g_data_dir / "publish_queue.json", json::object());
+	if (!q.contains("items") || !q["items"].is_array())
+		q["items"] = json::array();
+	if (!q.contains("seen") || !q["seen"].is_array())
+		q["seen"] = json::array();
+	return q;
+}
+static void queue_save(const json &q)
+{
+	write_file_atomic(g_data_dir / "publish_queue.json", q.dump(1));
+}
+static std::atomic<int> g_q_seq{0};
+static json queue_item(const json &m, const std::string &platform, const std::string &origin)
+{
+	json pt = m.value("platform_texts", json::object()).value(platform, json::object());
+	char qid[48];
+	snprintf(qid, sizeof qid, "q%lld-%d", epoch_now(), ++g_q_seq);
+	return {{"id", qid},
+		{"clip_id", m.value("id", "")},
+		{"platform", platform},
+		{"title", pt.value("title", m.value("title", ""))},
+		{"description", pt.value("description", m.value("description", ""))},
+		{"privacy", "public"},
+		{"status", "pendiente"},
+		{"origin", origin},
+		{"score", m.value("score", 0)},
+		{"added", now_str()},
+		{"attempts", 0}};
+}
+
+// Decide si un elemento de la cola puede salir ahora. Devuelve "" si sí, o el motivo.
+static std::string queue_gate(const json &item, const json &cfg, const json &acc, bool simulated, std::string &dup_note)
+{
+	std::string p = item.value("platform", "");
+	json pol = platform_policies();
+	if (!pol.contains(p))
+		return "plataforma desconocida";
+	json pc = cfg["platforms"].value(p, json::object());
+	if (!pc.value("enabled", false))
+		return "plataforma desactivada en la publicación automática";
+	if (!simulated && !pol[p].value("auto_allowed", false) && !item.value("confirmed", false))
+		return "requiere confirmación del creador";
+	fs::path d = clip_dir_for(item.value("clip_id", ""));
+	if (d.empty())
+		return "el clip ya no existe";
+	json m = read_meta(d);
+	fs::path f = clip_file(d, m, "9x16");
+	std::error_code ec;
+	if (!fs::exists(f, ec))
+		f = clip_file(d, m, first_fmt(m));
+	if (!fs::exists(f, ec))
+		return "el vídeo no está en el disco";
+	double dur = m.value("duration", 0.0);
+	if (pol[p].contains("max_seconds") && dur > pol[p]["max_seconds"].get<double>())
+		return "dura " + std::to_string((int)dur) + " s y " + pol[p]["name"].get<std::string>() + " admite hasta " + std::to_string(pol[p]["max_seconds"].get<int>()) + " s";
+	if (pol[p].contains("min_seconds") && dur > 0 && dur < pol[p]["min_seconds"].get<double>())
+		return "demasiado corto para " + pol[p]["name"].get<std::string>();
+	json dup = find_duplicate(p, m.value("id", ""), content_fingerprint(f));
+	if (!dup.is_null()) {
+		dup_note = dup.value("url", "");
+		return "ya publicado en " + pol[p]["name"].get<std::string>() + " el " + dup.value("at", "");
+	}	if (!simulated) {
+		std::string ak = account_key(p);
+		if (!acc.contains(ak) || !acc[ak].value("connected", false))
+			return "cuenta no conectada";
+	}
+	int c24;
+	double gap;
+	pub_usage(p, c24, gap, simulated);
+	int lim = pc.value("daily_limit", 0);
+	if (c24 >= lim)
+		return "límite diario alcanzado (" + std::to_string(c24) + "/" + std::to_string(lim) + " en 24 h)";
+	if (gap < pc.value("min_gap_min", 30))
+		return "espera mínima entre publicaciones (" + std::to_string((int)gap) + "/" + std::to_string(pc.value("min_gap_min", 30)) + " min)";
+
+	return "";
+}
+
+static void publish_thread(fs::path dir, std::string platform, std::string file, std::string title, std::string desc,
+			   std::string privacy, std::string job);
+
+// Hilo de la publicación automática: apagado salvo que el usuario lo active; en simulación no sube nada.
+static void autopublish_loop()
+{
+	bool first = true;
+	for (;;) {
+		std::this_thread::sleep_for(std::chrono::seconds(first ? 5 : 30));
+		json cfg = load_autopub();
+		std::lock_guard<std::mutex> lk(g_pub_mx);
+		json q = queue_load();
+		std::set<std::string> seen;
+		for (auto &x : q["seen"])
+			seen.insert(x.get<std::string>());
+		bool changed = false;
+		// 1) clips nuevos → a la cola (los que ya existían al arrancar no se publican nunca solos)
+		json clips = list_clips();
+		bool init = q.value("initialized", false) == false;
+		for (auto &m : clips) {
+			std::string id = m.value("id", "");
+			if (id.empty() || seen.count(id) || m.value("status", "") == "procesando")
+				continue;
+			seen.insert(id);
+			q["seen"].push_back(id);
+			changed = true;
+			if (init || !cfg.value("enabled", false) || m.value("status", "") != "listo")
+				continue;
+			if (m.value("event_role", "principal") == "duplicado" || m.value("score", 0) < cfg.value("min_score", 80))
+				continue;
+			for (auto &[p, pc] : cfg["platforms"].items())
+				if (pc.value("enabled", false))
+					q["items"].push_back(queue_item(m, p, "auto"));
+		}
+		if (init) {
+			q["initialized"] = true;
+			changed = true;
+		}
+		// 2) sacar como mucho un elemento por vuelta
+		if (cfg.value("enabled", false)) {
+			bool sim = cfg.value("dry_run", true);
+			json acc = sim ? json::object() : accounts_status();
+			for (auto &it : q["items"]) {
+				if (it.value("status", "") != "pendiente")
+					continue;
+				std::string dup;
+				std::string why = queue_gate(it, cfg, acc, sim, dup);
+				if (!why.empty()) {
+					if (why.rfind("ya publicado", 0) == 0 || why == "el clip ya no existe" || why.find("admite hasta") != std::string::npos ||
+					    why.rfind("demasiado corto", 0) == 0) {
+						it["status"] = "bloqueado";
+						it["dup_url"] = dup;
+					}
+					if (it.value("reason", "") != why)
+						changed = true;
+					it["reason"] = why;
+					continue;
+				}
+				fs::path d = clip_dir_for(it.value("clip_id", ""));
+				json m = read_meta(d);
+				fs::path f = clip_file(d, m, "9x16");
+				std::error_code ec;
+				if (!fs::exists(f, ec))
+					f = clip_file(d, m, first_fmt(m));
+				std::string p = it.value("platform", "");
+				it["attempts"] = it.value("attempts", 0) + 1;
+				changed = true;
+				if (sim) {
+					it["status"] = "simulado";
+					it["reason"] = "Simulación: se habría publicado ahora";
+					it["done"] = now_str();
+					g_pub_mx.unlock(); // pub_log_add bloquea por su cuenta
+					pub_log_add({{"platform", p}, {"clip_id", it["clip_id"]}, {"fingerprint", content_fingerprint(f)}, {"status", "simulado"},
+						     {"simulated", true}, {"title", it["title"]}, {"origin", it.value("origin", "")}});
+					g_pub_mx.lock();
+					logln("Publicación automática (simulación): " + p + " · " + it.value("title", ""));
+				} else {
+					it["status"] = "enviado";
+					it["reason"] = "";
+					it["done"] = now_str();
+					std::string job = add_job("publish", p + " · " + it.value("title", "") + " (automática)");
+					std::thread(publish_thread, d, p, u8(f), it.value("title", ""), it.value("description", ""), it.value("privacy", "public"), job).detach();
+					logln("Publicación automática: " + p + " · " + it.value("title", ""));
+				}
+				break;
+			}
+		}
+		if (changed)
+			queue_save(q);
+		first = false;
+	}
+}
+
 static void publish_thread(fs::path dir, std::string platform, std::string file, std::string title, std::string desc,
 			   std::string privacy, std::string job)
 {
 	update_publish(dir, platform, {{"status", "subiendo"}, {"progress", 0.0}, {"error", ""}, {"at", now_str()}});
 	set_job(job, "subiendo", 0);
+	std::string clip_id = read_meta(dir).value("id", ""), fp = content_fingerprint(fs::u8path(file));
+	pub_log_add({{"platform", platform}, {"clip_id", clip_id}, {"fingerprint", fp}, {"status", "subiendo"}, {"title", title}});
 	json tokens, app = app_config();
 	{
 		std::lock_guard<std::mutex> lk(g_mx);
@@ -746,10 +1292,12 @@ static void publish_thread(fs::path dir, std::string platform, std::string file,
 		update_publish(dir, platform, {{"status", "publicado"}, {"progress", 1.0}, {"id", res.id}, {"url", res.url},
 					       {"note", res.note}, {"at", now_str()}});
 		set_job(job, "publicado", 1, res.note);
+		pub_log_add({{"platform", platform}, {"clip_id", clip_id}, {"fingerprint", fp}, {"status", "publicado"}, {"title", title}, {"url", res.url}});
 		logln("Publicado en " + platform + ": " + res.url + " " + res.note);
 	} else {
 		update_publish(dir, platform, {{"status", "error"}, {"error", res.error}, {"at", now_str()}});
 		set_job(job, "error", 0, res.error);
+		pub_log_add({{"platform", platform}, {"clip_id", clip_id}, {"fingerprint", fp}, {"status", "error"}, {"title", title}, {"error", res.error}});
 		logln("Error al publicar en " + platform + ": " + res.error);
 	}
 }
@@ -862,12 +1410,16 @@ int studio_main(int argc, char **argv)
 				 {"raw", dir_status(g_clips_root / "raw")},
 				 {"projects", dir_status(g_clips_root / "clips")},
 				 {"exports", dir_status(exports_dir())},
+				 {"masters", dir_status(masters_dir())},
+				 {"keep_masters", s.value("keep_masters", true)},
 				 {"root_pending", s.value("root", "") != "" && aivc::from_utf8(s.value("root", "")).make_preferred() != fs::path(g_clips_root).make_preferred()
 						  ? s.value("root", "") : ""}});
 	});
 	srv.Post("/api/storage", [](const httplib::Request &req, httplib::Response &res) {
 		json b = body_json(req), s = load_storage();
-		for (auto k : {"exports", "root"}) {
+		if (b.contains("keep_masters") && b["keep_masters"].is_boolean())
+			s["keep_masters"] = b["keep_masters"];
+		for (auto k : {"exports", "root", "masters"}) {
 			if (!b.contains(k) || !b[k].is_string() || b[k].get<std::string>().empty())
 				continue;
 			fs::path p = aivc::from_utf8(b[k].get<std::string>()).make_preferred();
@@ -1067,6 +1619,7 @@ int studio_main(int argc, char **argv)
 		}
 		std::string job = add_job("render", "Volver a producir " + id);
 		std::thread([d, job]() {
+			std::lock_guard<std::mutex> cl(clip_mutex(d));
 			set_job(job, "procesando", 0.1);
 			int rc = run_engine({"--rerender", u8(d)}, d / "rerender.log");
 			set_job(job, rc == 0 ? "listo" : "error", 1, rc == 0 ? "" : "ver engine.log");
@@ -1091,6 +1644,12 @@ int studio_main(int argc, char **argv)
 				if (fs::exists(f, ec))
 					aivc::move_with_sidecars(f, d / f.filename(), err); // el vídeo viaja con su proyecto
 			}
+		for (auto &e : m.value("exports", json::array())) { // y las exportaciones con perfil
+			fs::path f = aivc::from_utf8(e.value("path", ""));
+			std::string err;
+			if (!f.empty() && fs::exists(f, ec))
+				aivc::move_with_sidecars(f, d / f.filename(), err);
+		}
 		fs::rename(d, dest, ec);
 		logln("Clip a la papelera: " + u8(dest));
 		json_reply(res, {{"ok", !ec}, {"error", ec ? ec.message() : ""}, {"trash", u8(dest)}});
@@ -1142,7 +1701,7 @@ int studio_main(int argc, char **argv)
 			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
 		json b = body_json(req), m = read_meta(d);
 		json acc = accounts_status();
-		json started = json::array(), errors = json::array();
+		json started = json::array(), errors = json::array(), duplicates = json::array();
 		for (auto &pj : b.value("platforms", json::array())) {
 			std::string p = pj.get<std::string>();
 			std::string ak = account_key(p);
@@ -1160,6 +1719,13 @@ int studio_main(int argc, char **argv)
 				continue;
 			}
 			std::string file = u8(fp);
+			json dupe = find_duplicate(p, m.value("id", ""), content_fingerprint(fp));
+			if (!dupe.is_null() && !b.value("force", false)) {
+				errors.push_back(p + ": este vídeo ya se publicó el " + dupe.value("at", "") + (dupe.value("url", "").empty() ? "" : " (" + dupe.value("url", "") + ")") +
+						 ". Para publicarlo otra vez, confírmalo.");
+				duplicates.push_back({{"platform", p}, {"at", dupe.value("at", "")}, {"url", dupe.value("url", "")}});
+				continue;
+			}
 			json pt = m.value("platform_texts", json::object()).value(p, json::object());
 			std::string title = pt.value("title", b.value("title", m.value("title", "")));
 			std::string desc = pt.value("description", b.value("description", m.value("description", "")));
@@ -1168,7 +1734,393 @@ int studio_main(int argc, char **argv)
 			std::thread(publish_thread, d, p, file, title, desc, privacy, job).detach();
 			started.push_back(p);
 		}
-		json_reply(res, {{"started", started}, {"errors", errors}});
+		json_reply(res, {{"started", started}, {"errors", errors}, {"duplicates", duplicates}});
+	});
+
+	// ---------------- Etapa 4: másteres y espacio ----------------
+	srv.Get("/api/storage/usage", [](const httplib::Request &, httplib::Response &res) { json_reply(res, storage_usage()); });
+	srv.Get("/api/storage/raw", [](const httplib::Request &, httplib::Response &res) { json_reply(res, raw_report()); });
+	srv.Post("/api/storage/raw/trash", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req), moved = json::array(), errors = json::array();
+		json rep = raw_report();
+		fs::path trash = g_clips_root / "raw" / "_papelera";
+		std::error_code ec;
+		fs::create_directories(trash, ec);
+		for (auto &n : b.value("names", json::array())) {
+			std::string name = n.get<std::string>();
+			if (!safe_name(name)) {
+				errors.push_back(name + ": nombre no válido");
+				continue;
+			}
+			json info;
+			for (auto &f : rep["files"])
+				if (f["name"] == name)
+					info = f;
+			if (info.is_null()) {
+				errors.push_back(name + ": no está en raw");
+				continue;
+			}
+			if (!info["clips"].empty() || info.value("in_use", false)) {
+				errors.push_back(name + ": la usa algún clip o se está grabando; no se mueve");
+				continue;
+			}
+			fs::rename(g_clips_root / "raw" / fs::u8path(name), trash / fs::u8path(name), ec);
+			if (ec)
+				errors.push_back(name + ": " + ec.message());
+			else
+				moved.push_back(name);
+			ec.clear();
+		}
+		logln("Grabaciones movidas a raw/_papelera: " + moved.dump());
+		json_reply(res, {{"moved", moved}, {"errors", errors}});
+	});
+	srv.Post("/api/storage/raw/restore", [](const httplib::Request &req, httplib::Response &res) {
+		json moved = json::array(), errors = json::array();
+		std::error_code ec;
+		for (auto &n : body_json(req).value("names", json::array())) {
+			std::string name = n.get<std::string>();
+			if (!safe_name(name))
+				continue;
+			fs::path from = g_clips_root / "raw" / "_papelera" / fs::u8path(name), to = g_clips_root / "raw" / fs::u8path(name);
+			if (fs::exists(to, ec)) {
+				errors.push_back(name + ": ya existe en raw");
+				continue;
+			}
+			fs::rename(from, to, ec);
+			if (ec)
+				errors.push_back(name + ": " + ec.message());
+			else
+				moved.push_back(name);
+			ec.clear();
+		}
+		json_reply(res, {{"restored", moved}, {"errors", errors}});
+	});
+	srv.Post("/api/masters/clean", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req);
+		std::string mode = b.value("mode", "ids"); // ids | exported | older | all
+		int days = std::max(0, b.value("days", 30));
+		bool dry = b.value("dry_run", true);
+		std::set<std::string> ids;
+		for (auto &x : b.value("ids", json::array()))
+			ids.insert(x.get<std::string>());
+		long long freed = 0, shared = 0;
+		json done = json::array(), skipped = json::array();
+		std::lock_guard<std::mutex> lk(g_mx);
+		for (auto &c : list_clips()) {
+			std::string id = c.value("id", "");
+			if (!c.contains("masters") || !c["masters"].is_object() || c["masters"].empty())
+				continue;
+			if (mode == "ids" && !ids.count(id))
+				continue;
+			if (mode == "older") {
+				std::string cr = c.value("created", "");
+				std::tm tm{};
+				std::istringstream is(cr);
+				is >> std::get_time(&tm, "%Y-%m-%dT%H:%M:%S");
+				if (is.fail())
+					continue;
+				double age = std::difftime(std::time(nullptr), std::mktime(&tm)) / 86400.0;
+				if (age < days)
+					continue;
+			}
+			if (mode == "exported" && (!c.contains("exports") || c["exports"].empty()))
+				continue;
+			fs::path d = clip_dir_for(id);
+			json m = read_meta(d);
+			json mm = m["masters"];
+			bool any = false;
+			for (auto &[fmt, v] : m["masters"].items()) {
+				fs::path mf = aivc::from_utf8(v.get<std::string>());
+				std::error_code ec;
+				if (!fs::exists(mf, ec)) {
+					mm.erase(fmt);
+					any = true;
+					continue;
+				}
+				fs::path xf = clip_file(d, m, fmt);
+				if (!fs::exists(xf, ec)) {
+					skipped.push_back({{"id", id}, {"format", fmt}, {"reason", "es la única copia del vídeo (el exportado no está)"}});
+					continue;
+				}
+				long long sz = (long long)fs::file_size(mf, ec);
+				bool linked = fs::hard_link_count(mf, ec) > 1;
+				(linked ? shared : freed) += sz;
+				if (!dry) {
+					fs::remove(mf, ec);
+					if (!ec) {
+						mm.erase(fmt);
+						any = true;
+					}
+				}
+				done.push_back({{"id", id}, {"format", fmt}, {"bytes", sz}, {"shared_with_export", linked}});
+			}
+			if (any && !dry) {
+				if (mm.empty())
+					m.erase("masters");
+				else
+					m["masters"] = mm;
+				write_file_atomic(d / "meta.json", m.dump(2));
+				std::error_code ec;
+				fs::path mdir = masters_dir() / fs::u8path(id);
+				if (fs::exists(mdir, ec) && fs::is_empty(mdir, ec))
+					fs::remove(mdir, ec);
+			}
+		}
+		if (!dry)
+			logln("Másteres eliminados: " + std::to_string(done.size()));
+		json_reply(res, {{"dry_run", dry}, {"masters", done}, {"skipped", skipped}, {"freed_bytes", freed}, {"shared_bytes", shared},
+				 {"note", shared > 0 ? "Parte de los másteres son el mismo archivo que el vídeo exportado (enlace): borrarlos no libera ese espacio mientras exista el exportado." : ""}});
+	});
+
+	// ---------------- Papelera de clips ----------------
+	srv.Get("/api/trash", [](const httplib::Request &, httplib::Response &res) {
+		json arr = json::array();
+		fs::path base = g_clips_root / "clips" / "_papelera";
+		std::error_code ec;
+		if (fs::exists(base, ec))
+			for (auto &e : fs::directory_iterator(base, ec)) {
+				if (!e.is_directory())
+					continue;
+				json m = read_meta(e.path());
+				if (!m.is_object())
+					continue;
+				m["folder"] = u8(e.path().filename());
+				m.erase("transcript_words");
+				arr.push_back(m);
+			}
+		std::sort(arr.begin(), arr.end(), [](const json &a, const json &b) { return a.value("id", "") > b.value("id", ""); });
+		json_reply(res, arr);
+	});
+	srv.Post(R"(/api/trash/([^/]+)/restore)", [](const httplib::Request &req, httplib::Response &res) {
+		std::string folder = req.matches[1];
+		if (!safe_name(folder))
+			return json_reply(res, {{"error", "nombre no válido"}}, 400);
+		fs::path from = g_clips_root / "clips" / "_papelera" / fs::u8path(folder), to = g_clips_root / "clips" / fs::u8path(folder);
+		std::error_code ec;
+		if (!fs::exists(from / "meta.json", ec))
+			return json_reply(res, {{"error", "no está en la papelera"}}, 404);
+		if (fs::exists(to, ec))
+			return json_reply(res, {{"error", "ya existe un clip con esa carpeta"}}, 409);
+		std::lock_guard<std::mutex> lk(g_mx);
+		fs::rename(from, to, ec);
+		if (ec)
+			return json_reply(res, {{"error", ec.message()}}, 500);
+		json m = read_meta(to), errors = json::array();
+		if (m.contains("files") && m["files"].is_object()) // devolver cada vídeo a su carpeta de exportación
+			for (auto &[fmt, v] : m["files"].items()) {
+				fs::path target = aivc::from_utf8(v.get<std::string>()), inproj = to / target.filename();
+				std::string err;
+				if (fs::exists(inproj, ec) && !fs::exists(target, ec) && !aivc::move_with_sidecars(inproj, target, err))
+					errors.push_back(err);
+			}
+		for (auto &e : m.value("exports", json::array())) {
+			fs::path target = aivc::from_utf8(e.value("path", "")), inproj = to / target.filename();
+			std::string err;
+			if (!target.empty() && fs::exists(inproj, ec) && !fs::exists(target, ec) && !aivc::move_with_sidecars(inproj, target, err))
+				errors.push_back(err);
+		}
+		logln("Clip restaurado de la papelera: " + folder);
+		json_reply(res, {{"ok", errors.empty()}, {"errors", errors}});
+	});
+
+	// ---------------- Etapa 6: perfiles, vista previa y exportación ----------------
+	srv.Get("/api/profiles", [](const httplib::Request &, httplib::Response &res) { json_reply(res, {{"profiles", load_profiles()}, {"defaults", default_profiles()}}); });
+	srv.Post("/api/profiles", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req);
+		json arr = b.value("profiles", json::array());
+		if (b.value("reset", false))
+			arr = default_profiles();
+		if (!arr.is_array() || arr.empty())
+			return json_reply(res, {{"error", "Hace falta al menos un perfil"}}, 400);
+		std::set<std::string> ids;
+		for (auto &p : arr) {
+			std::string err;
+			if (!clean_profile(p, err))
+				return json_reply(res, {{"error", err}}, 400);
+			if (!ids.insert(p["id"].get<std::string>()).second)
+				return json_reply(res, {{"error", "Hay dos perfiles con el mismo nombre: " + p["id"].get<std::string>()}}, 400);
+		}
+		write_file_atomic(g_data_dir / "profiles.json", arr.dump(2));
+		json_reply(res, {{"ok", true}, {"profiles", arr}});
+	});
+	srv.Post(R"(/api/clips/([A-Za-z0-9\-]+)/preview)", [](const httplib::Request &req, httplib::Response &res) {
+		std::string id = req.matches[1];
+		fs::path d = clip_dir_for(id);
+		if (d.empty())
+			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
+		json m = read_meta(d);
+		if (m.value("status", "") == "procesando")
+			return json_reply(res, {{"error", "el clip ya se está procesando"}}, 409);
+		std::error_code ec;
+		if (!fs::exists(fs::u8path(m.value("source_clip", "")), ec))
+			return json_reply(res, {{"error", "Falta el vídeo original del clip: no se puede generar la vista previa"}}, 409);
+		json ed = m.value("edit", json::object());
+		json b = body_json(req);
+		if (b.contains("edit") && b["edit"].is_object())
+			for (auto &[k, v] : b["edit"].items())
+				ed[k] = v;
+		fs::path ef = d / "preview_edit.json";
+		write_file_atomic(ef, ed.dump());
+		std::string job = add_job("preview", "Vista previa " + id);
+		std::thread([d, ef, job]() {
+			std::lock_guard<std::mutex> cl(clip_mutex(d));
+			set_job(job, "procesando", 0.2, "render rápido a media resolución");
+			int rc = run_engine({"--rerender", u8(d), "--preview", "--edit", u8(ef)}, d / "preview.log");
+			set_job(job, rc == 0 ? "listo" : "error", 1, rc == 0 ? "" : "ver preview.log");
+		}).detach();
+		json_reply(res, {{"ok", true}, {"job", job}});
+	});
+	srv.Post(R"(/api/clips/([A-Za-z0-9\-]+)/export)", [](const httplib::Request &req, httplib::Response &res) {
+		std::string id = req.matches[1];
+		fs::path d = clip_dir_for(id);
+		if (d.empty())
+			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
+		json b = body_json(req), m = read_meta(d);
+		if (m.value("status", "") == "procesando")
+			return json_reply(res, {{"error", "el clip se está procesando"}}, 409);
+		std::string pid = b.value("profile", "");
+		json prof;
+		for (auto &p : load_profiles())
+			if (p.value("id", "") == pid)
+				prof = p;
+		if (prof.is_null())
+			return json_reply(res, {{"error", "perfil no encontrado"}}, 404);
+		double dur = m.value("duration", 0.0);
+		json warn = json::array();
+		if (prof.contains("max_seconds") && dur > prof["max_seconds"].get<double>())
+			warn.push_back("El clip dura " + std::to_string((int)dur) + " s; " + prof.value("name", "") + " admite hasta " + std::to_string(prof["max_seconds"].get<int>()) + " s");
+		std::string fmt = b.value("format", first_fmt(m));
+		fs::path pf = d / ("profile_" + pid + ".json");
+		write_file_atomic(pf, prof.dump());
+		std::string job = add_job("export", prof.value("name", pid) + " · " + m.value("title", id));
+		std::thread([d, pf, fmt, job]() {
+			std::lock_guard<std::mutex> cl(clip_mutex(d));
+			set_job(job, "procesando", 0.2, "exportando desde el máster");
+			int rc = run_engine({"--export-profile", u8(d), u8(pf), "--format", fmt}, d / "export.log");
+			set_job(job, rc == 0 ? "listo" : "error", 1, rc == 0 ? "" : rc == 3 ? "no hay máster ni vídeo" : "ver export.log");
+		}).detach();
+		json_reply(res, {{"ok", true}, {"job", job}, {"warnings", warn}});
+	});
+	srv.Post(R"(/api/clips/([A-Za-z0-9\-]+)/export-open)", [](const httplib::Request &req, httplib::Response &res) {
+		fs::path d = clip_dir_for(req.matches[1]);
+		json m = d.empty() ? json() : read_meta(d);
+		std::string pid = body_json(req).value("profile", "");
+		for (auto &e : m.value("exports", json::array()))
+			if (e.value("profile", "") == pid) {
+				fs::path f = aivc::from_utf8(e.value("path", ""));
+				std::error_code ec;
+				if (!fs::exists(f, ec))
+					return json_reply(res, {{"error", "Ese archivo ya no está en " + u8(f)}}, 404);
+				std::string act = body_json(req).value("action", "folder");
+				if (act == "copy") {
+					if (!copy_file_to_clipboard(f))
+						return json_reply(res, {{"error", "No se pudo usar el portapapeles"}}, 500);
+				} else if (act == "drag") {
+					std::string err;
+					if (!launch_drag_tile(f, err))
+						return json_reply(res, {{"error", err}}, 500);
+				} else
+					open_in_shell(f, act != "play");
+				return json_reply(res, {{"ok", true}, {"path", u8(f)}});
+			}
+		json_reply(res, {{"error", "Aún no se ha exportado con ese perfil"}}, 404);
+	});
+
+	// ---------------- Etapa 7: publicación automática (preparada) ----------------
+	srv.Get("/api/autopublish", [](const httplib::Request &, httplib::Response &res) {
+		json cfg = load_autopub(), pol = platform_policies(), usage = json::object();
+		for (auto &[p, v] : pol.items()) {
+			int c, cs;
+			double g, gs;
+			pub_usage(p, c, g, false);
+			pub_usage(p, cs, gs, true);
+			usage[p] = {{"published_24h", c}, {"simulated_24h", cs}, {"minutes_since_last", g > 1e8 ? -1 : (int)g}};
+		}
+		json q;
+		{
+			std::lock_guard<std::mutex> lk(g_pub_mx);
+			q = queue_load();
+		}
+		json log = pub_log_load();
+		if (log.size() > 60)
+			log = json(std::vector<json>(log.end() - 60, log.end()));
+		json_reply(res, {{"settings", cfg}, {"policies", pol}, {"usage", usage}, {"queue", q["items"]}, {"log", log}});
+	});
+	srv.Post("/api/autopublish", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req), cur = load_autopub();
+		for (auto k : {"enabled", "dry_run"})
+			if (b.contains(k) && b[k].is_boolean())
+				cur[k] = b[k];
+		if (b.contains("min_score") && b["min_score"].is_number())
+			cur["min_score"] = std::max(0, std::min(100, b["min_score"].get<int>()));
+		if (b.contains("platforms") && b["platforms"].is_object())
+			for (auto &[p, v] : b["platforms"].items()) {
+				if (!cur["platforms"].contains(p) || !v.is_object())
+					continue;
+				for (auto &[k, x] : v.items())
+					cur["platforms"][p][k] = x;
+			}
+		write_file_atomic(g_data_dir / "autopublish.json", cur.dump(2));
+		cur = load_autopub(); // aplica los topes de cada plataforma
+		write_file_atomic(g_data_dir / "autopublish.json", cur.dump(2));
+		logln("Publicación automática: " + std::string(cur.value("enabled", false) ? (cur.value("dry_run", true) ? "simulación" : "ACTIVA") : "apagada"));
+		json_reply(res, {{"ok", true}, {"settings", cur}});
+	});
+	srv.Post("/api/autopublish/queue", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req);
+		fs::path d = clip_dir_for(b.value("clip_id", ""));
+		if (d.empty())
+			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
+		json m = read_meta(d), added = json::array(), errors = json::array();
+		std::lock_guard<std::mutex> lk(g_pub_mx);
+		json q = queue_load();
+		for (auto &pj : b.value("platforms", json::array())) {
+			std::string p = pj.get<std::string>();
+			if (!platform_policies().contains(p)) {
+				errors.push_back(p + ": plataforma desconocida");
+				continue;
+			}
+			bool dup = false;
+			for (auto &it : q["items"])
+				if (it["clip_id"] == m.value("id", "") && it["platform"] == p && (it["status"] == "pendiente" || it["status"] == "enviado"))
+					dup = true;
+			if (dup) {
+				errors.push_back(p + ": ya está en la cola");
+				continue;
+			}
+			json it = queue_item(m, p, "panel");
+			if (b.value("confirmed", false))
+				it["confirmed"] = true; // confirmado por el creador en el panel
+			q["items"].push_back(it);
+			added.push_back(it);
+		}
+		queue_save(q);
+		json_reply(res, {{"added", added}, {"errors", errors}});
+	});
+	srv.Post(R"(/api/autopublish/queue/([A-Za-z0-9\-]+)/(remove|retry|confirm))", [](const httplib::Request &req, httplib::Response &res) {
+		std::string qid = req.matches[1], act = req.matches[2];
+		std::lock_guard<std::mutex> lk(g_pub_mx);
+		json q = queue_load(), keep = json::array();
+		bool found = false;
+		for (auto &it : q["items"]) {
+			if (it.value("id", "") != qid) {
+				keep.push_back(it);
+				continue;
+			}
+			found = true;
+			if (act == "remove")
+				continue;
+			if (act == "retry") {
+				it["status"] = "pendiente";
+				it["reason"] = "";
+			}
+			if (act == "confirm")
+				it["confirmed"] = true;
+			keep.push_back(it);
+		}
+		q["items"] = keep;
+		queue_save(q);
+		json_reply(res, {{"ok", found}});
 	});
 
 	srv.Post("/api/import", [](const httplib::Request &req, httplib::Response &res) {
@@ -1315,6 +2267,7 @@ int studio_main(int argc, char **argv)
 		return 3;
 	}
 	logln("Panel del Creador en http://127.0.0.1:" + std::to_string(g_port) + "/");
+	std::thread(autopublish_loop).detach(); // apagada por defecto; solo vigila clips nuevos
 	srv.listen_after_bind();
 	return 0;
 }
