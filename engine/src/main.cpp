@@ -18,6 +18,8 @@
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <thread>
+#include <memory>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -1888,6 +1890,7 @@ static std::vector<std::string> split(const std::string &s, char d)
 
 #include "smart.hpp"
 #include "scoring.hpp"
+#include "events.hpp"
 
 // Picos secundarios para zoom/impacto (tiempos del clip original)
 static std::vector<double> find_punches(const std::vector<double> &e, double a, double b, double main_peak)
@@ -2394,7 +2397,7 @@ static int rescore_main(const fs::path &root0, bool apply)
 	std::vector<Item> items;
 	for (auto &d : fs::directory_iterator(root / "clips", ec)) {
 		std::string name = path_utf8(d.path().filename());
-		if (!d.is_directory() || name == "_papelera" || name == "_rescore_tmp" || name.size() > 4 && name.substr(name.size() - 4) == "_tmp")
+		if (!d.is_directory() || name == "_papelera" || name == "_rescore_tmp" || (name.size() > 4 && name.substr(name.size() - 4) == "_tmp"))
 			continue;
 		Item it;
 		it.dir = d.path();
@@ -2459,10 +2462,11 @@ static int rescore_main(const fs::path &root0, bool apply)
 		json row = {{"id", id}, {"old_score", m.value("score", 0.0)}, {"trigger", m.value("trigger", "")}, {"old_title", m.value("title", "")},
 			    {"source", it.src}};
 		std::string trig = m.value("trigger", "");
-		bool manual = trig == "auto" || trig == "hotkey" || trig == "manual" || trig == "panel" || trig == "gesto";
+		bool manual = trig == "hotkey" || trig == "manual" || trig == "panel" || trig == "gesto";
+		bool classic = manual || trig == "auto"; // sin detección por tipos: el tipo se decide ahora
 		json upd = json::object();
 		int tyi = -1;
-		if (!manual)
+		if (!classic)
 			for (int q = 0; q < 5; q++)
 				if (m.value("type", "") == TYPES[q].type)
 					tyi = q;
@@ -2534,6 +2538,105 @@ static int rescore_main(const fs::path &root0, bool apply)
 		}
 	}
 	fs::remove_all(work, ec);
+
+	// --- agrupar acontecimientos repetidos de la biblioteca (no se borra nada) ---
+	auto raw_duration = [&](const Item &it) -> double {
+		std::string id15 = it.meta.value("id", "").substr(0, 15);
+		std::vector<fs::path> logs = {it.dir / "engine.log"};
+		for (auto &o2 : items)
+			if (o2.meta.value("id", "").substr(0, 15) == id15 && o2.dir != it.dir)
+				logs.push_back(o2.dir / "engine.log");
+		for (auto &lp : logs) {
+			std::string txt = read_file(lp);
+			size_t p = txt.find("] Duración ");
+			if (p != std::string::npos)
+				return std::atof(txt.c_str() + p + 11);
+		}
+		return 0;
+	};
+	struct G {
+		size_t idx;
+		double s, e, pk;
+	};
+	std::vector<G> gs;
+	for (size_t i = 0; i < items.size(); i++) {
+		json &m = items[i].meta;
+		if (m.value("trigger", "") == "import" || !m.contains("moment"))
+			continue;
+		double rd = raw_duration(items[i]);
+		if (rd <= 0)
+			continue;
+		double src0 = id_secs(m.value("id", "")) - rd + m.value("source_offset", 0.0);
+		gs.push_back({i, src0 + m["moment"].value("start", 0.0), src0 + m["moment"].value("end", 0.0), src0 + m["moment"].value("peak", 0.0)});
+	}
+	std::sort(gs.begin(), gs.end(), [](const G &x, const G &y) { return x.pk < y.pk; });
+	json evs = json::array();
+	std::vector<std::vector<size_t>> members;
+	std::vector<std::string> whys(items.size());
+	for (auto &g : gs) {
+		const Item &it = items[g.idx];
+		auto ws = word_sig(it.an.words, it.meta["moment"].value("start", 0.0), it.meta["moment"].value("end", 0.0));
+		std::string why;
+		int ei = find_event(evs, g.s, g.e, g.pk, ws, why);
+		if (ei < 0) {
+			json words = json::array();
+			for (auto &w : ws)
+				words.push_back(w);
+			evs.push_back({{"id", "ev-" + it.meta.value("id", "")}, {"start", g.s}, {"end", g.e}, {"peak", g.pk},
+				       {"type", it.meta.value("type", "")}, {"words", words}, {"clips", json::array()}, {"skipped", json::array()}});
+			members.push_back({g.idx});
+		} else {
+			members[ei].push_back(g.idx);
+			whys[g.idx] = why;
+		}
+	}
+	int grouped = 0;
+	for (size_t ei = 0; ei < members.size(); ei++) {
+		auto &mem = members[ei];
+		size_t best = mem[0];
+		for (size_t x : mem)
+			if (items[x].meta.value("score", 0.0) > items[best].meta.value("score", 0.0))
+				best = x;
+		json &ev = evs[ei];
+		ev["best"] = items[best].meta.value("id", "");
+		ev["best_score"] = items[best].meta.value("score", 0.0);
+		for (size_t x : mem) {
+			json &m = items[x].meta;
+			std::string role = "principal", reason;
+			if (x != best) {
+				std::string what;
+				double len = m["moment"].value("end", 0.0) - m["moment"].value("start", 0.0);
+				json probe = {{"type", items[best].meta.value("type", "")},
+					      {"start", 0.0},
+					      {"end", items[best].meta["moment"].value("end", 0.0) - items[best].meta["moment"].value("start", 0.0)}};
+				bool creative = creative_difference(probe, m.value("type", ""), len, what);
+				role = creative ? "versión" : "duplicado";
+				reason = (creative ? what + "; " : std::string()) + "mismo momento que " + items[best].meta.value("id", "") +
+					 (whys[x].empty() ? "" : " (" + whys[x] + ")");
+				grouped++;
+			}
+			ev["clips"].push_back({{"id", m.value("id", "")}, {"score", m.value("score", 0.0)}, {"trigger", m.value("trigger", "")}, {"role", role}});
+			for (auto &row : report)
+				if (row.value("id", "") == m.value("id", "")) {
+					row["event_id"] = ev["id"];
+					row["event_role"] = role;
+				}
+			if (apply) {
+				m["event_id"] = ev["id"];
+				m["event_role"] = role;
+				if (reason.empty())
+					m.erase("event_reason");
+				else
+					m["event_reason"] = reason;
+				write_meta(items[x].dir, m);
+				update_library(root, m);
+			}
+		}
+	}
+	if (apply)
+		events_save(root, evs);
+	logln("Acontecimientos: " + std::to_string(members.size()) + " distintos; " + std::to_string(grouped) + " clip(s) agrupados como duplicado o versión");
+	std::cout << "acontecimientos " << members.size() << ", agrupados " << grouped << "\n";
 	{
 		std::ofstream f(root / "rescore_report.json", std::ios::binary);
 		f << report.dump(2);
@@ -2704,13 +2807,13 @@ static int engine_main(const std::vector<std::string> &args)
 		sc = R.score;
 		rs = R.reasons;
 	};
-	bool manual_trigger = o.trigger == "auto" || o.trigger == "hotkey" || o.trigger == "manual" || o.trigger == "panel" ||
-			      o.trigger == "gesto";
+	// pedido por el usuario (se conserva siempre); «auto» es la detección por audio y sí se deduplica
+	bool manual_trigger = o.trigger == "hotkey" || o.trigger == "manual" || o.trigger == "panel" || o.trigger == "gesto";
 	// --- elegir momentos ---
 	std::vector<SmartMoment> picks;
 	bool smart = o.trigger == "continuo" || o.trigger == "import" || smart_force;
 	if (smart) {
-		picks = select_smart(F, an.words, an.duration, max_clips, skip_before, scorer);
+		picks = select_smart(F, an.words, an.duration, max_clips + (o.trigger == "continuo" ? 2 : 0), skip_before, scorer);
 		logln("Detección inteligente: " + std::to_string(picks.size()) + " momentos candidatos");
 	}
 	if (picks.empty() && !(smart && o.trigger == "continuo")) {
@@ -2745,6 +2848,85 @@ static int engine_main(const std::vector<std::string> &args)
 			return 0;
 		}
 	}
+	// --- acontecimientos: no producir el mismo momento dos veces (etapa 2) ---
+	std::unique_ptr<EventsLock> ev_lock(new EventsLock(o.outdir));
+	json events = events_load(o.outdir);
+	std::vector<json> ev_info(picks.size()); // por pick: event_id, role, reason
+	bool live = o.trigger != "import";
+	if (live) {
+		double src_start = id_secs(stamp) - an.duration; // el búfer termina cuando se lanzó el motor
+		std::vector<SmartMoment> kept;
+		std::vector<json> kept_info;
+		for (size_t pi = 0; pi < picks.size(); pi++) {
+			const Moment &m = picks[pi].m;
+			double s0 = src_start + m.start, e0 = src_start + m.end, p0 = src_start + m.peak;
+			auto ws = word_sig(an.words, m.start, m.end);
+			std::string why, what;
+			int ei = find_event(events, s0, e0, p0, ws, why);
+			json info;
+			if (ei < 0) {
+				std::string evid = "ev-" + stamp + "-" + std::to_string(pi + 1);
+				json words = json::array();
+				for (auto &w : ws)
+					words.push_back(w);
+				events.push_back({{"id", evid}, {"start", s0}, {"end", e0}, {"peak", p0}, {"type", picks[pi].type}, {"words", words},
+						  {"best_score", m.score}, {"clips", json::array()}, {"skipped", json::array()}});
+				info = {{"event_id", evid}, {"event_role", "principal"}};
+			} else {
+				json &ev = events[ei];
+				double best = ev.value("best_score", 0.0);
+				bool creative = creative_difference(ev, picks[pi].type, m.end - m.start, what);
+				if (manual_trigger) {
+					info = {{"event_id", ev["id"]}, {"event_role", "versión"}, {"event_reason", "pedido por ti; mismo momento (" + why + ")"}};
+				} else if (creative) {
+					info = {{"event_id", ev["id"]}, {"event_role", "versión"}, {"event_reason", what + "; mismo momento (" + why + ")"}};
+				} else if (m.score >= best + 10) {
+					info = {{"event_id", ev["id"]}, {"event_role", "principal"},
+						{"event_reason", "mejor que la versión anterior (" + std::to_string((int)m.score) + " frente a " + std::to_string((int)best) + ")"}};
+				} else {
+					logln("Duplicado omitido: " + picks[pi].type + " " + fx3(m.start) + "–" + fx3(m.end) + " s (puntuación " +
+					      std::to_string((int)m.score) + ") es el mismo momento que " + ev.value("id", "") + " (" + why + ")");
+					ev["skipped"].push_back({{"score", m.score}, {"trigger", o.trigger}, {"at", stamp}, {"why", why}});
+					continue;
+				}
+				if (m.score > best)
+					ev["best_score"] = m.score;
+			}
+			kept.push_back(picks[pi]);
+			kept_info.push_back(info);
+		}
+		if (kept.size() < picks.size())
+			logln("Acontecimientos: " + std::to_string(picks.size() - kept.size()) + " duplicado(s) omitido(s)");
+		picks = kept;
+		ev_info = kept_info;
+	}
+	if ((int)picks.size() > max_clips) {
+		picks.resize(max_clips);
+		ev_info.resize(max_clips);
+	}
+	if (live) {
+		for (size_t ci = 0; ci < picks.size(); ci++) { // registrar los clips que se van a producir
+			std::string cid = picks.size() > 1 ? stamp + "-" + std::to_string(ci + 1) : stamp;
+			for (auto &ev : events)
+				if (ev_info[ci].is_object() && ev.value("id", "") == ev_info[ci].value("event_id", "")) {
+					ev["clips"].push_back({{"id", cid}, {"score", picks[ci].m.score}, {"trigger", o.trigger},
+							       {"role", ev_info[ci].value("event_role", "")}});
+					if (ev_info[ci].value("event_role", "") == "principal")
+						ev["best"] = cid;
+				}
+		}
+		events_save(o.outdir, events);
+	}
+	ev_lock.reset();
+	if (picks.empty() && o.trigger == "continuo") { // todo lo bueno de esta ventana ya estaba en otros clips
+		logln("Captura continua: los momentos de esta ventana ya están en clips anteriores; se descarta");
+		g_log.close();
+		std::error_code ec;
+		fs::remove_all(work, ec);
+		fs::remove(o.input, ec);
+		std::cout << "descartado\n";
+		return 0;
+	}
 	int made = 0;
 	std::string first_dir;
 	for (int ci = 0; ci < (int)picks.size(); ci++) {
@@ -2778,6 +2960,8 @@ static int engine_main(const std::vector<std::string> &args)
 			meta.update(score_meta_fields(R, manual_trigger));
 			if (manual_trigger)
 				meta["manual"] = true;
+			if (ci < (int)ev_info.size() && ev_info[ci].is_object())
+				meta.update(ev_info[ci]);
 		}
 		bool ok = produce_clip(t, an, cdir, m, ed, o.formats, pr, meta);
 		std::string folder = cstamp + "_" + slugify(meta.value("title", "clip"));

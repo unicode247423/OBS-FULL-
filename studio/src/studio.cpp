@@ -432,6 +432,73 @@ static int run_engine(const std::vector<std::string> &args, const fs::path &log_
 #endif
 }
 
+// «Copiar vídeo»: el archivo real en el portapapeles (CF_HDROP + efecto copiar), como Copiar en el Explorador.
+// Probado en la etapa 0: los datos quedan aunque el programa que copió siga o no abierto.
+static bool copy_file_to_clipboard(const fs::path &p)
+{
+#ifdef _WIN32
+	std::wstring w = fs::path(p).make_preferred().wstring();
+	HGLOBAL hd = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + (w.size() + 2) * sizeof(wchar_t));
+	if (!hd)
+		return false;
+	DROPFILES *df = (DROPFILES *)GlobalLock(hd);
+	df->pFiles = sizeof(DROPFILES);
+	df->fWide = TRUE;
+	memcpy((char *)df + sizeof(DROPFILES), w.c_str(), w.size() * sizeof(wchar_t));
+	GlobalUnlock(hd);
+	HGLOBAL he = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+	*(DWORD *)GlobalLock(he) = DROPEFFECT_COPY;
+	GlobalUnlock(he);
+	bool ok = false;
+	for (int i = 0; i < 20 && !ok; i++) {
+		if (OpenClipboard(nullptr)) {
+			EmptyClipboard();
+			ok = SetClipboardData(CF_HDROP, hd) != nullptr;
+			SetClipboardData((UINT)RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), he);
+			CloseClipboard();
+		} else {
+			Sleep(50);
+		}
+	}
+	if (!ok) {
+		GlobalFree(hd);
+		GlobalFree(he);
+	}
+	return ok;
+#else
+	(void)p;
+	return false;
+#endif
+}
+
+// ventana nativa de arrastre (aivc-dragtile.exe, junto al motor): entrega el archivo original como el Explorador
+static bool launch_drag_tile(const fs::path &video, std::string &err)
+{
+	fs::path exe = g_engine.parent_path() / "aivc-dragtile.exe";
+	if (!fs::exists(exe)) {
+		err = "falta aivc-dragtile.exe junto al motor";
+		return false;
+	}
+#ifdef _WIN32
+	std::wstring cmd = L"\"" + exe.wstring() + L"\" \"" + fs::path(video).make_preferred().wstring() + L"\"";
+	STARTUPINFOW si{};
+	si.cb = sizeof si;
+	PROCESS_INFORMATION pi{};
+	std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+	buf.push_back(0);
+	if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+		err = "no se pudo abrir la ventana de arrastre";
+		return false;
+	}
+	CloseHandle(pi.hThread);
+	CloseHandle(pi.hProcess);
+	return true;
+#else
+	err = "solo en Windows";
+	return false;
+#endif
+}
+
 static void open_in_shell(const fs::path &p0, bool select)
 {
 #ifdef _WIN32
@@ -1042,6 +1109,29 @@ int studio_main(int argc, char **argv)
 		f = clip_file(d, m, fmt);
 		bool play = req.has_param("play");
 		open_in_shell(f, !play);
+		json_reply(res, {{"ok", true}, {"path", u8(f)}});
+	});
+
+	// copiar el vídeo al portapapeles / abrir la ventana nativa de arrastre
+	srv.Post(R"(/api/clips/([A-Za-z0-9\-]+)/(copy|dragtile))", [](const httplib::Request &req, httplib::Response &res) {
+		fs::path d = clip_dir_for(req.matches[1]);
+		if (d.empty())
+			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
+		json m = read_meta(d);
+		std::string fmt = req.has_param("fmt") ? req.get_param_value("fmt") : first_fmt(m);
+		fs::path f = clip_file(d, m, fmt);
+		std::error_code ec;
+		if (!fs::exists(f, ec) && !relink(d, m, fmt))
+			return json_reply(res, {{"error", "El vídeo ya no está en " + u8(f) + ". Fue movido o eliminado."}}, 404);
+		f = clip_file(d, m, fmt);
+		if (req.matches[2] == "copy") {
+			if (!copy_file_to_clipboard(f))
+				return json_reply(res, {{"error", "No se pudo usar el portapapeles; inténtalo de nuevo"}}, 500);
+			return json_reply(res, {{"ok", true}, {"path", u8(f)}});
+		}
+		std::string err;
+		if (!launch_drag_tile(f, err))
+			return json_reply(res, {{"error", err}}, 500);
 		json_reply(res, {{"ok", true}, {"path", u8(f)}});
 	});
 
