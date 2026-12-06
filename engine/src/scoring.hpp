@@ -554,9 +554,21 @@ static std::string make_title_v2(const std::vector<Word> &words, double a, doubl
 		}
 	static const std::vector<std::string> ENDS = {" en pleno directo", " sin avisar", " en el último segundo", " y nadie lo esperaba",
 						      " otra vez", " de la noche", " a mitad de partida", " cuando menos lo esperaba"};
+	auto repeats = [](const std::string &phrase, const std::string &end) { // «… en directo en pleno directo»
+		std::string pk = title_key(phrase);
+		std::istringstream is(end);
+		std::string w;
+		while (is >> w)
+			if (w.size() >= 5 && pk.find(title_key(w)) != std::string::npos)
+				return true;
+		return false;
+	};
 	for (size_t e = 0; e < ENDS.size(); e++)
 		for (size_t k = 0; k < pool.size(); k++) {
-			std::string t = pool[(h + k) % pool.size()] + ENDS[(h / 7 + e) % ENDS.size()];
+			const std::string &ph = pool[(h + k) % pool.size()], &en = ENDS[(h / 7 + e) % ENDS.size()];
+			if (repeats(ph, en))
+				continue;
+			std::string t = ph + en;
 			if (!used.count(title_key(t)))
 				return t;
 		}
