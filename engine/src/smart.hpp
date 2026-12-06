@@ -147,8 +147,9 @@ static void audio_rhythm(const std::vector<float> &pcm, int rate, size_t n100, s
 	}
 }
 
+// movimiento normalizado (0..1); opcionalmente movimiento sin normalizar (0..255) y brillo medio por 100 ms
 static std::vector<double> video_motion(const fs::path &ffmpeg, const fs::path &in, double duration, const fs::path &work,
-					size_t n100)
+					size_t n100, std::vector<double> *raw_out = nullptr, std::vector<double> *luma_out = nullptr)
 {
 	std::vector<double> m(n100, 0.0);
 	fs::path raw = work / "motion.raw";
@@ -167,6 +168,26 @@ static std::vector<double> video_motion(const fs::path &ffmpeg, const fs::path &
 		for (size_t k = 0; k < fsz; k++)
 			s += std::abs((int)(unsigned char)d[f * fsz + k] - (int)(unsigned char)d[(f - 1) * fsz + k]);
 		diff[f] = s / fsz;
+	}
+	if (raw_out || luma_out) {
+		std::vector<double> lum(nf, 0.0);
+		for (size_t f = 0; f < nf; f++) {
+			double s = 0;
+			for (size_t k = 0; k < fsz; k++)
+				s += (unsigned char)d[f * fsz + k];
+			lum[f] = s / fsz;
+		}
+		if (raw_out)
+			raw_out->assign(n100, 0.0);
+		if (luma_out)
+			luma_out->assign(n100, 0.0);
+		for (size_t i = 0; i < n100 && nf; i++) {
+			size_t f = std::min(nf - 1, (size_t)(i * 0.4));
+			if (raw_out)
+				(*raw_out)[i] = diff[std::max<size_t>(f, 1)];
+			if (luma_out)
+				(*luma_out)[i] = lum[f];
+		}
 	}
 	double p95 = std::max(1.0, percentile(diff, 0.95));
 	for (size_t i = 0; i < n100; i++) {
@@ -193,8 +214,65 @@ static const TypeSpec TYPES[] = {{"risas", "😂 Risas", 12, 60, 7},
 				 {"baile", "💃 Baile / música", 10, 60, 3},
 				 {"epico", "⚡ Momento épico", 12, 45, 8}};
 
+struct TypeSignals {
+	std::vector<std::vector<double>> sig; // 0 risas, 1 pelea, 2 consejo (vacío), 3 baile, 4 épico
+	std::vector<double> en3, en10, mot, wps, laugh, lexe, lexl;
+};
+
+// Señales por tipo a partir de una energía normalizada 0..1 (por ventana para detectar, por sesión para puntuar)
+static TypeSignals type_signals(const Features &F, const std::vector<Word> &words, const std::vector<Sentence> &sents,
+				const std::vector<double> &en)
+{
+	size_t n = en.size();
+	TypeSignals T;
+	std::vector<double> lexl(n, 0.0), lexc(n, 0.0), lexe(n, 0.0), wps(n, 0.0);
+	for (auto &w : words) {
+		if (n == 0)
+			break;
+		size_t i = std::min(n - 1, (size_t)(std::max(0.0, w.start) / 0.1));
+		wps[i] += 1;
+		if (lex_hits(w.text, LEX_LAUGH))
+			lexl[i] += 1;
+	}
+	for (auto &s : sents) {
+		int c = lex_hits(s.text, LEX_CONFLICT), e = lex_hits(s.text, LEX_EPIC);
+		int excl = (int)std::count(s.text.begin(), s.text.end(), '!') + (int)std::count(s.text.begin(), s.text.end(), '?');
+		for (size_t i = (size_t)(std::max(0.0, s.a) / 0.1); i < n && i * 0.1 <= s.b; i++) {
+			lexc[i] += c * 0.5 + excl * 0.15;
+			lexe[i] += e * 0.6;
+		}
+	}
+	wps = smooth_v(wps, 15);
+	for (auto &x : wps)
+		x *= 10; // palabras por segundo
+	T.en3 = smooth_v(en, 15);
+	T.en10 = smooth_v(en, 50);
+	std::vector<double> motion = F.motion;
+	motion.resize(n, 0.0);
+	std::vector<double> laugh = F.laugh, music = F.music;
+	laugh.resize(n, 0.0);
+	music.resize(n, 0.0);
+	T.mot = smooth_v(motion, 10);
+	T.sig.assign(5, std::vector<double>(n, 0.0));
+	auto ll = smooth_v(lexl, 15), lc = smooth_v(lexc, 30), le = smooth_v(lexe, 15), lg = smooth_v(laugh, 5);
+	for (size_t i = 0; i < n; i++) {
+		T.sig[0][i] = 0.7 * lg[i] * (0.4 + T.en3[i]) + std::min(1.0, ll[i] * 8);
+		T.sig[1][i] = 0.45 * T.en10[i] + 0.25 * std::clamp((wps[i] - 2.2) / 2.5, 0.0, 1.0) + std::min(0.8, lc[i] * 4);
+		T.sig[3][i] = music[i] * (0.3 + 0.7 * T.mot[i]) * (wps[i] < 1.2 ? 1.0 : 0.4);
+		T.sig[4][i] = 0.6 * std::pow(T.en3[i], 2) + std::min(0.8, le[i] * 6) + 0.2 * T.mot[i];
+	}
+	T.wps = wps;
+	T.laugh = lg;
+	T.lexe = le;
+	T.lexl = ll;
+	return T;
+}
+
+// Puntuación externa (scoring.hpp): fija score y razones de cada candidato
+using SmartScorer = std::function<void(double a, double b, double peak, int type, double &score, json &reasons)>;
+
 static std::vector<SmartMoment> select_smart(const Features &F, const std::vector<Word> &words, double duration,
-					     int max_clips, double skip_before)
+					     int max_clips, double skip_before, const SmartScorer &scorer = nullptr)
 {
 	size_t n = F.e.size();
 	std::vector<SmartMoment> out;
@@ -203,38 +281,12 @@ static std::vector<SmartMoment> select_smart(const Features &F, const std::vecto
 	auto sents = build_sentences(words);
 	double floor_db = percentile(F.e, 0.2), loud_db = percentile(F.e, 0.97);
 	double span = std::max(6.0, loud_db - floor_db);
-	std::vector<double> en(n), lexl(n, 0.0), lexc(n, 0.0), lexe(n, 0.0), wps(n, 0.0);
+	std::vector<double> en(n);
 	for (size_t i = 0; i < n; i++)
 		en[i] = std::clamp((F.e[i] - floor_db) / span, 0.0, 1.0);
-	for (auto &w : words) {
-		size_t i = std::min(n - 1, (size_t)(w.start / 0.1));
-		wps[i] += 1;
-		if (lex_hits(w.text, LEX_LAUGH))
-			lexl[i] += 1;
-	}
-	for (auto &s : sents) {
-		int c = lex_hits(s.text, LEX_CONFLICT), e = lex_hits(s.text, LEX_EPIC);
-		int excl = (int)std::count(s.text.begin(), s.text.end(), '!') + (int)std::count(s.text.begin(), s.text.end(), '?');
-		for (size_t i = (size_t)(s.a / 0.1); i < n && i * 0.1 <= s.b; i++) {
-			lexc[i] += c * 0.5 + excl * 0.15;
-			lexe[i] += e * 0.6;
-		}
-	}
-	wps = smooth_v(wps, 15);
-	for (auto &x : wps)
-		x *= 10; // palabras por segundo
-	auto en3 = smooth_v(en, 15), en10 = smooth_v(en, 50);
-	auto mot = smooth_v(F.motion, 10);
-
-	// señales por tipo (0..~1.5)
-	std::vector<std::vector<double>> sig(5, std::vector<double>(n, 0.0));
-	auto ll = smooth_v(lexl, 15), lc = smooth_v(lexc, 30), le = smooth_v(lexe, 15), lg = smooth_v(F.laugh, 5);
-	for (size_t i = 0; i < n; i++) {
-		sig[0][i] = 0.7 * lg[i] * (0.4 + en3[i]) + std::min(1.0, ll[i] * 8);
-		sig[1][i] = 0.45 * en10[i] + 0.25 * std::clamp((wps[i] - 2.2) / 2.5, 0.0, 1.0) + std::min(0.8, lc[i] * 4);
-		sig[3][i] = F.music[i] * (0.3 + 0.7 * mot[i]) * (wps[i] < 1.2 ? 1.0 : 0.4);
-		sig[4][i] = 0.6 * std::pow(en3[i], 2) + std::min(0.8, le[i] * 6) + 0.2 * mot[i];
-	}
+	TypeSignals TS = type_signals(F, words, sents, en);
+	auto &sig = TS.sig;
+	auto &en3 = TS.en3;
 	struct Cand {
 		double a, b, peak, score;
 		int type;
@@ -313,26 +365,38 @@ static std::vector<SmartMoment> select_smart(const Features &F, const std::vecto
 		cands.back().score = strength;
 		si = sj;
 	}
+	// puntuación: v2 (scoring.hpp) si se proporciona; si no, la heurística v0.3
+	if (scorer) {
+		for (auto &c : cands) {
+			json rs = json::array();
+			double sc = 0;
+			scorer(c.a, c.b, c.peak, c.type, sc, rs);
+			c.score = sc;
+			c.reasons = rs;
+		}
+	} else {
 	// puntuación común
-	for (auto &c : cands) {
-		size_t ia = (size_t)(c.a / 0.1), ib = std::min(n, (size_t)(c.b / 0.1));
-		double mx = 0, hook = 0;
-		for (size_t i = ia; i < ib; i++)
-			mx = std::max(mx, c.type == 2 ? 0.0 : sig[c.type][i]);
-		for (size_t i = ia; i < std::min(ib, ia + 30); i++)
-			hook = std::max(hook, en3[i]);
-		double strength = c.type == 2 ? c.score : std::clamp(mx, 0.0, 1.2);
-		bool ends_clean = false;
-		for (auto &s : sents)
-			if (std::fabs(s.b + 0.4 - c.b) < 0.6)
-				ends_clean = true;
-		double sc = 55 * std::min(1.0, strength) + 20 * hook + (ends_clean ? 10 : 0) + 15 * std::min(1.0, (c.b - c.a) / 30.0);
-		c.score = std::clamp(sc, 0.0, 100.0);
-		c.reasons.push_back({{"factor", "gancho"}, {"valor", (int)std::lround(hook * 100)}, {"explicacion", "Fuerza de los primeros 3 segundos"}});
-		if (ends_clean)
-			c.reasons.push_back({{"factor", "cierre"}, {"valor", 1}, {"explicacion", "Termina al final de una frase"}});
+		for (auto &c : cands) {
+			size_t ia = (size_t)(c.a / 0.1), ib = std::min(n, (size_t)(c.b / 0.1));
+			double mx = 0, hook = 0;
+			for (size_t i = ia; i < ib; i++)
+				mx = std::max(mx, c.type == 2 ? 0.0 : sig[c.type][i]);
+			for (size_t i = ia; i < std::min(ib, ia + 30); i++)
+				hook = std::max(hook, en3[i]);
+			double strength = c.type == 2 ? c.score : std::clamp(mx, 0.0, 1.2);
+			bool ends_clean = false;
+			for (auto &s : sents)
+				if (std::fabs(s.b + 0.4 - c.b) < 0.6)
+					ends_clean = true;
+			double sc = 55 * std::min(1.0, strength) + 20 * hook + (ends_clean ? 10 : 0) + 15 * std::min(1.0, (c.b - c.a) / 30.0);
+			c.score = std::clamp(sc, 0.0, 100.0);
+			c.reasons.push_back({{"factor", "gancho"}, {"valor", (int)std::lround(hook * 100)}, {"explicacion", "Fuerza de los primeros 3 segundos"}});
+			if (ends_clean)
+				c.reasons.push_back({{"factor", "cierre"}, {"valor", 1}, {"explicacion", "Termina al final de una frase"}});
+		}
 	}
 	std::sort(cands.begin(), cands.end(), [](const Cand &x, const Cand &y) { return x.score > y.score; });
+	// variedad: un segundo clip del mismo tipo solo entra si sigue siendo de los mejores (sin tocar su puntuación)
 	std::map<int, int> per_type;
 	for (auto &c : cands) {
 		if ((int)out.size() >= max_clips)
@@ -347,7 +411,9 @@ static std::vector<SmartMoment> select_smart(const Features &F, const std::vecto
 		}
 		if (overlap)
 			continue;
-		double sc = c.score - 8.0 * per_type[c.type]; // variedad
+		if (per_type[c.type] > 0 && c.score - 8.0 * per_type[c.type] < (out.empty() ? 0 : out.back().m.score - 15))
+			continue;
+		double sc = c.score;
 		SmartMoment sm;
 		sm.m.start = c.a;
 		sm.m.end = c.b;

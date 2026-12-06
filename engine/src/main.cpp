@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -41,7 +42,7 @@
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
-static const char *ENGINE_VERSION = "0.3.1";
+static const char *ENGINE_VERSION = "0.4.0";
 
 // ---------------------------------------------------------------------------
 // Utilidades de texto y rutas
@@ -380,7 +381,7 @@ static Moment select_moment(const std::vector<double> &e, const std::vector<Word
 		double energy = (sm[i] - floor_db) / span;
 		double ex = excite_at(words, t - 3, t + 3);
 		double bias = 0;
-		if (trigger == "auto" || trigger == "hotkey" || trigger == "manual") {
+		if (trigger == "auto" || trigger == "hotkey" || trigger == "manual" || trigger == "panel" || trigger == "gesto") {
 			// el momento suele estar en los últimos ~25 s del búfer
 			double from_end = duration - t;
 			bias = from_end < 25 ? 0.15 : (from_end < 45 ? 0.05 : 0);
@@ -1886,6 +1887,7 @@ static std::vector<std::string> split(const std::string &s, char d)
 }
 
 #include "smart.hpp"
+#include "scoring.hpp"
 
 // Picos secundarios para zoom/impacto (tiempos del clip original)
 static std::vector<double> find_punches(const std::vector<double> &e, double a, double b, double main_peak)
@@ -1923,6 +1925,7 @@ struct Analysis {
 	int sw = 1920, sh = 1080;
 	std::vector<double> e;
 	std::vector<double> laugh, music;
+	std::vector<double> clip; // fracción de muestras saturadas por 100 ms
 	std::vector<Word> words;
 	std::string asr = "sin_modelo";
 };
@@ -2047,8 +2050,14 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 
 	// texto
 	std::string title = meta.value("title", "");
-	if (title.empty())
-		title = make_title(an.words, m, meta.value("category", "gaming"));
+	if (title.empty()) {
+		int tyi = 4;
+		for (int k = 0; k < 5; k++)
+			if (meta.value("type", "") == TYPES[k].type)
+				tyi = k;
+		title = make_title_v2(an.words, m.start, m.end, m.peak, tyi, library_titles(dir.parent_path().parent_path(), meta.value("id", "")),
+				      meta.value("id", ""));
+	}
 	std::string hook = ed.hook_text.empty() ? title : ed.hook_text;
 	fs::path sfx_dir;
 	try {
@@ -2129,6 +2138,15 @@ static bool load_energy(const Tools &t, Analysis &an, const fs::path &work)
 	auto pcm = read_wav_s16_mono(wav, rate);
 	an.e = energy_frames(pcm, rate);
 	audio_rhythm(pcm, rate, an.e.size(), an.laugh, an.music);
+	an.clip.assign(an.e.size(), 0.0);
+	size_t hop = (size_t)rate / 10;
+	for (size_t i = 0; i < an.clip.size(); i++) {
+		size_t c = 0;
+		for (size_t k = i * hop; k < std::min(pcm.size(), (i + 1) * hop); k++)
+			if (std::fabs(pcm[k]) >= 0.985f)
+				c++;
+		an.clip[i] = (double)c / std::max<size_t>(1, hop);
+	}
 	return true;
 }
 
@@ -2313,6 +2331,218 @@ static int rerender_main(const fs::path &dir0)
 	return ok ? 0 : 5;
 }
 
+// ---------------------------------------------------------------------------
+// Repuntuar la biblioteca (v2) sin tocar las grabaciones: usa source.mp4 y words.json de cada proyecto.
+// Sin --apply solo informa. Con --apply guarda una copia meta.v1.json y actualiza puntuación, razones,
+// tipo de los clips manuales y los títulos genéricos (renombrando el vídeo exportado y sus fichas).
+// ---------------------------------------------------------------------------
+static void rename_exports(json &meta, const std::string &new_title)
+{
+	std::string id = meta.value("id", "");
+	json files = meta.value("files", json::object()), out = json::object();
+	auto formats = meta.value("formats", json::array());
+	std::string base_used;
+	for (auto &[fmt, v] : files.items()) {
+		fs::path cur = aivc::from_utf8(v.get<std::string>());
+		if (!fs::exists(cur)) {
+			out[fmt] = v;
+			continue;
+		}
+		bool first = !formats.empty() && formats[0].get<std::string>() == fmt;
+		std::string suffix = first ? "" : "_" + fmt;
+		std::string base0 = aivc::safe_base(new_title, aivc::fallback_base(meta.value("created", ""), id));
+		std::string base = aivc::unique_base(cur.parent_path(), base0, suffix, id);
+		fs::path target = cur.parent_path() / aivc::from_utf8(base + suffix + ".mp4");
+		std::string err;
+		if (target != cur && !aivc::move_with_sidecars(cur, target, err)) {
+			logln("No se pudo renombrar " + path_utf8(cur) + ": " + err);
+			out[fmt] = v;
+			continue;
+		}
+		out[fmt] = path_utf8(target);
+		if (first)
+			base_used = base;
+	}
+	meta["files"] = out;
+	if (!base_used.empty())
+		meta["file_base"] = base_used;
+	for (auto &[fmt, v] : out.items()) {
+		fs::path f = aivc::from_utf8(v.get<std::string>());
+		if (fs::exists(f))
+			aivc::write_sidecars(f, meta, fmt);
+	}
+}
+
+static int rescore_main(const fs::path &root0, bool apply)
+{
+	fs::path root = fs::absolute(root0);
+	Tools t = find_tools();
+	fs::path work = root / "clips" / "_rescore_tmp";
+	std::error_code ec;
+	fs::create_directories(work, ec);
+	g_log.open(root / "rescore.log", std::ios::app);
+	logln(std::string("aivc-engine ") + ENGINE_VERSION + " · repuntuar biblioteca " + path_utf8(root) + (apply ? " (aplicar)" : " (solo informe)"));
+	struct Item {
+		fs::path dir;
+		json meta;
+		Analysis an;
+		Features F;
+		std::vector<double> mraw, luma;
+		bool src = false;
+		double floor = 0, loud = 0;
+	};
+	std::vector<Item> items;
+	for (auto &d : fs::directory_iterator(root / "clips", ec)) {
+		std::string name = path_utf8(d.path().filename());
+		if (!d.is_directory() || name == "_papelera" || name == "_rescore_tmp" || name.size() > 4 && name.substr(name.size() - 4) == "_tmp")
+			continue;
+		Item it;
+		it.dir = d.path();
+		try {
+			it.meta = json::parse(read_file(d.path() / "meta.json"));
+		} catch (...) {
+			continue;
+		}
+		items.push_back(std::move(it));
+	}
+	std::sort(items.begin(), items.end(), [](const Item &x, const Item &y) { return x.meta.value("id", "") < y.meta.value("id", ""); });
+	// títulos usados (para no repetir) y repetidos
+	std::map<std::string, int> title_count;
+	for (auto &it : items)
+		title_count[title_key(it.meta.value("title", ""))]++;
+	std::set<std::string> used;
+	for (auto &[k, c] : title_count)
+		used.insert(k);
+
+	// 1ª pasada: análisis de audio y vídeo de cada source.mp4
+	std::map<std::string, std::vector<double>> day_floor, day_loud;
+	int k = 0;
+	for (auto &it : items) {
+		k++;
+		fs::path src = it.dir / "source.mp4";
+		if (!fs::exists(src)) { // clips manuales: su fuente es la grabación del búfer (no se toca)
+			fs::path sc = aivc::from_utf8(it.meta.value("source_clip", ""));
+			if (!sc.empty() && fs::exists(sc))
+				src = sc;
+		}
+		try {
+			it.an.words = words_from_json(json::parse(read_file(it.dir / "words.json")));
+		} catch (...) {
+		}
+		it.an.asr = it.meta.value("asr", "sin_modelo");
+		if (!fs::exists(src))
+			continue;
+		it.an.input = src;
+		it.an.duration = probe_duration(t, src, work, it.an.sw, it.an.sh);
+		if (it.an.duration <= 0.5 || !load_energy(t, it.an, work))
+			continue;
+		it.F.e = it.an.e;
+		it.F.laugh = it.an.laugh;
+		it.F.music = it.an.music;
+		it.F.motion = video_motion(t.ffmpeg, src, it.an.duration, work, it.an.e.size(), &it.mraw, &it.luma);
+		it.src = true;
+		it.floor = percentile(it.an.e, 0.2);
+		it.loud = percentile(it.an.e, 0.97);
+		std::string day = it.meta.value("id", "").substr(0, 8);
+		day_floor[day].push_back(it.floor);
+		day_loud[day].push_back(it.loud);
+		std::cout << "analizado " << k << "/" << items.size() << " " << it.meta.value("id", "") << "\n" << std::flush;
+	}
+	fs::remove(work / "audio16k.wav", ec);
+
+	// 2ª pasada: puntuación v2 con la línea base de cada día (sesión)
+	json report = json::array();
+	int changed_titles = 0, rescored = 0;
+	for (auto &it : items) {
+		json &m = it.meta;
+		std::string id = m.value("id", "");
+		json row = {{"id", id}, {"old_score", m.value("score", 0.0)}, {"trigger", m.value("trigger", "")}, {"old_title", m.value("title", "")},
+			    {"source", it.src}};
+		std::string trig = m.value("trigger", "");
+		bool manual = trig == "auto" || trig == "hotkey" || trig == "manual" || trig == "panel" || trig == "gesto";
+		json upd = json::object();
+		int tyi = -1;
+		if (!manual)
+			for (int q = 0; q < 5; q++)
+				if (m.value("type", "") == TYPES[q].type)
+					tyi = q;
+		double a = m["moment"].value("start", 0.0), b = m["moment"].value("end", 0.0), pk = m["moment"].value("peak", (a + b) / 2);
+		if (it.src && b > a) {
+			std::string day = id.substr(0, 8);
+			SessionStats S;
+			auto med = [](std::vector<double> v) {
+				std::sort(v.begin(), v.end());
+				return v.empty() ? 0.0 : v[v.size() / 2];
+			};
+			S.floor = med(day_floor[day]);
+			S.loud = med(day_loud[day]);
+			S.n = (int)day_floor[day].size();
+			ScoreInput SI = prepare_score(it.F, it.an.clip, it.mraw, it.luma, it.an.words, it.an.asr, it.an.duration, S);
+			ScoreResult R = score_v2(SI, a, b, pk, tyi);
+			upd = score_meta_fields(R, manual);
+			if (tyi < 0) {
+				upd["type"] = TYPES[R.type].type;
+				upd["type_label"] = TYPES[R.type].label;
+			}
+			tyi = R.type;
+			row["new_score"] = R.score;
+			row["factors"] = R.factors;
+			row["type"] = TYPES[R.type].type;
+			rescored++;
+		} else {
+			// sin source.mp4 no se puede volver a medir: se corrige solo el texto erróneo del modelo de voz
+			json rs = m.value("reasons", json::array());
+			bool words = it.an.words.size() >= 2;
+			for (auto &r : rs)
+				if (!words && r.value("factor", "") == "voz") {
+					std::string asr = m.value("asr", "");
+					r["explicacion"] = asr == "ok" ? "No se detectó voz en el clip"
+								      : (asr == "fallo" ? "La transcripción falló" : "Falta el modelo de voz");
+				}
+			upd["reasons"] = rs;
+			row["new_score"] = m.value("score", 0.0);
+			row["note"] = "sin source.mp4: puntuación sin cambios";
+			if (tyi < 0)
+				for (int q = 0; q < 5; q++)
+					if (m.value("type", "") == TYPES[q].type)
+						tyi = q;
+		}
+		// título genérico → título por contenido
+		std::string title = m.value("title", "");
+		if (is_generic_title(title)) {
+			used.erase(title_key(title));
+			std::string nt = make_title_v2(it.an.words, a, b, pk, tyi < 0 ? 4 : tyi, used, id);
+			used.insert(title_key(title)); // el antiguo sigue ocupado por los demás clips repetidos
+			used.insert(title_key(nt));
+			if (nt != title) {
+				upd["title"] = nt;
+				row["new_title"] = nt;
+				changed_titles++;
+			}
+		}
+		report.push_back(row);
+		if (apply && !upd.empty()) {
+			if (!fs::exists(it.dir / "meta.v1.json"))
+				fs::copy_file(it.dir / "meta.json", it.dir / "meta.v1.json", ec);
+			std::string new_title = upd.value("title", "");
+			m.update(upd);
+			if (!new_title.empty())
+				rename_exports(m, new_title);
+			m["rescored"] = now_stamp("%Y-%m-%d %H:%M:%S");
+			write_meta(it.dir, m);
+			update_library(root, m);
+		}
+	}
+	fs::remove_all(work, ec);
+	{
+		std::ofstream f(root / "rescore_report.json", std::ios::binary);
+		f << report.dump(2);
+	}
+	logln("Repuntuados " + std::to_string(rescored) + " de " + std::to_string(items.size()) + "; títulos nuevos: " + std::to_string(changed_titles));
+	std::cout << "repuntuados " << rescored << " de " << items.size() << ", titulos nuevos " << changed_titles << "\n";
+	return 0;
+}
+
 static int engine_main(const std::vector<std::string> &args)
 {
 	Options o;
@@ -2370,6 +2600,14 @@ static int engine_main(const std::vector<std::string> &args)
 			}
 		} else if (a == "--rerender")
 			return rerender_main(utf8_path(next()));
+		else if (a == "--rescore-all") {
+			fs::path r = utf8_path(next());
+			bool ap = false;
+			for (auto &x : args)
+				if (x == "--apply")
+					ap = true;
+			return rescore_main(r, ap);
+		}
 		else if (a == "--version") {
 			std::cout << ENGINE_VERSION << "\n";
 			return 0;
@@ -2450,16 +2688,29 @@ static int engine_main(const std::vector<std::string> &args)
 	logln("Palabras transcritas: " + std::to_string(an.words.size()) + " (" + an.asr + ")");
 
 	CategoryProfile pr = profile_for(o.category);
+	// --- análisis común para detectar y puntuar (v2) ---
+	Features F;
+	F.e = an.e;
+	F.laugh = an.laugh;
+	F.music = an.music;
+	std::vector<double> motion_raw, luma;
+	F.motion = video_motion(t.ffmpeg, an.input, an.duration, work, an.e.size(), &motion_raw, &luma);
+	SessionStats S = session_blend(o.outdir, an.e, true);
+	logln("Línea base de la sesión: fondo " + fx3(S.floor) + " dB, fuerte " + fx3(S.loud) + " dB (" + std::to_string(S.n) +
+	      " ventana(s))");
+	ScoreInput SI = prepare_score(F, an.clip, motion_raw, luma, an.words, an.asr, an.duration, S);
+	SmartScorer scorer = [&](double a, double b, double pk, int ty, double &sc, json &rs) {
+		ScoreResult R = score_v2(SI, a, b, pk, ty);
+		sc = R.score;
+		rs = R.reasons;
+	};
+	bool manual_trigger = o.trigger == "auto" || o.trigger == "hotkey" || o.trigger == "manual" || o.trigger == "panel" ||
+			      o.trigger == "gesto";
 	// --- elegir momentos ---
 	std::vector<SmartMoment> picks;
 	bool smart = o.trigger == "continuo" || o.trigger == "import" || smart_force;
 	if (smart) {
-		Features F;
-		F.e = an.e;
-		F.laugh = an.laugh;
-		F.music = an.music;
-		F.motion = video_motion(t.ffmpeg, an.input, an.duration, work, an.e.size());
-		picks = select_smart(F, an.words, an.duration, max_clips, skip_before);
+		picks = select_smart(F, an.words, an.duration, max_clips, skip_before, scorer);
 		logln("Detección inteligente: " + std::to_string(picks.size()) + " momentos candidatos");
 	}
 	if (picks.empty() && !(smart && o.trigger == "continuo")) {
@@ -2468,14 +2719,17 @@ static int engine_main(const std::vector<std::string> &args)
 		std::vector<Word> words_masked = an.words;
 		for (int ci = 0; ci < max_clips; ci++) {
 			Moment m = select_moment(e_masked, words_masked, an.duration, pr, ci == 0 ? o.trigger : "import");
-			if (ci > 0 && m.score < 20)
+			ScoreResult R = score_v2(SI, m.start, m.end, m.peak, -1);
+			m.score = R.score;
+			m.reasons = R.reasons;
+			if (ci > 0 && m.score < 35)
 				break;
 			for (size_t i = (size_t)std::max(0.0, m.start / 0.1); i < e_masked.size() && i * 0.1 < m.end; i++)
 				e_masked[i] = floor_db - 20;
 			words_masked.erase(std::remove_if(words_masked.begin(), words_masked.end(),
 							  [&](const Word &w) { return w.start >= m.start && w.end <= m.end; }),
 					   words_masked.end());
-			picks.push_back({m, "epico", "⚡ Momento destacado"});
+			picks.push_back({m, TYPES[R.type].type, TYPES[R.type].label});
 		}
 	}
 	if (o.trigger == "continuo") { // captura continua: solo lo que llega al mínimo
@@ -2511,13 +2765,20 @@ static int engine_main(const std::vector<std::string> &args)
 			     {"trigger", o.trigger},
 			     {"category", o.category},
 			     {"language", o.lang},
-			     {"score", m.score},
-			     {"score_note", "Estimación explicable basada en audio, voz y expresiones; no predice visualizaciones."},
-			     {"reasons", m.reasons},
 			     {"type", picks[ci].type},
 			     {"type_label", picks[ci].label},
 			     {"asr", an.asr},
 			     {"status", "procesando"}};
+		{
+			int tyi = 4;
+			for (int k = 0; k < 5; k++)
+				if (picks[ci].type == TYPES[k].type)
+					tyi = k;
+			ScoreResult R = score_v2(SI, m.start, m.end, m.peak, tyi);
+			meta.update(score_meta_fields(R, manual_trigger));
+			if (manual_trigger)
+				meta["manual"] = true;
+		}
 		bool ok = produce_clip(t, an, cdir, m, ed, o.formats, pr, meta);
 		std::string folder = cstamp + "_" + slugify(meta.value("title", "clip"));
 		fs::path final_dir = o.outdir / "clips" / folder;

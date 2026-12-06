@@ -39,7 +39,7 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.3.2"
+#define PLUGIN_VERSION "0.4.0"
 #define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)
@@ -906,7 +906,7 @@ static void control_defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "full_res", true);
 	obs_data_set_default_bool(s, "notify_detect", true);
 	obs_data_set_default_bool(s, "notify_ready", true);
-	obs_data_set_default_int(s, "min_score", 75);
+	obs_data_set_default_int(s, "min_score", 65);
 	obs_data_set_default_int(s, "buffer_seconds", 300);
 	obs_data_set_default_string(s, "clip_dir", dir);
 	obs_data_set_default_bool(s, "auto_detect", true);
@@ -1231,6 +1231,13 @@ static void frontend_event_cb(enum obs_frontend_event event, void *data)
 			if (obs_data_get_int(s, "buffer_seconds") < 300)
 				obs_data_set_int(s, "buffer_seconds", 300);
 			obs_data_set_int(s, "cfg_version", 3);
+		}
+		/* migración v0.4: la puntuación v2 es más realista (ya no satura en 85–99); el mínimo
+		   antiguo por defecto (75) pasa a 65. Un valor elegido por el usuario se respeta. */
+		if (obs_data_get_int(s, "cfg_version") < 4) {
+			if (!obs_data_has_user_value(s, "min_score") || obs_data_get_int(s, "min_score") == 75)
+				obs_data_set_int(s, "min_score", 65);
+			obs_data_set_int(s, "cfg_version", 4);
 		}
 		g->control = obs_source_create_private(CONTROL_ID, "AI Viral Clips", s);
 		obs_data_release(s);

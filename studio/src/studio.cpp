@@ -38,7 +38,7 @@
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.3.2";
+static const char *STUDIO_VERSION = "0.4.0";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -870,6 +870,33 @@ int studio_main(int argc, char **argv)
 	});
 
 	// API
+	// Repuntuar la biblioteca con la puntuación v2 (no toca grabaciones; guarda meta.v1.json antes de cambiar)
+	srv.Post("/api/rescore", [](const httplib::Request &req, httplib::Response &res) {
+		bool apply = body_json(req).value("apply", false);
+		{
+			std::lock_guard<std::mutex> lk(g_mx);
+			for (auto &j : g_jobs)
+				if (j.kind == "rescore" && j.status != "listo" && j.status != "error")
+					return json_reply(res, {{"error", "Ya se está repuntuando la biblioteca"}}, 409);
+		}
+		std::string job = add_job("rescore", apply ? "Repuntuar biblioteca (v2)" : "Informe de puntuación v2");
+		std::thread([job, apply]() {
+			set_job(job, "procesando", 0.1, "analizando cada clip");
+			std::vector<std::string> args = {"--rescore-all", u8(g_clips_root)};
+			if (apply)
+				args.push_back("--apply");
+			int rc = run_engine(args, g_data_dir / "rescore_run.log");
+			set_job(job, rc == 0 ? "listo" : "error", 1, rc == 0 ? "ver rescore_report.json" : "ver rescore.log");
+		}).detach();
+		json_reply(res, {{"ok", true}, {"job", job}});
+	});
+	srv.Get("/api/rescore/report", [](const httplib::Request &, httplib::Response &res) {
+		try {
+			json_reply(res, json::parse(read_file(g_clips_root / "rescore_report.json")));
+		} catch (...) {
+			json_reply(res, {{"error", "Aún no hay informe"}}, 404);
+		}
+	});
 	srv.Post("/api/capture/save", [](const httplib::Request &, httplib::Response &res) {
 		json o = obs_status();
 		if (!o.value("online", false))
