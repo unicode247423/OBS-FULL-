@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Viral Clips</title>
-<link rel="stylesheet" href="/web/style.css?v=0.8.0">
+<link rel="stylesheet" href="/web/style.css?v=0.8.1">
 </head>
 <body>
 <aside class="rail">
@@ -270,9 +270,12 @@
       <button data-t="ajustes" class="on">Ajustes</button><button data-t="estudio">Estudio</button><button data-t="visual">Visual Core</button><button data-t="pers">Personalidad</button><button data-t="mem">Memoria</button><button data-t="mejoras">Mejoras</button><button data-t="eventos">Eventos</button>
     </div>
     <div class="ia-tab card" data-t="ajustes">
-      <h4>OpenAI (conversación, comprensión y visión)</h4>
-      <p class="small muted">JARVIS usa la Realtime API de OpenAI (voz a voz con herramientas). La API se paga aparte de ChatGPT: necesitas una clave de <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a> con saldo. La clave se guarda cifrada con tu usuario de Windows y nunca vuelve al panel ni aparece en registros.</p>
-      <div class="ia-key"><input type="password" id="iaKey" placeholder="sk-…" autocomplete="off"><button class="btn primary" id="iaKeySave">Guardar clave</button><button class="btn" id="iaKeyTest">Probar</button><button class="btn danger" id="iaKeyDel">Borrar</button><span class="small" id="iaKeyInfo"></span></div>
+      <h4>Inteligencia artificial (conversación, comprensión, visión e investigación)</h4>
+      <p class="small muted"><b>Gemini (gratis):</b> crea una clave en <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a> con tu cuenta de Google, sin tarjeta. Usa Gemini Live (voz a voz) y la búsqueda de Google, dentro de los límites del nivel gratuito; en ese nivel Google puede usar las conversaciones para mejorar sus productos.
+      <b>OpenAI (de pago):</b> clave de <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a> con saldo (aparte de ChatGPT Plus).
+      Pega cualquiera de las dos: JARVIS reconoce cuál es y la usa. Se guardan cifradas con tu usuario de Windows y nunca vuelven al panel ni aparecen en registros.</p>
+      <label class="small">Proveedor<select id="iaProv"><option value="gemini">Gemini · gratis (Google)</option><option value="openai">OpenAI · de pago</option></select></label>
+      <div class="ia-key"><input type="password" id="iaKey" placeholder="AIza… (Gemini) o sk-… (OpenAI)" autocomplete="off"><button class="btn primary" id="iaKeySave">Guardar clave</button><button class="btn" id="iaKeyTest">Probar</button><button class="btn danger" id="iaKeyDel">Borrar</button><span class="small" id="iaKeyInfo"></span></div>
       <div class="ia-form">
         <label>Modelo<select id="iaModel"><option value="gpt-realtime-2.1-mini">gpt-realtime-2.1-mini (rápido y económico)</option><option value="gpt-realtime-2.1">gpt-realtime-2.1 (máxima calidad)</option></select></label>
         <label>Voz<select id="iaVoice"></select></label>
@@ -321,7 +324,7 @@
             <label>Formato<select id="stMode"><option value="debate">Debate</option><option value="noticias">Noticias</option><option value="charla">Charla</option><option value="entrevista">Entrevista</option></select></label>
             <label>Intervenciones<input type="number" id="stTurns" min="4" max="20" value="8"></label></div>
           <div class="row wrap"><button class="btn primary" id="stShow">Empezar segmento</button><button class="btn danger" id="stShowStop">Detener</button><span class="small muted" id="stShowInfo"></span></div>
-          <p class="small muted">Los presentadores piensan y hablan con OpenAI (una sesión de voz por presentador, mismo proceso). Tú intervienes por el micrófono cuando quieras: se callan y te dan prioridad. Di su nombre para hablarle a uno en concreto.</p>
+          <p class="small muted">Los presentadores piensan y hablan con la IA elegida en Ajustes (Gemini gratis u OpenAI; una sesión de voz por presentador, mismo proceso). Tú intervienes por el micrófono cuando quieras: se callan y te dan prioridad. Di su nombre para hablarle a uno en concreto.</p>
         </div>
       </div>
       <h4>Presentadores</h4>
@@ -604,7 +607,7 @@
   <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
 <div id="gxCursor" class="gx-cursor hidden"><i></i></div>
-<script src="/web/jarvis-core.js?v=0.8.0"></script>
-<script src="/web/app.js?v=0.8.0"></script>
+<script src="/web/jarvis-core.js?v=0.8.1"></script>
+<script src="/web/app.js?v=0.8.1"></script>
 </body>
 </html>

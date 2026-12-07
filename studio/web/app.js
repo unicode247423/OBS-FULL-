@@ -1245,7 +1245,7 @@ if (location.hash === '#jarvis') { jvLoad(); jvTick(); }
 // ======================================================================
 const IA = { core: null, timer: null, cfg: null, evSeq: 0, trSeq: 0, st: null, obs: null, demo: '' };
 const IA_STATE_TXT = { idle: 'Inactivo', listening: 'Escuchando', analyzing: 'Analizando', speaking: 'Hablando', executing: 'Ejecutando', alert: 'Alerta', error: 'Sin conexión / error' };
-const IA_COMP = { eco: 'Eco', openai: 'OpenAI', obs: 'OBS', microfono: 'Micrófono', voz_privada: 'Canal privado', voz_publica: 'Canal público', voz_local: 'Voz local', presupuesto: 'Presupuesto' };
+const IA_COMP = { eco: 'Eco', openai: 'IA (conexión)', obs: 'OBS', microfono: 'Micrófono', voz_privada: 'Canal privado', voz_publica: 'Canal público', voz_local: 'Voz local', presupuesto: 'Presupuesto' };
 const IA_VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
 const IA_VC = (() => { try { return JSON.parse(localStorage.getItem('jarvis_vc') || '{}'); } catch (e) { return {}; } })();
 const iaSaveVc = () => { try { localStorage.setItem('jarvis_vc', JSON.stringify(IA_VC)); } catch (e) { } };
@@ -1289,6 +1289,7 @@ function iaFillForm() {
   $('#iaPrivVol').value = Math.round((c.private?.volume ?? 0.9) * 100);
   $('#iaPub').checked = !!c.public?.enabled;
   $('#iaPers').value = c.personality || 'companero';
+  $('#iaProv').value = c.provider || 'openai';
   $('#iaModel').value = c.model || 'gpt-realtime-2.1-mini';
   $('#iaVoice').value = c.voice || 'marin';
   $('#iaSpeed').value = c.speed ?? 1;
@@ -1335,7 +1336,7 @@ $('#iaSayForm').onsubmit = async (e) => {
   try { await api('/api/jarvis/ai/say', { method: 'POST', body: { text: t } }); } catch (er) { toast(er.message, 4000); }
 };
 $('#iaSave').onclick = () => iaSet({
-  model: $('#iaModel').value, voice: $('#iaVoice').value, speed: +$('#iaSpeed').value, budget_usd_day: +$('#iaBudget').value,
+  provider: $('#iaProv').value, model: $('#iaModel').value, voice: $('#iaVoice').value, speed: +$('#iaSpeed').value, budget_usd_day: +$('#iaBudget').value,
   wake_mode: $('#iaWake').value, wake_words: $('#iaWords').value.split(',').map((s) => s.trim()).filter(Boolean), follow_up_s: +$('#iaFollow').value,
   mic_source: $('#iaMic').value, listen: $('#iaListen').checked, listen_when_muted: $('#iaMuted').checked, barge_in: $('#iaBarge').checked, echo_guard: $('#iaEcho').checked,
   private: { device: $('#iaDev').value }, local_voice: $('#iaLocalVoice').value,
@@ -1344,10 +1345,10 @@ $('#iaSave').onclick = () => iaSet({
 $('#iaTestVoice').onclick = () => iaCtl({ action: 'test_voice', text: 'Hola, soy JARVIS. Esta es mi voz local de Windows, la que uso cuando no hay conexión.' });
 $('#iaKeySave').onclick = async () => {
   const k = $('#iaKey').value; $('#iaKey').value = '';
-  try { const r = await api('/api/jarvis/ai/key', { method: 'POST', body: { key: k } }); toast('Clave guardada cifrada (' + r.hint + ')'); } catch (e) { toast(e.message, 5000); }
+  try { const r = await api('/api/jarvis/ai/key', { method: 'POST', body: { key: k } }); toast('Clave de ' + (r.provider === 'gemini' ? 'Gemini' : 'OpenAI') + ' guardada cifrada (' + r.hint + ')'); if (IA.cfg) { IA.cfg.provider = r.provider; $('#iaProv').value = r.provider; } } catch (e) { toast(e.message, 5000); }
 };
 $('#iaKeyTest').onclick = async () => { $('#iaKeyInfo').textContent = 'Probando…'; const r = await api('/api/jarvis/ai/key/test', { method: 'POST' }).catch((e) => ({ message: e.message })); $('#iaKeyInfo').textContent = r.message || ''; $('#iaKeyInfo').style.color = r.ok ? 'var(--ok)' : 'var(--bad)'; };
-$('#iaKeyDel').onclick = async () => { if (!confirm('¿Borrar la clave de OpenAI de este equipo?')) return; await api('/api/jarvis/ai/key', { method: 'POST', body: { clear: true } }).catch(() => { }); toast('Clave borrada'); };
+$('#iaKeyDel').onclick = async () => { if (!confirm('¿Borrar la clave de ' + ($('#iaProv').value === 'gemini' ? 'Gemini' : 'OpenAI') + ' de este equipo?')) return; await api('/api/jarvis/ai/key', { method: 'POST', body: { clear: true } }).catch(() => { }); toast('Clave borrada'); };
 $('#iaPersSave').onclick = async () => {
   let p; try { p = JSON.parse($('#iaPersJson').value); } catch (e) { return toast('El JSON no es válido: ' + e.message, 6000); }
   try { await api('/api/jarvis/ai/personality', { method: 'POST', body: p }); toast('Personalidad guardada'); iaLoad(); } catch (e) { toast(e.message, 6000); }
@@ -1414,7 +1415,7 @@ async function iaTick() {
   $('#iaMode').textContent = s.mode_text || '';
   const ch = (ok, label, val) => `<span class="chip ${ok === true ? 'ok' : ok === false ? 'bad' : ''}">${label} <b>${esc(val)}</b></span>`;
   const pub = s.channels?.public || {}, priv = s.channels?.private || {};
-  $('#iaChips').innerHTML = ch(s.mode === 'openai' ? true : s.key_configured ? null : false, 'IA', s.mode === 'openai' ? s.model : s.key_configured ? 'clave lista ' + (s.key_hint || '') : 'sin clave (modo local)')
+  $('#iaChips').innerHTML = ch(s.mode === 'openai' ? true : s.key_configured ? null : false, 'IA', s.mode === 'openai' ? (s.provider === 'gemini' ? 'Gemini (gratis)' : s.model) : s.key_configured ? 'clave lista ' + (s.key_hint || '') : 'sin clave (modo local)')
     + ch(s.plugin_alive, 'OBS', s.plugin_alive ? 'conectado' : 'sin plugin')
     + ch(s.mic?.listening ? true : null, 'Micrófono', s.mic?.listening ? `${s.mic.source} · ${Math.round(s.mic.db)} dB${s.mic.muted ? ' (silenciado en OBS)' : ''}` : 'sin escuchar')
     + ch(priv.enabled ? (priv.open ? true : null) : null, 'Privado', priv.enabled ? (priv.open ? priv.device : 'listo (se abre al hablar)') : 'apagado')

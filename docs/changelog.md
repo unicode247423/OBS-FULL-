@@ -1,4 +1,10 @@
 # Registro de cambios
+## 0.8.1 · JARVIS AI con Gemini gratis — 2026-12-07 (en laboratorio)
+- Nuevo proveedor **Gemini** (nivel gratuito de Google): voz a voz con `gemini-3.1-flash-live-preview` e investigación con `gemini-2.5-flash` + búsqueda de Google (fuentes de `groundingMetadata`).
+- Adaptador `studio/src/jarvis_gemini.cpp`: traduce entre los eventos de OpenAI Realtime que usa el núcleo y el protocolo BidiGenerateContent de Gemini Live. Retiene las respuestas que nadie pidió hasta que el núcleo decide (palabra «Jarvis» o mesa abierta), contesta «ignorado» a las herramientas no autorizadas, convierte las herramientas y su salida (`toolResponse`), maneja «pulsar para hablar» con activityStart/activityEnd y asigna voces (cedar→Charon, coral→Aoede, ash→Puck).
+- Claves: se pega una `AIza…` (Gemini) o una `sk-…` (OpenAI); se guarda cifrada con DPAPI en su propio archivo y elige el proveedor. Las dos pueden convivir y se cambia en Ajustes.
+- Pruebas: `tests/jarvis/test_gemini.cpp` (30 comprobaciones) y sección 4b en `test_core.cpp`. Sin probar todavía contra el servidor real de Google (falta la clave).
+
 ## 0.8.0 · JARVIS AI + La Cabina (estudio multiagente) — 2026-12-07 (en laboratorio)
 
 **Implementado y probado en Windows (OBS portátil 32.2.2):**

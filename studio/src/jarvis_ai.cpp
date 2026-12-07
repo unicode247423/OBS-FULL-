@@ -13,6 +13,7 @@
 //   · Modo sin conexión: órdenes de OBS escritas, avisos importantes y voz local de Windows (SAPI).
 //   · Memoria con consentimiento, coste diario con límite, métricas y propuestas de mejora (sin auto-modificarse).
 #include "jarvis_ai.hpp"
+#include "jarvis_gemini.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -234,7 +235,9 @@ json default_config()
 {
 	return {
 		{"enabled", false},
-		{"provider", "openai"},
+		{"provider", "openai"}, // openai | gemini (nivel gratuito de Google)
+		{"gemini_model", "gemini-3.1-flash-live-preview"},
+		{"gemini_research_model", "gemini-2.5-flash"},
 		{"model", "gpt-realtime-2.1-mini"},
 		{"transcribe_model", "gpt-transcribe"},
 		{"voice", "marin"},
@@ -325,6 +328,8 @@ struct Price {
 };
 Price price_for(const std::string &model)
 {
+	if (model.rfind("gemini", 0) == 0)
+		return {0, 0, 0, 0, 0, 0, 0}; // nivel gratuito de Google
 	if (model.find("mini") != std::string::npos)
 		return {0.6, 0.06, 2.4, 10, 0.3, 20, 0.8};
 	return {4, 0.4, 24, 32, 0.4, 64, 5};
@@ -347,7 +352,11 @@ struct Core {
 
 	// estado
 	bool conversation = false;
-	std::string key;
+	std::string key;        // clave del proveedor activo
+	std::string okey, gkey; // OpenAI y Gemini (cifradas con DPAPI en disco)
+	bool gemini() const { return cfg.value("provider", "openai") == "gemini"; }
+	void refresh_key() { key = gemini() ? gkey : okey; } // llamar con mx tomado
+	std::string provider_name() const { return gemini() ? "Gemini" : "OpenAI"; }
 	std::map<std::string, std::string> errors; // componente → mensaje
 	double alert_until = 0, analyzing_since = 0;
 	int tools_running = 0;
@@ -574,7 +583,15 @@ struct Core {
 			if (f)
 				blob.assign(std::istreambuf_iterator<char>(f), {});
 		}
-		key = blob.empty() ? "" : unprotect_data(blob);
+		okey = blob.empty() ? "" : unprotect_data(blob);
+		blob.clear();
+		{
+			std::ifstream f(P("jarvis_key_gemini.bin"), std::ios::binary);
+			if (f)
+				blob.assign(std::istreambuf_iterator<char>(f), {});
+		}
+		gkey = blob.empty() ? "" : unprotect_data(blob);
+		refresh_key();
 		req_base = (uint32_t)(time(nullptr) % 100000) * 10 + 1000;
 	}
 	void save_cfg() { write_json(P("jarvis_ai.json"), cfg); }
@@ -1772,6 +1789,28 @@ struct Core {
 		}
 	}
 
+	// conexión en tiempo real con el proveedor activo; con Gemini se envuelve en el adaptador de protocolo
+	std::unique_ptr<WsConn> open_ws(const std::string &model, const std::string &k, bool listen, int &st, std::string &err)
+	{
+		bool gem;
+		{
+			std::lock_guard<std::mutex> lk(mx);
+			gem = gemini();
+		}
+		if (gem) {
+			std::vector<std::pair<std::string, std::string>> hdr = {{"x-goog-api-key", k}};
+			auto raw = host.ws ? host.ws(GEMINI_HOST, GEMINI_WS_PATH, hdr, st, err) : ws_connect(GEMINI_HOST, GEMINI_WS_PATH, hdr, st, err);
+			if (!raw)
+				return nullptr;
+			GeminiOpts o;
+			o.model = model;
+			o.listen = listen;
+			return gemini_bridge(std::move(raw), o);
+		}
+		std::vector<std::pair<std::string, std::string>> hdr = {{"Authorization", "Bearer " + k}};
+		return host.ws ? host.ws("api.openai.com", "/v1/realtime?model=" + model, hdr, st, err)
+			       : ws_connect("api.openai.com", "/v1/realtime?model=" + model, hdr, st, err);
+	}
 	void rt_loop()
 	{
 		while (run) {
@@ -1780,9 +1819,9 @@ struct Core {
 			{
 				std::lock_guard<std::mutex> lk(mx);
 				have_key = !key.empty();
-				want = cfg.value("enabled", false) && conversation && cfg.value("provider", "openai") == "openai" && have_key &&
+				want = cfg.value("enabled", false) && conversation && have_key &&
 				       !errors.count("presupuesto");
-				model = cfg.value("model", "gpt-realtime-2.1-mini");
+				model = gemini() ? cfg.value("gemini_model", "gemini-3.1-flash-live-preview") : cfg.value("model", "gpt-realtime-2.1-mini");
 				rt_want = want;
 			}
 			if (!want || now_s() < rt_next_try) {
@@ -1801,14 +1840,12 @@ struct Core {
 				std::lock_guard<std::mutex> lk(mx);
 				k = key;
 			}
-			std::vector<std::pair<std::string, std::string>> hdr = {{"Authorization", "Bearer " + k}};
-			auto conn = host.ws ? host.ws("api.openai.com", "/v1/realtime?model=" + model, hdr, st, err)
-					    : ws_connect("api.openai.com", "/v1/realtime?model=" + model, hdr, st, err);
+			auto conn = open_ws(model, k, true, st, err);
 			k.assign(k.size(), '\0');
 			if (!conn) {
 				std::lock_guard<std::mutex> lk(mx);
-				std::string msg = st == 401 ? "la clave de OpenAI no es válida o no tiene acceso a la API"
-						  : st == 429 ? "OpenAI rechazó la conexión por límite de uso o saldo (429)"
+				std::string msg = st == 401 || st == 403 ? "la clave de " + provider_name() + " no es válida o no tiene acceso a la API"
+						  : st == 429 ? provider_name() + " rechazó la conexión por límite de uso o saldo (429)"
 						  : st == 404 ? "el modelo «" + model + "» no está disponible para esta clave"
 							      : err;
 				// el cuerpo de la respuesta puede traer detalles; nunca la clave
@@ -1914,20 +1951,19 @@ struct Core {
 			std::lock_guard<std::mutex> lk(mx);
 			as = asess[id].get();
 			json a = agent_by_id(id);
-			model = cfg.value("model", "gpt-realtime-2.1-mini");
-			voice = a.value("voz", "coral");
+			model = gemini() ? cfg.value("gemini_model", "gemini-3.1-flash-live-preview") : cfg.value("model", "gpt-realtime-2.1-mini");
+			voice = gemini() ? a.value("voz_gemini", gemini_voice_for(a.value("voz", "coral"))) : a.value("voz", "coral");
 			persona = agent_persona(a);
 			key_copy = key;
 			as->ch = a.value("ch", 1);
 		}
 		int st = 0;
 		std::string err, msg;
-		std::vector<std::pair<std::string, std::string>> hdr = {{"Authorization", "Bearer " + key_copy}};
-		auto c = host.ws ? host.ws("api.openai.com", "/v1/realtime?model=" + model, hdr, st, err) : ws_connect("api.openai.com", "/v1/realtime?model=" + model, hdr, st, err);
+		auto c = open_ws(model, key_copy, false, st, err);
 		key_copy.assign(key_copy.size(), '\0');
 		if (!c) {
 			std::lock_guard<std::mutex> lk(mx);
-			set_error("agente_" + id, agent_name(id) + ": " + (st == 401 ? std::string("clave no válida") : err));
+			set_error("agente_" + id, agent_name(id) + ": " + (st == 401 || st == 403 ? std::string("clave no válida") : err));
 			return;
 		}
 		as->ws = std::shared_ptr<WsConn>(c.release());
@@ -2268,8 +2304,17 @@ struct Core {
 			model = cfg.value("research_model", "gpt-6.2-astra");
 			emit("analysis_started", {{"kind", "web_search"}, {"query", q}});
 		}
+		bool gem;
+		{
+			std::lock_guard<std::mutex> lk(mx);
+			gem = gemini();
+			if (gem)
+				model = cfg.value("gemini_research_model", "gemini-2.5-flash");
+		}
 		if (k.empty())
-			return {{"ok", false}, {"resultado", "investigar en Internet necesita la clave de OpenAI"}};
+			return {{"ok", false}, {"resultado", "investigar en Internet necesita la clave de la IA"}};
+		if (gem)
+			return research_gemini(q, k, model);
 		json req = {{"model", model},
 			    {"tools", json::array({json{{"type", "web_search"}, {"search_context_size", "medium"}, {"user_location", {{"type", "approximate"}, {"country", "DO"}}}}})},
 			    {"include", json::array({"web_search_call.action.sources"})},
@@ -2330,6 +2375,70 @@ struct Core {
 		}
 		return out;
 	}
+	// investigación con Gemini: generateContent con la búsqueda de Google (gratis dentro del límite diario)
+	json research_gemini(const std::string &q, std::string k, const std::string &model)
+	{
+		std::string prompt = "Investiga en Internet, con fuentes actuales, para un programa de conversación dominicano: " + q +
+				     "\nResponde en español, en 120 palabras como máximo: 1) qué está confirmado y por quién (nombra el medio), "
+				     "2) qué es rumor o no está confirmado, 3) qué opina el público o los protagonistas si hay declaraciones. No inventes nada.";
+		json part = {{"text", prompt}};
+		json content = {{"role", "user"}, {"parts", json::array({part})}};
+		json gs = {{"google_search", json::object()}};
+		json req = {{"contents", json::array({content})}, {"tools", json::array({gs})}};
+		std::string url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+		double t0 = now_s();
+		std::string err, body;
+		int st = 0;
+		if (host.http_post)
+			st = host.http_post(url, k, req.dump(), body, err);
+		else {
+			HttpResponse r = http_request("POST", url, {{"x-goog-api-key", k}, {"Content-Type", "application/json"}}, req.dump(), 90);
+			st = r.status;
+			body = r.body;
+			err = r.error;
+		}
+		k.assign(k.size(), '\0');
+		json out = {{"ok", false}};
+		try {
+			json j = json::parse(body);
+			if (st != 200)
+				out["resultado"] = "la búsqueda falló (HTTP " + std::to_string(st) + "): " + j.value("error", json::object()).value("message", err);
+			else {
+				std::string text;
+				json fuentes = json::array();
+				std::set<std::string> seen;
+				json cand = j.value("candidates", json::array());
+				if (!cand.empty()) {
+					for (auto &p : cand[0].value("content", json::object()).value("parts", json::array()))
+						text += p.value("text", "");
+					for (auto &ch : cand[0].value("groundingMetadata", json::object()).value("groundingChunks", json::array())) {
+						json w = ch.value("web", json::object());
+						std::string u = w.value("uri", "");
+						if (!u.empty() && !seen.count(u)) {
+							seen.insert(u);
+							fuentes.push_back({{"titulo", w.value("title", "")}, {"url", u}});
+						}
+					}
+				}
+				out = {{"ok", !text.empty()}, {"consulta", q}, {"resumen", text}, {"fuentes", fuentes}, {"ms", (int)((now_s() - t0) * 1000)}};
+				if (text.empty())
+					out["resultado"] = "la búsqueda no devolvió texto";
+			}
+		} catch (...) {
+			out["resultado"] = st ? "respuesta no válida de la búsqueda" : "sin conexión: " + err;
+		}
+		std::lock_guard<std::mutex> lk(mx);
+		emit("analysis_completed", {{"kind", "web_search"}, {"ok", out.value("ok", false)}, {"fuentes", out.value("fuentes", json::array()).size()}});
+		metric_inc("web_searches");
+		if (out.value("ok", false)) {
+			show.research.push_back(out);
+			while (show.research.size() > 3)
+				show.research.pop_front();
+			say_line("tool_result", json{{"ok", true}, {"resultado", "Investigación: " + out.value("resumen", "")}, {"fuentes", out["fuentes"]}}.dump(), {{"tool", "investigar"}});
+		}
+		return out;
+	}
+
 	// mesa abierta: al entrar en la escena del estudio los presentadores se activan y esperan al creador
 	void studio_scene_changed(bool inside)
 	{
@@ -2369,7 +2478,7 @@ struct Core {
 				nokey = key.empty();
 			}
 			if (nokey && start_conv)
-				speak_local("Estamos en la cabina, pero para conversar e investigar necesito la clave de OpenAI en los ajustes.", 0);
+				speak_local("Estamos en la cabina, pero para conversar e investigar necesito una clave de inteligencia artificial en los ajustes. La de Gemini es gratis.", 0);
 		} else {
 			show_stop("salida de la escena del estudio");
 			close_agent_sessions();
@@ -2916,8 +3025,8 @@ struct Core {
 			{"voz_local", true},
 			{"avisos_importantes", true},
 		};
-		std::string mode_txt = online_mode ? "conectado a OpenAI (" + cfg.value("model", "") + ")"
-				       : key.empty()     ? "modo local: sin clave de OpenAI"
+		std::string mode_txt = online_mode ? "conectado a " + provider_name() + " (" + (gemini() ? cfg.value("gemini_model", "") : cfg.value("model", "")) + ")"
+				       : key.empty()     ? "modo local: sin clave de " + provider_name()
 				       : !active	 ? "en reposo"
 							 : "modo local: " + rt_status;
 		return {
@@ -2928,6 +3037,8 @@ struct Core {
 			{"mode_text", mode_txt},
 			{"rt_status", rt_status},
 			{"key_configured", !key.empty()},
+			{"provider", cfg.value("provider", "openai")},
+			{"keys", {{"openai", !okey.empty()}, {"gemini", !gkey.empty()}}},
 			{"key_hint", key.size() > 8 ? "…" + key.substr(key.size() - 4) : ""},
 			{"model", cfg.value("model", "")},
 			{"personality", cfg.value("personality", "")},
@@ -2987,7 +3098,10 @@ struct Core {
 			c["speed"] = std::max(0.25, std::min(1.5, c.value("speed", 1.0)));
 			c["budget_usd_day"] = std::max(0.0, std::min(100.0, c.value("budget_usd_day", 2.0)));
 			c["private"]["volume"] = std::max(0.0, std::min(1.0, c["private"].value("volume", 0.9)));
-			restart_rt = c.value("model", "") != cfg.value("model", "") || c.value("voice", "") != cfg.value("voice", "") ||
+			if (c.value("provider", "") != "gemini")
+				c["provider"] = "openai";
+			restart_rt = c.value("provider", "") != cfg.value("provider", "") || c.value("gemini_model", "") != cfg.value("gemini_model", "") ||
+				     c.value("model", "") != cfg.value("model", "") || c.value("voice", "") != cfg.value("voice", "") ||
 				     c.value("transcribe_model", "") != cfg.value("transcribe_model", "") || c.value("language", "") != cfg.value("language", "");
 			bool mode_or_pers = c.value("wake_mode", "") != cfg.value("wake_mode", "") || c.value("personality", "") != cfg.value("personality", "");
 			plugin = c["public"].value("enabled", false) != cfg["public"].value("enabled", false) ||
@@ -3000,6 +3114,11 @@ struct Core {
 				errors.erase("eco");
 			}
 			cfg = c;
+			refresh_key();
+			if (restart_rt) {
+				errors.erase("openai");
+				rt_next_try = 0;
+			}
 			save_cfg();
 			emit("config_changed", part);
 			if (mode_or_pers && rt_connected && !restart_rt)
@@ -3141,21 +3260,33 @@ json jarvis_key_set(const std::string &k)
 	std::string key = k;
 	key.erase(0, key.find_first_not_of(" \t\r\n"));
 	key.erase(key.find_last_not_of(" \t\r\n") + 1);
-	if (key.size() < 20 || key.rfind("sk-", 0) != 0)
-		return {{"ok", false}, {"error", "no parece una clave de API de OpenAI (empieza por sk-)"}};
+	bool gem = key.rfind("AIza", 0) == 0; // claves de Google AI Studio
+	if (key.size() < 20 || (!gem && key.rfind("sk-", 0) != 0))
+		return {{"ok", false}, {"error", "no parece una clave de API de OpenAI (sk-…) ni de Gemini (AIza…)"}};
 	std::string blob = protect_data(key);
 	if (blob.empty())
 		return {{"ok", false}, {"error", "Windows no pudo cifrar la clave"}};
 	{
-		std::ofstream f(g->P("jarvis_key.bin"), std::ios::binary | std::ios::trunc);
+		std::ofstream f(g->P(gem ? "jarvis_key_gemini.bin" : "jarvis_key.bin"), std::ios::binary | std::ios::trunc);
 		f << blob;
 	}
-	std::lock_guard<std::mutex> lk(g->mx);
-	g->key = key;
-	g->errors.erase("openai");
-	g->rt_next_try = 0;
-	g->emit("key_configured", json::object());
-	return {{"ok", true}, {"hint", "…" + key.substr(key.size() - 4)}};
+	bool switched;
+	{
+		std::lock_guard<std::mutex> lk(g->mx);
+		(gem ? g->gkey : g->okey) = key;
+		switched = g->cfg.value("provider", "openai") != (gem ? "gemini" : "openai");
+		g->cfg["provider"] = gem ? "gemini" : "openai"; // la clave nueva elige el proveedor
+		g->save_cfg();
+		g->refresh_key();
+		g->errors.erase("openai");
+		for (auto it = g->errors.begin(); it != g->errors.end();)
+			it = it->first.rfind("agente_", 0) == 0 ? g->errors.erase(it) : std::next(it);
+		g->rt_next_try = 0;
+		g->emit("key_configured", {{"provider", gem ? "gemini" : "openai"}});
+	}
+	if (switched)
+		g->close_ws();
+	return {{"ok", true}, {"provider", gem ? "gemini" : "openai"}, {"hint", "…" + key.substr(key.size() - 4)}};
 }
 
 json jarvis_key_clear()
@@ -3163,9 +3294,13 @@ json jarvis_key_clear()
 	if (!g)
 		return {{"ok", false}};
 	std::error_code ec;
-	fs::remove(g->P("jarvis_key.bin"), ec);
 	{
 		std::lock_guard<std::mutex> lk(g->mx);
+		bool gem = g->gemini();
+		fs::remove(g->P(gem ? "jarvis_key_gemini.bin" : "jarvis_key.bin"), ec);
+		std::string &k = gem ? g->gkey : g->okey;
+		k.assign(k.size(), '\0');
+		k.clear();
 		g->key.assign(g->key.size(), '\0');
 		g->key.clear();
 		g->emit("key_removed", json::object());
@@ -3187,6 +3322,34 @@ json jarvis_key_test()
 		return {{"ok", false}, {"error", "no hay clave configurada"}};
 	std::string err;
 	int st;
+	bool gem;
+	std::string gmodel;
+	{
+		std::lock_guard<std::mutex> lk(g->mx);
+		gem = g->gemini();
+		gmodel = g->cfg.value("gemini_model", "gemini-3.1-flash-live-preview");
+	}
+	if (gem) {
+		HttpResponse r = http_request("GET", "https://generativelanguage.googleapis.com/v1beta/models/" + gmodel, {{"x-goog-api-key", k}}, "", 20);
+		k.assign(k.size(), '\0');
+		st = r.status;
+		err = r.error;
+		if (st >= 400) {
+			try {
+				err = json::parse(r.body)["error"].value("message", err);
+			} catch (...) {
+			}
+		}
+		std::string msg = st == 200 ? "la clave de Gemini funciona y el modelo " + gmodel + " está disponible (nivel gratuito)"
+				  : st == 400 || st == 403 ? "clave de Gemini no válida: " + err
+				  : st == 404 ? "la clave funciona pero el modelo " + gmodel + " no está disponible"
+				  : st == 429 ? "límite de uso gratuito de Gemini alcanzado; vuelve a intentarlo más tarde"
+				  : st == 0   ? "sin conexión: " + err
+					      : "HTTP " + std::to_string(st) + (err.empty() ? "" : ": " + err);
+		std::lock_guard<std::mutex> lk(g->mx);
+		g->emit("key_tested", {{"ok", st == 200}, {"http", st}});
+		return {{"ok", st == 200}, {"http", st}, {"message", msg}, {"provider", "gemini"}};
+	}
 	if (g->host.key_check)
 		st = g->host.key_check(k, err);
 	else {

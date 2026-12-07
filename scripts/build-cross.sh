@@ -20,7 +20,7 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -municode -I engine/src/facedetect -
   engine/src/main.cpp build/fd/*.o -static -static-libgcc -static-libstdc++ -s -lbcrypt -lurlmon -lwinmm
 # Panel del Creador (servidor local + interfaz web)
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -D_WIN32_WINNT=0x0A00 -o "$OUT/aivc-studio.exe" \
-  studio/src/studio.cpp studio/src/net.cpp studio/src/publish.cpp studio/src/jarvis_ai.cpp studio/src/jarvis_platform.cpp -static -static-libgcc -static-libstdc++ -s \
+  studio/src/studio.cpp studio/src/net.cpp studio/src/publish.cpp studio/src/jarvis_ai.cpp studio/src/jarvis_platform.cpp studio/src/jarvis_gemini.cpp -static -static-libgcc -static-libstdc++ -s \
   -lws2_32 -lwinhttp -lcrypt32 -lbcrypt -lcomdlg32 -lshell32 -lole32 -loleaut32 -luuid -lwinmm -lwindowscodecs
 # ventana nativa para arrastrar / copiar vídeos (respaldo del arrastre desde el panel)
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -o "$OUT/aivc-dragtile.exe" tools/dragtile/dragtile.cpp -s \

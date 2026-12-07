@@ -26,6 +26,7 @@ static int fails = 0;
 	} while (0)
 
 // ------------------------------------------------------------ servidor Realtime simulado
+static std::vector<std::string> g_hosts;
 struct FakeWs : WsConn {
 	std::mutex mx;
 	std::condition_variable cv;
@@ -173,6 +174,13 @@ int main()
 	h.plugin_cfg = [](const json &) {};
 	h.http_post = [](const std::string &url, const std::string &key, const std::string &body, std::string &resp, std::string &) {
 		json rq = json::parse(body);
+		if (url.find("generativelanguage.googleapis.com") != std::string::npos) {
+			bool gok = key.rfind("AIza", 0) == 0 && url.find(":generateContent") != std::string::npos && rq["tools"][0].contains("google_search");
+			resp = json{{"candidates", json::array({json{{"content", {{"parts", json::array({json{{"text", "Listín Diario confirma el estreno de la temporada."}}})}}},
+								  {"groundingMetadata", {{"groundingChunks", json::array({json{{"web", {{"uri", "https://listin.com.do/x"}, {"title", "listin.com.do"}}}}})}}}}})}}
+				       .dump();
+			return gok ? 200 : 400;
+		}
 		bool ok = url.find("/v1/responses") != std::string::npos && key.rfind("sk-", 0) == 0 && rq["tools"][0].value("type", "") == "web_search";
 		resp = json{{"output", json::array({json{{"type", "web_search_call"}},
 						   json{{"type", "message"},
@@ -190,7 +198,7 @@ int main()
 		if (!g_ws)
 			g_ws = w.get();
 		g_all.push_back(w.get());
-		(void)host;
+		g_hosts.push_back(host);
 		(void)path;
 		return std::unique_ptr<WsConn>(std::move(w));
 	};
@@ -460,6 +468,60 @@ int main()
 		std::this_thread::sleep_for(1600ms);
 		CHECK(!jarvis_stage()["show"].value("active", true), "al salir de la escena: la mesa se cierra");
 		CHECK(wy && wy->closed, "y se cierran las sesiones de los presentadores (sin gasto)");
+	}
+
+	printf("4b) Gemini (nivel gratuito de Google)\n");
+	{
+		size_t nws = g_all.size();
+		json r = jarvis_key_set("AIzaSyFAKEFAKEFAKEFAKEFAKEFAKE12345");
+		CHECK(r.value("ok", false) && r.value("provider", "") == "gemini", "una clave AIza… se guarda como clave de Gemini y lo elige");
+		FakeWs *gw = nullptr;
+		for (int i = 0; i < 60 && !gw; i++) {
+			std::this_thread::sleep_for(100ms);
+			for (size_t k = nws; k < g_all.size(); k++)
+				if (g_hosts[k] == "generativelanguage.googleapis.com" && !g_all[k]->from_client.empty())
+					gw = g_all[k];
+		}
+		CHECK(gw != nullptr, "se conecta a Gemini Live");
+		json setup = gw ? gw->from_client[0].value("setup", json::object()) : json::object();
+		CHECK(setup.value("model", "") == "models/gemini-3.1-flash-live-preview" && !setup["tools"][0]["functionDeclarations"].empty(),
+		      "setup con el modelo gratuito y las herramientas de JARVIS");
+		CHECK(g_auth.rfind("AIza", 0) == 0, "la clave va en la cabecera x-goog-api-key (no en la URL)");
+		if (gw) {
+			gw->push({{"setupComplete", json::object()}});
+			std::this_thread::sleep_for(300ms);
+		}
+		json s = jarvis_state();
+		CHECK(s.value("provider", "") == "gemini" && s.value("mode_text", "").find("Gemini") != std::string::npos && s["keys"].value("openai", false),
+		      "estado: conectado a Gemini; la clave de OpenAI sigue guardada");
+		size_t sent = gw ? gw->from_client.size() : 0;
+		jarvis_say("Jarvis, investiga el estreno de la temporada");
+		std::this_thread::sleep_for(300ms);
+		std::string txt = gw && gw->from_client.size() > sent ? gw->from_client.back().value("realtimeInput", json::object()).value("text", "") : "";
+		CHECK(txt.find("investiga el estreno") != std::string::npos, "texto escrito → realtimeInput.text");
+		if (gw) {
+			gw->push({{"toolCall", {{"functionCalls", json::array({json{{"id", "g1"}, {"name", "investigar"}, {"args", {{"consulta", "estreno temporada"}}}}})}}}});
+			for (int i = 0; i < 40; i++) {
+				std::this_thread::sleep_for(100ms);
+				if (gw->from_client.back().contains("toolResponse"))
+					break;
+			}
+		}
+		json resp = gw ? gw->from_client.back().value("toolResponse", json::object()) : json::object();
+		json fr = resp.value("functionResponses", json::array());
+		json res = fr.empty() ? json::object() : fr[0].value("response", json::object());
+		CHECK(!fr.empty() && fr[0].value("id", "") == "g1" && res.value("ok", false) && res["fuentes"][0].value("titulo", "") == "listin.com.do",
+		      "investigar con la búsqueda de Google: resumen y fuentes devueltos a Gemini");
+		CHECK(jarvis_state()["cost"].value("today_usd", 1.0) < 0.5, "sin coste añadido por Gemini");
+		if (gw) {
+			gw->push({{"serverContent", {{"turnComplete", true}}}});
+			std::this_thread::sleep_for(200ms);
+		}
+		// volver a OpenAI para el resto de pruebas
+		std::string err;
+		jarvis_config_set({{"provider", "openai"}}, err);
+		std::this_thread::sleep_for(1500ms);
+		CHECK(jarvis_state().value("provider", "") == "openai", "se puede volver a OpenAI desde Ajustes");
 	}
 	printf("5) Propuestas de mejora\n");
 	json imp = jarvis_improvements();
