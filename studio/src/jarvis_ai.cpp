@@ -3253,16 +3253,20 @@ bool jarvis_personality_set(const json &p, std::string &err)
 	return true;
 }
 
-json jarvis_key_set(const std::string &k)
+json jarvis_key_set(const std::string &k, const std::string &provider_hint)
 {
 	if (!g)
 		return {{"ok", false}};
 	std::string key = k;
 	key.erase(0, key.find_first_not_of(" \t\r\n"));
 	key.erase(key.find_last_not_of(" \t\r\n") + 1);
-	bool gem = key.rfind("AIza", 0) == 0; // claves de Google AI Studio
-	if (key.size() < 20 || (!gem && key.rfind("sk-", 0) != 0))
-		return {{"ok", false}, {"error", "no parece una clave de API de OpenAI (sk-…) ni de Gemini (AIza…)"}};
+	// Google AI Studio emite claves «AQ.…» (formato nuevo) o «AIza…» (antiguo); OpenAI, «sk-…».
+	// Si el formato no lo dice, manda el proveedor elegido en el panel.
+	bool gem = key.rfind("AIza", 0) == 0 || key.rfind("AQ.", 0) == 0 || (key.rfind("sk-", 0) != 0 && provider_hint == "gemini");
+	if (key.size() < 20 || key.find_first_of(" \t\r\n") != std::string::npos)
+		return {{"ok", false}, {"error", "la clave parece incompleta: cópiala entera, sin espacios"}};
+	if (!gem && key.rfind("sk-", 0) != 0)
+		return {{"ok", false}, {"error", "no parece una clave de OpenAI (sk-…); si es de Gemini, elige «Gemini» en Proveedor"}};
 	std::string blob = protect_data(key);
 	if (blob.empty())
 		return {{"ok", false}, {"error", "Windows no pudo cifrar la clave"}};

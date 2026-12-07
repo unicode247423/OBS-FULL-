@@ -36,7 +36,7 @@ json jarvis_config_get();
 json jarvis_config_set(const json &part, std::string &err);
 json jarvis_personality_get();
 bool jarvis_personality_set(const json &p, std::string &err);
-json jarvis_key_set(const std::string &key);   // se guarda cifrado con DPAPI; nunca se devuelve
+json jarvis_key_set(const std::string &key, const std::string &provider_hint = "");   // se guarda cifrado con DPAPI; nunca se devuelve
 json jarvis_key_clear();
 json jarvis_key_test();
 json jarvis_say(const std::string &text);      // texto escrito desde el panel

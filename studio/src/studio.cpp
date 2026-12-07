@@ -44,7 +44,7 @@
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.8.1";
+static const char *STUDIO_VERSION = "0.8.2";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -2541,7 +2541,7 @@ int studio_main(int argc, char **argv)
 	});
 	srv.Post("/api/jarvis/ai/key", [](const httplib::Request &req, httplib::Response &res) {
 		json b = body_json(req);
-		json r = b.value("clear", false) ? jarvis_key_clear() : jarvis_key_set(b.value("key", ""));
+		json r = b.value("clear", false) ? jarvis_key_clear() : jarvis_key_set(b.value("key", ""), b.value("provider", ""));
 		json_reply(res, r, r.value("ok", false) ? 200 : 400); // la clave nunca vuelve al panel ni al registro
 	});
 	srv.Post("/api/jarvis/ai/key/test", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_key_test()); });

@@ -175,7 +175,7 @@ int main()
 	h.http_post = [](const std::string &url, const std::string &key, const std::string &body, std::string &resp, std::string &) {
 		json rq = json::parse(body);
 		if (url.find("generativelanguage.googleapis.com") != std::string::npos) {
-			bool gok = key.rfind("AIza", 0) == 0 && url.find(":generateContent") != std::string::npos && rq["tools"][0].contains("google_search");
+			bool gok = key.rfind("AQ.", 0) == 0 && url.find(":generateContent") != std::string::npos && rq["tools"][0].contains("google_search");
 			resp = json{{"candidates", json::array({json{{"content", {{"parts", json::array({json{{"text", "Listín Diario confirma el estreno de la temporada."}}})}}},
 								  {"groundingMetadata", {{"groundingChunks", json::array({json{{"web", {{"uri", "https://listin.com.do/x"}, {"title", "listin.com.do"}}}}})}}}}})}}
 				       .dump();
@@ -473,8 +473,8 @@ int main()
 	printf("4b) Gemini (nivel gratuito de Google)\n");
 	{
 		size_t nws = g_all.size();
-		json r = jarvis_key_set("AIzaSyFAKEFAKEFAKEFAKEFAKEFAKE12345");
-		CHECK(r.value("ok", false) && r.value("provider", "") == "gemini", "una clave AIza… se guarda como clave de Gemini y lo elige");
+		json r = jarvis_key_set("AQ.AbFAKEFAKEFAKEFAKEFAKEFAKE12345");
+		CHECK(r.value("ok", false) && r.value("provider", "") == "gemini", "una clave AQ.… (formato nuevo de Google) se guarda como clave de Gemini y lo elige");
 		FakeWs *gw = nullptr;
 		for (int i = 0; i < 60 && !gw; i++) {
 			std::this_thread::sleep_for(100ms);
@@ -486,7 +486,7 @@ int main()
 		json setup = gw ? gw->from_client[0].value("setup", json::object()) : json::object();
 		CHECK(setup.value("model", "") == "models/gemini-3.1-flash-live-preview" && !setup["tools"][0]["functionDeclarations"].empty(),
 		      "setup con el modelo gratuito y las herramientas de JARVIS");
-		CHECK(g_auth.rfind("AIza", 0) == 0, "la clave va en la cabecera x-goog-api-key (no en la URL)");
+		CHECK(g_auth.rfind("AQ.", 0) == 0, "la clave va en la cabecera x-goog-api-key (no en la URL)");
 		if (gw) {
 			gw->push({{"setupComplete", json::object()}});
 			std::this_thread::sleep_for(300ms);

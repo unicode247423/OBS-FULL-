@@ -1345,7 +1345,7 @@ $('#iaSave').onclick = () => iaSet({
 $('#iaTestVoice').onclick = () => iaCtl({ action: 'test_voice', text: 'Hola, soy JARVIS. Esta es mi voz local de Windows, la que uso cuando no hay conexión.' });
 $('#iaKeySave').onclick = async () => {
   const k = $('#iaKey').value; $('#iaKey').value = '';
-  try { const r = await api('/api/jarvis/ai/key', { method: 'POST', body: { key: k } }); toast('Clave de ' + (r.provider === 'gemini' ? 'Gemini' : 'OpenAI') + ' guardada cifrada (' + r.hint + ')'); if (IA.cfg) { IA.cfg.provider = r.provider; $('#iaProv').value = r.provider; } } catch (e) { toast(e.message, 5000); }
+  try { const r = await api('/api/jarvis/ai/key', { method: 'POST', body: { key: k, provider: $('#iaProv').value } }); toast('Clave de ' + (r.provider === 'gemini' ? 'Gemini' : 'OpenAI') + ' guardada cifrada (' + r.hint + ')'); if (IA.cfg) { IA.cfg.provider = r.provider; $('#iaProv').value = r.provider; } } catch (e) { toast(e.message, 5000); }
 };
 $('#iaKeyTest').onclick = async () => { $('#iaKeyInfo').textContent = 'Probando…'; const r = await api('/api/jarvis/ai/key/test', { method: 'POST' }).catch((e) => ({ message: e.message })); $('#iaKeyInfo').textContent = r.message || ''; $('#iaKeyInfo').style.color = r.ok ? 'var(--ok)' : 'var(--bad)'; };
 $('#iaKeyDel').onclick = async () => { if (!confirm('¿Borrar la clave de ' + ($('#iaProv').value === 'gemini' ? 'Gemini' : 'OpenAI') + ' de este equipo?')) return; await api('/api/jarvis/ai/key', { method: 'POST', body: { clear: true } }).catch(() => { }); toast('Clave borrada'); };

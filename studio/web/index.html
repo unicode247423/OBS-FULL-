@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Viral Clips</title>
-<link rel="stylesheet" href="/web/style.css?v=0.8.1">
+<link rel="stylesheet" href="/web/style.css?v=0.8.2">
 </head>
 <body>
 <aside class="rail">
@@ -275,7 +275,7 @@
       <b>OpenAI (de pago):</b> clave de <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a> con saldo (aparte de ChatGPT Plus).
       Pega cualquiera de las dos: JARVIS reconoce cuál es y la usa. Se guardan cifradas con tu usuario de Windows y nunca vuelven al panel ni aparecen en registros.</p>
       <label class="small">Proveedor<select id="iaProv"><option value="gemini">Gemini · gratis (Google)</option><option value="openai">OpenAI · de pago</option></select></label>
-      <div class="ia-key"><input type="password" id="iaKey" placeholder="AIza… (Gemini) o sk-… (OpenAI)" autocomplete="off"><button class="btn primary" id="iaKeySave">Guardar clave</button><button class="btn" id="iaKeyTest">Probar</button><button class="btn danger" id="iaKeyDel">Borrar</button><span class="small" id="iaKeyInfo"></span></div>
+      <div class="ia-key"><input type="password" id="iaKey" placeholder="AQ.… o AIza… (Gemini) · sk-… (OpenAI)" autocomplete="off"><button class="btn primary" id="iaKeySave">Guardar clave</button><button class="btn" id="iaKeyTest">Probar</button><button class="btn danger" id="iaKeyDel">Borrar</button><span class="small" id="iaKeyInfo"></span></div>
       <div class="ia-form">
         <label>Modelo<select id="iaModel"><option value="gpt-realtime-2.1-mini">gpt-realtime-2.1-mini (rápido y económico)</option><option value="gpt-realtime-2.1">gpt-realtime-2.1 (máxima calidad)</option></select></label>
         <label>Voz<select id="iaVoice"></select></label>
@@ -607,7 +607,7 @@
   <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
 <div id="gxCursor" class="gx-cursor hidden"><i></i></div>
-<script src="/web/jarvis-core.js?v=0.8.1"></script>
-<script src="/web/app.js?v=0.8.1"></script>
+<script src="/web/jarvis-core.js?v=0.8.2"></script>
+<script src="/web/app.js?v=0.8.2"></script>
 </body>
 </html>
