@@ -43,7 +43,7 @@
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.5.0";
+static const char *STUDIO_VERSION = "0.6.0";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -1243,6 +1243,53 @@ static json studio_live(uint32_t since)
 				 {"age", L.moment_age},		 {"level", L.moment_level},    {"left", L.moment_left},	   {"fx_count", L.moment_fx},
 				 {"total", L.moments_total}, {"last_file", L.last_moment_file}, {"fx_head", head}, {"fx", fx}};
 	}
+	{ // Jarvis Hand Control: perfil, estado real de OBS y registro de órdenes
+		static const char *PROF[] = {"off", "obs", "director", "composicion"};
+		json cmds = json::array();
+		uint32_t head = L.cmd_head;
+		for (uint32_t k = 0; k < 16 && k < head; k++) {
+			auto &c = L.cmd[(head - k) % 16];
+			if (c.id != head - k)
+				continue;
+			cmds.push_back({{"id", c.id},	       {"age", std::round(c.age * 10) / 10}, {"trigger", c.trigger}, {"action", c.action},
+					{"target", c.target}, {"result", c.result},		    {"status", c.status},   {"latency_ms", std::round(c.latency_ms)}});
+		}
+		uint64_t now = 0;
+#ifdef _WIN32
+		LARGE_INTEGER f, c;
+		QueryPerformanceFrequency(&f);
+		QueryPerformanceCounter(&c);
+		now = (uint64_t)((double)c.QuadPart * 1e9 / (double)f.QuadPart);
+#endif
+		double state_age = now && L.obs_state_ns ? (double)(now - L.obs_state_ns) / 1e9 : -1;
+		out["jarvis"] = {{"profile", L.profile < 4 ? PROF[L.profile] : "off"},
+				 {"obs_ok", L.obs_ok != 0},
+				 {"state_age", std::round(state_age * 10) / 10},
+				 {"rec", L.rec_active != 0},
+				 {"rec_paused", L.rec_paused != 0},
+				 {"stream", L.stream_active != 0},
+				 {"studio_mode", L.studio_mode != 0},
+				 {"transitioning", L.transitioning != 0},
+				 {"mic_muted", (int)L.mic_muted},
+				 {"desktop_muted", (int)L.desktop_muted},
+				 {"scene", L.scene},
+				 {"transition", L.transition},
+				 {"select_active", L.select_active != 0},
+				 {"select_scene", L.select_scene},
+				 {"select_left", L.select_left},
+				 {"pending", L.pending_confirm},
+				 {"confirm_left", L.confirm_left},
+				 {"last_move", L.last_move},
+				 {"last_move_age", L.last_move_age},
+				 {"practice", L.practice != 0},
+				 {"cmd_head", head},
+				 {"cmds", cmds},
+				 {"ui_queue_ms", std::round(L.ui_queue_ms)},
+				 {"ui_task_ms", std::round(L.ui_task_ms * 10) / 10},
+				 {"tick_gap_ms", std::round(L.tick_gap_ms)},
+				 {"mic_db", L.mic_db},
+				 {"mic_base_db", L.mic_base_db}};
+	}
 	if (!g_rs.st || g_rs.st->magic != AIVC_VISION_MAGIC) {
 		out["engine"] = {{"status", L.engine_running ? "arrancando" : "detenido"}};
 		return out;
@@ -1253,7 +1300,8 @@ static json studio_live(uint32_t since)
 	static const char *ST[] = {"arrancando", "listo", "sin fotogramas", "error"};
 	out["engine"] = {{"status", S.status < 4 ? ST[S.status] : "?"}, {"message", S.message}, {"fps", std::round(S.fps * 10) / 10},
 			 {"ms_hands", std::round(S.ms_hands * 10) / 10}, {"ms_face", std::round(S.ms_face * 10) / 10},
-			 {"provider", S.provider ? "GPU (DirectML)" : "CPU"}};
+			 {"provider", S.provider ? "GPU (DirectML)" : "CPU"}, {"cpu_pct", std::round(S.cpu_pct * 10) / 10},
+			 {"mem_mb", std::round(S.mem_mb * 10) / 10}};
 	json hands = json::array();
 	for (int i = 0; i < 2; i++) {
 		const aivc_hand &h = S.hands[i];
@@ -1294,7 +1342,8 @@ static bool studio_cmd(const json &b, std::string &err)
 		{"recalibrate", AIVC_C_RECALIBRATE}, {"layout", AIVC_C_APPLY_LAYOUT},   {"cam_visible", AIVC_C_CAM_VISIBLE},
 		{"reload", AIVC_C_RELOAD_CONFIG},    {"confirm", AIVC_C_CONFIRM},	   {"nudge", AIVC_C_NUDGE},
 		{"setup_feed", AIVC_C_SETUP_FEED},   {"remove_feed", AIVC_C_REMOVE_FEED}, {"moment", AIVC_C_MOMENT},
-		{"fx", AIVC_C_FX},		     {"fx_undo", AIVC_C_FX_UNDO}};
+		{"fx", AIVC_C_FX},		     {"fx_undo", AIVC_C_FX_UNDO}, {"jarvis_action", AIVC_C_JARVIS_ACTION},
+		{"jarvis_refresh", AIVC_C_JARVIS_REFRESH}, {"jarvis_simulate", AIVC_C_JARVIS_SIMULATE}};
 	auto it = T.find(b.value("type", ""));
 	if (it == T.end()) {
 		err = "orden desconocida";
@@ -1336,6 +1385,44 @@ static json studio_default_config()
 		{"content_source", ""},
 		{"gestures", {{"stable_frames", 4}, {"repeat_cooldown", 1.2}, {"swipe_distance", 0.22}, {"deadzone", 0.012}}},
 		{"director", {{"small", 0.22}, {"large", 0.34}}},
+		{"profile", "director"},
+		{"jarvis",
+		 {{"practice", false},
+		  {"sensitivity", 1.0},
+		  {"pre_still", 0.18},
+		  {"move_min", 0.08},
+		  {"move_max", 0.7},
+		  {"refractory", 0.45},
+		  {"zone", json::array({0.0, 0.0, 1.0, 1.0})},
+		  {"cooldown", 1.0},
+		  {"confirm_timeout", 4.0},
+		  {"combo_window", 0.7},
+		  {"select_timeout", 5.0},
+		  {"scene_select", true},
+		  {"confirm_key", "push"},
+		  {"cancel_key", "pull"},
+		  {"confirm_actions", json::array({{{"action", "record_stop"}}, {{"action", "stream_stop"}}, {{"action", "stream_start"}}, {{"action", "stream_toggle"}}})},
+		  {"map",
+		   {{"move_right", "scene_next"},
+		    {"move_left", "scene_prev"},
+		    {"move_up", "record_pause_toggle"},
+		    {"move_down", "mic_toggle"},
+		    {"roll_cw", "transition_next"},
+		    {"roll_ccw", "transition_prev"},
+		    {"open_palm", "none"},
+		    {"fist", "none"},
+		    {"thumbs_up", "none"},
+		    {"thumbs_down", "none"},
+		    {"point", "none"},
+		    {"two", "none"},
+		    {"three", "none"},
+		    {"four", "none"}}},
+		  {"patterns",
+		   json::array({{{"name", "Iniciar grabación"}, {"steps", json::array({{{"key", "move_up"}}, {{"key", "move_up"}}})}, {"action", "record_start"}},
+				{{"name", "Detener grabación"}, {"steps", json::array({{{"key", "move_down"}}, {{"key", "move_down"}}})}, {"action", "record_stop"}},
+				{{"name", "Audio del escritorio"}, {"steps", json::array({{{"key", "roll_cw"}}, {{"key", "roll_ccw"}}})}, {"action", "desktop_toggle"}}})},
+		  {"mic_source", ""},
+		  {"desktop_source", ""}}},
 		{"vmd",
 		 {{"mode", "momentos"},
 		  {"window", 12},
@@ -2394,11 +2481,20 @@ int studio_main(int argc, char **argv)
 	srv.Get("/api/studio/config", [](const httplib::Request &, httplib::Response &res) { json_reply(res, studio_config()); });
 	srv.Post("/api/studio/config", [](const httplib::Request &req, httplib::Response &res) {
 		json b = body_json(req), cur = studio_config();
-		for (auto &[k, v] : b.items())
-			cur[k] = v;
+		for (auto &[k, v] : b.items()) {
+			// «jarvis» y «vmd» se fusionan por claves: guardar un ajuste suelto no borra el mapeo ni los patrones
+			if ((k == "jarvis" || k == "vmd") && v.is_object() && cur.contains(k) && cur[k].is_object())
+				for (auto &[k2, v2] : v.items())
+					cur[k][k2] = v2;
+			else
+				cur[k] = v;
+		}
 		// límites seguros
 		cur["gain"] = std::max(0.5, std::min(4.0, cur.value("gain", 1.8)));
 		cur["arm_seconds"] = std::max(3.0, std::min(120.0, cur.value("arm_seconds", 12.0)));
+		std::string prof = cur.value("profile", "director");
+		if (prof != "off" && prof != "obs" && prof != "director" && prof != "composicion")
+			cur["profile"] = "director";
 		std::string gpu = cur.value("gpu", "cpu");
 		if (gpu != "cpu" && gpu != "dml")
 			cur["gpu"] = "cpu";
@@ -2415,6 +2511,34 @@ int studio_main(int argc, char **argv)
 		} catch (...) {
 			json_reply(res, json::array());
 		}
+	});
+
+	// ---------------- Jarvis Hand Control ----------------
+	srv.Get("/api/jarvis/state", [](const httplib::Request &, httplib::Response &res) {
+		json lists = json::object();
+		try {
+			fs::path f = g_data_dir / "jarvis_state.json";
+			std::error_code ec;
+			if (fs::exists(f, ec))
+				lists = json::parse(read_file(f));
+		} catch (...) {
+		}
+		json_reply(res, lists);
+	});
+	srv.Get("/api/jarvis/log", [](const httplib::Request &, httplib::Response &res) {
+		std::string txt;
+		try {
+			txt = read_file(g_data_dir / "jarvis.log");
+		} catch (...) {
+		}
+		std::vector<std::string> lines;
+		std::istringstream is(txt);
+		for (std::string l; std::getline(is, l);)
+			if (!l.empty())
+				lines.push_back(l.back() == '\r' ? l.substr(0, l.size() - 1) : l);
+		if (lines.size() > 200)
+			lines.erase(lines.begin(), lines.end() - 200);
+		json_reply(res, lines);
 	});
 
 	// ---------------- Viral Moments Director ----------------

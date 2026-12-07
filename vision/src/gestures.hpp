@@ -131,6 +131,40 @@ struct GestureConfig {
 	float post_pinch_quiet = 0.5f; // s sin acciones de gesto estático tras soltar un agarre
 	float pinch_deadzone = 0.012f;
 	std::vector<std::vector<uint32_t>> sequences; // secuencias de gestos (≤ 1,6 s entre pasos)
+	// Jarvis Hand Control: movimientos discretos
+	float aspect = 16.0f / 9.0f;  // ancho/alto del fotograma (las distancias se miden en «palmas»)
+	float sensitivity = 1.0f;     // 0,5 (exige movimientos más claros) … 2 (más sensible)
+	float move_min = 0.08f, move_max = 0.70f; // duración válida del movimiento (s)
+	float pre_still = 0.18f;      // pausa previa obligatoria (s): un movimiento continuo de juego no cuenta
+	float move_dist = 1.1f;       // desplazamiento mínimo en palmas
+	float roll_deg = 35.0f;       // giro mínimo de muñeca
+	float push_ratio = 1.22f;     // cambio de tamaño para delante/atrás
+	float straight = 0.70f;       // rectitud mínima de la trayectoria
+	float zone[4] = {0, 0, 1, 1}; // zona de control (x0,y0,x1,y1): fuera de ella no hay comandos
+	float refractory = 0.45f;     // s entre dos movimientos de la misma mano
+	float return_window = 0.6f;   // un movimiento contrario justo después es la vuelta de la mano
+};
+
+// Detector de movimientos discretos de una mano: independiente de la forma (usa muñeca y nudillos),
+// normalizado al tamaño de la palma (vale a cualquier distancia) y con la regla «pausa → movimiento
+// corto → parada», que separa un comando de un movimiento continuo (jugar, gesticular al hablar).
+struct MotionTrack {
+	struct S {
+		float t, x, y, s, ang;
+	};
+	std::deque<S> hist;
+	bool moving = false;
+	float still_start = -1, stop_since = -1, refractory_until = 0, unstill_since = -1;
+	size_t start_i = 0;
+	float pre_still_dur = 0;
+	uint32_t last_ev = 0;
+	float last_ev_t = -10;
+	void reset()
+	{
+		hist.clear();
+		moving = false;
+		still_start = stop_since = unstill_since = -1;
+	}
 };
 
 struct HandTrack {
@@ -153,6 +187,7 @@ struct HandTrack {
 	uint32_t prev_stable = AIVC_G_NONE;
 	float prev_stable_t = 0;
 	float cx = 0, cy = 0;
+	MotionTrack mt;
 	HandTrack() { reset(); }
 	void reset()
 	{
@@ -163,6 +198,7 @@ struct HandTrack {
 		for (auto &e : last_emit)
 			e = -100;
 		path.clear();
+		mt.reset();
 		for (auto &a : f)
 			for (auto &b : a)
 				b.init = false;
@@ -249,6 +285,155 @@ struct GestureEngine {
 		}
 	}
 
+	static float angdiff(float a, float b)
+	{
+		float d = a - b;
+		while (d > 180)
+			d -= 360;
+		while (d < -180)
+			d += 360;
+		return d;
+	}
+	void motion_step(int s, float t)
+	{
+		HandTrack &ht = h[s];
+		MotionTrack &m = ht.mt;
+		const float A = cfg.aspect, sens = std::max(0.3f, std::min(3.0f, cfg.sensitivity));
+		auto L = ht.lm;
+		float psz = 0.5f * (std::hypot((L[9][0] - L[0][0]) * A, L[9][1] - L[0][1]) + std::hypot((L[17][0] - L[5][0]) * A, L[17][1] - L[5][1]));
+		if (psz < 1e-4f)
+			return;
+		float ang = std::atan2(L[9][1] - L[0][1], (L[9][0] - L[0][0]) * A) * 57.29578f;
+		MotionTrack::S cur{t, ht.cx, ht.cy, psz, ang};
+		if (!m.hist.empty() && std::hypot((cur.x - m.hist.back().x) * A, cur.y - m.hist.back().y) > cfg.jump_max * 1.5f)
+			m.reset(); // salto de seguimiento (otra mano / redetección): no es un movimiento
+		if (m.hist.empty()) {
+			m.hist.push_back(cur);
+			m.still_start = t;
+			return;
+		}
+		const MotionTrack::S &pv = m.hist.back();
+		float dt = std::max(0.01f, t - pv.t);
+		float v = std::hypot((cur.x - pv.x) * A, cur.y - pv.y) / psz / dt;  // palmas/s
+		float vs = std::fabs(std::log(cur.s / pv.s)) / dt;                  // cambio de tamaño /s
+		float va = std::fabs(angdiff(cur.ang, pv.ang)) / dt;                 // grados/s
+		m.hist.push_back(cur);
+		while (!m.hist.empty() && t - m.hist.front().t > 2.0f && m.hist.size() > 2) {
+			m.hist.pop_front();
+			if (m.start_i > 0)
+				m.start_i--;
+		}
+		float energy = (v / 2.2f + vs / 1.0f + va / 140.0f) * sens; // energía de movimiento combinada
+		bool is_moving = energy > 1.0f;
+		bool is_still = v < 0.9f && vs < 0.5f && va < 60.0f;
+#ifdef MOTION_DEBUG
+		fprintf(stderr, "t=%.2f v=%.2f vs=%.2f va=%.1f mov=%d still=%d M=%d ss=%.2f\n", t, v, vs, va, is_moving, is_still, m.moving, m.still_start);
+#endif
+		if (!m.moving) {
+			if (is_moving) {
+				m.moving = true;
+				// el tramo empieza en la última muestra en reposo (antes de la aceleración)
+				float t0 = m.unstill_since >= 0 ? m.unstill_since : t;
+				m.start_i = m.hist.size() - 2;
+				while (m.start_i > 0 && m.hist[m.start_i].t >= t0 - 1e-4f)
+					m.start_i--;
+				m.pre_still_dur = m.still_start >= 0 ? m.hist[m.start_i].t - m.still_start : 0;
+				m.stop_since = -1;
+				m.unstill_since = -1;
+			} else if (!is_still) {
+				// aceleración o movimiento lento: la pausa se rompe solo si dura más de 0,25 s
+				if (m.unstill_since < 0)
+					m.unstill_since = t;
+				else if (t - m.unstill_since > 0.25f)
+					m.still_start = -1;
+			} else {
+				m.unstill_since = -1;
+				if (m.still_start < 0)
+					m.still_start = t;
+			}
+			return;
+		}
+		// en movimiento: termina cuando se queda quieta (≥ 60 ms) o se alarga demasiado
+		if (is_still) {
+			if (m.stop_since < 0)
+				m.stop_since = t;
+		} else
+			m.stop_since = -1;
+		const MotionTrack::S &a = m.hist[m.start_i];
+		bool too_long = t - a.t > cfg.move_max + 0.25f;
+		size_t end_i = m.hist.size() - 1;
+		bool reversed = false;
+		if (!too_long && m.stop_since < 0 && m.hist.size() >= 3 && m.start_i + 1 < end_i) {
+			// inversión de sentido tras un tramo claro: termina la ida en la muestra anterior
+			float nx = (pv.x - a.x) * A / psz, ny = (pv.y - a.y) / psz;
+			float dx = (cur.x - pv.x) * A / psz, dy = (cur.y - pv.y) / psz;
+			if (std::hypot(nx, ny) >= 0.6f * cfg.move_dist / sens && nx * dx + ny * dy < 0 && std::hypot(dx, dy) > 0.05f)
+				reversed = true, end_i = m.hist.size() - 2;
+		}
+		if (!reversed && !(m.stop_since >= 0 && t - m.stop_since >= 0.06f) && !too_long)
+			return;
+		float pre = m.pre_still_dur;
+		size_t si = m.start_i;
+		if (reversed) { // la vuelta empieza aquí, sin pausa previa: no puede emitir por sí sola
+			m.moving = true;
+			m.start_i = end_i;
+			m.pre_still_dur = 0;
+			m.stop_since = -1;
+		} else {
+			m.moving = false;
+			m.still_start = too_long ? -1 : t;
+		}
+		// evaluar el tramo
+		const MotionTrack::S &b = m.hist[end_i];
+		float dur = b.t - a.t;
+		if (too_long || dur < cfg.move_min || dur > cfg.move_max || pre < cfg.pre_still || t < m.refractory_until)
+			return;
+		if (a.x < cfg.zone[0] || a.x > cfg.zone[2] || a.y < cfg.zone[1] || a.y > cfg.zone[3])
+			return;
+		float sm = 0, path = 0;
+		for (size_t i = si; i <= end_i; i++) {
+			sm += m.hist[i].s;
+			if (i > si)
+				path += std::hypot((m.hist[i].x - m.hist[i - 1].x) * A, m.hist[i].y - m.hist[i - 1].y);
+		}
+		sm /= (float)(end_i - si + 1);
+		float Dx = (b.x - a.x) * A / sm, Dy = (b.y - a.y) / sm, D = std::hypot(Dx, Dy);
+		float dang = angdiff(b.ang, a.ang), ratio = b.s / a.s;
+		uint32_t ev = AIVC_E_NONE;
+		if (std::fabs(dang) >= cfg.roll_deg / sens && D < 0.9f)
+			ev = dang > 0 ? AIVC_E_ROLL_CW : AIVC_E_ROLL_CCW; // y hacia abajo: ángulo creciente = horario
+		else if ((ratio >= 1 + (cfg.push_ratio - 1) / sens || ratio <= 1 / (1 + (cfg.push_ratio - 1) / sens)) && D < 0.9f)
+			ev = ratio > 1 ? AIVC_E_PUSH : AIVC_E_PULL;
+		else if (D >= cfg.move_dist / sens && path > 0 && D * sm / path >= cfg.straight) {
+			if (std::fabs(Dx) >= 1.8f * std::fabs(Dy))
+				ev = Dx < 0 ? AIVC_E_MOVE_LEFT : AIVC_E_MOVE_RIGHT;
+			else if (std::fabs(Dy) >= 1.8f * std::fabs(Dx))
+				ev = Dy < 0 ? AIVC_E_MOVE_UP : AIVC_E_MOVE_DOWN;
+		}
+		if (!ev)
+			return;
+		auto opposite = [](uint32_t e) -> uint32_t {
+			switch (e) {
+			case AIVC_E_MOVE_LEFT: return AIVC_E_MOVE_RIGHT;
+			case AIVC_E_MOVE_RIGHT: return AIVC_E_MOVE_LEFT;
+			case AIVC_E_MOVE_UP: return AIVC_E_MOVE_DOWN;
+			case AIVC_E_MOVE_DOWN: return AIVC_E_MOVE_UP;
+			case AIVC_E_ROLL_CW: return AIVC_E_ROLL_CCW;
+			case AIVC_E_ROLL_CCW: return AIVC_E_ROLL_CW;
+			case AIVC_E_PUSH: return AIVC_E_PULL;
+			case AIVC_E_PULL: return AIVC_E_PUSH;
+			default: return AIVC_E_NONE;
+			}
+		};
+		if (ev == opposite(m.last_ev) && t - m.last_ev_t < cfg.return_window)
+			return; // la vuelta de la mano a su sitio
+		m.refractory_until = t + cfg.refractory;
+		m.last_ev = ev;
+		m.last_ev_t = t;
+		float pdx = ev == AIVC_E_ROLL_CW || ev == AIVC_E_ROLL_CCW ? dang : ev == AIVC_E_PUSH || ev == AIVC_E_PULL ? ratio : b.x - a.x;
+		emit(ev, (uint32_t)s, 0, a.x, a.y, pdx, b.y - a.y);
+	}
+
 	void step_hand(int s, float t)
 	{
 		HandTrack &ht = h[s];
@@ -259,6 +444,7 @@ struct GestureEngine {
 		// centro de la palma (muñeca + bases de los dedos)
 		ht.cx = (ht.lm[0][0] + ht.lm[5][0] + ht.lm[9][0] + ht.lm[13][0] + ht.lm[17][0]) / 5;
 		ht.cy = (ht.lm[0][1] + ht.lm[5][1] + ht.lm[9][1] + ht.lm[13][1] + ht.lm[17][1]) / 5;
+		motion_step(s, t);
 
 		// estabilidad
 		if (c.gesture == ht.cand)

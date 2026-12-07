@@ -84,6 +84,15 @@ enum aivc_event {
 	AIVC_E_HANDS_CLOSER,
 	AIVC_E_SEQUENCE,      /* secuencia configurada reconocida: a = índice de secuencia */
 	AIVC_E_HANDS_LOST,
+	/* Jarvis Hand Control: movimientos discretos (cualquier forma de mano; pausa → movimiento corto → parada) */
+	AIVC_E_MOVE_LEFT,     /* x,y = inicio; dx,dy = desplazamiento (0..1); a = mano */
+	AIVC_E_MOVE_RIGHT,
+	AIVC_E_MOVE_UP,
+	AIVC_E_MOVE_DOWN,
+	AIVC_E_ROLL_CW,       /* giro de muñeca en el plano de la imagen; dx = grados */
+	AIVC_E_ROLL_CCW,
+	AIVC_E_PUSH,          /* mano hacia la cámara (crece); dx = proporción de tamaño */
+	AIVC_E_PULL,          /* mano hacia atrás (se encoge) */
 	AIVC_E_COUNT
 };
 
@@ -135,7 +144,9 @@ typedef struct aivc_state_shm {
 	uint32_t content_valid;
 	volatile uint32_t event_head; /* id del último evento escrito */
 	aivc_event_rec events[AIVC_EVENTS]; /* anillo: events[id % AIVC_EVENTS] */
-	uint32_t reserved[16];
+	float cpu_pct;           /* CPU del proceso de visión (medido, % de un núcleo) */
+	float mem_mb;            /* memoria de trabajo del proceso de visión (medida) */
+	uint32_t reserved[14];
 } aivc_state_shm;
 
 /* Órdenes del panel al plugin */
@@ -155,6 +166,9 @@ enum aivc_cmd {
 	AIVC_C_MOMENT,         /* Viral Moments Director: a = 1 marcar un momento ahora (como una detección) */
 	AIVC_C_FX,             /* text = efecto o «preset:<nombre>»: lanzarlo en el momento abierto (vista previa / sin gesto) */
 	AIVC_C_FX_UNDO,        /* quitar el último efecto del momento abierto */
+	AIVC_C_JARVIS_ACTION,  /* Jarvis Hand Control: text = acción (misma cola que un gesto; disparador «panel») */
+	AIVC_C_JARVIS_REFRESH, /* volver a leer escenas, transiciones y fuentes de OBS */
+	AIVC_C_JARVIS_SIMULATE, /* text = movimiento o gesto (move_left, push, thumbs_up…): entra al coordinador como un evento real */
 };
 
 #define AIVC_CMDS 32
@@ -208,7 +222,35 @@ typedef struct aivc_live_shm {
 		char label[64];
 		char moment_id[40];
 	} fx[16];                 /* anillo: fx[id % 16] */
-	uint32_t reserved[16];
+	/* Jarvis Hand Control (perfiles y control directo de OBS) */
+	uint32_t profile;         /* 0 desactivado · 1 control de OBS · 2 director de momentos · 3 composición (antiguo) */
+	uint32_t obs_ok;          /* 1 = OBS responde a las órdenes; 0 = no responde (no se envían comandos) */
+	uint64_t obs_state_ns;    /* última lectura del estado real de OBS (reloj del plugin) */
+	uint32_t rec_active, rec_paused, stream_active, studio_mode, transitioning;
+	uint32_t mic_muted, desktop_muted; /* 2 = no existe */
+	char scene[96], transition[64];
+	uint32_t select_active;   /* navegación por escenas: candidata pendiente de confirmar */
+	char select_scene[96];
+	float select_left;
+	char pending_confirm[64]; /* acción que espera confirmación */
+	float confirm_left;
+	char last_move[24];       /* último movimiento reconocido */
+	float last_move_age;
+	uint32_t practice;        /* calibración: se reconoce pero no se ejecuta */
+	volatile uint32_t cmd_head;
+	struct {
+		uint32_t id;
+		float age;            /* s desde que se registró */
+		char trigger[24];     /* movimiento, gesto, patrón o «panel» */
+		char action[40];
+		char target[96];
+		char result[96];
+		int32_t status;       /* 0 en curso · 1 hecho · -1 fallo · 2 omitido · 3 esperando confirmación · 4 cancelado · 5 práctica */
+		float latency_ms;     /* captura del fotograma → orden ejecutada en OBS (medido) */
+	} cmd[16];                /* anillo: cmd[id % 16] */
+	float mic_db, mic_base_db; /* nivel real del micrófono (detector de audio del plugin) */
+	float ui_queue_ms, ui_task_ms, tick_gap_ms; /* medidos (máximo de los últimos 5 s): espera y duración de las tareas en la interfaz de OBS, hueco entre ticks */
+	uint32_t reserved[11];
 } aivc_live_shm;
 
 #pragma pack(pop)
@@ -222,7 +264,9 @@ static inline const char *aivc_event_id(uint32_t e)
 {
 	static const char *ids[] = {"none",	 "gesture",	 "pinch_start",	  "pinch_move", "pinch_end",
 				    "swipe_left", "swipe_right", "swipe_up",	  "swipe_down", "spread",
-				    "squeeze",	 "hands_apart", "hands_closer", "sequence",	 "hands_lost"};
+				    "squeeze",	 "hands_apart", "hands_closer", "sequence",	 "hands_lost",
+				    "move_left", "move_right", "move_up",	  "move_down",	 "roll_cw",
+				    "roll_ccw",	 "push",	 "pull"};
 	return e < AIVC_E_COUNT ? ids[e] : "none";
 }
 #endif

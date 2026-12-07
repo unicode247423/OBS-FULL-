@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Viral Clips</title>
-<link rel="stylesheet" href="/web/style.css?v=0.5.1">
+<link rel="stylesheet" href="/web/style.css?v=0.6.1">
 </head>
 <body>
 <aside class="rail">
@@ -13,6 +13,7 @@
     <a href="#inicio" data-view="inicio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg></i><span>Inicio</span></a>
     <a href="#clips" data-view="clips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h4l-3 4M10 7l3-4h4l-3 4"/><path d="M10.5 11v5l4-2.5z"/></svg></i><span>Vídeos terminados</span></a>
     <a href="#studio" data-view="studio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12"/><path d="M11 11.5V4a1.5 1.5 0 0 1 3 0v7.5"/><path d="M14 11.5V5.5a1.5 1.5 0 0 1 3 0V13"/><path d="M17 9.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-5-2.7L4.6 14a1.6 1.6 0 0 1 2.6-1.8L8 13.5"/></svg></i><span>Reaction Studio</span></a>
+    <a href="#jarvis" data-view="jarvis"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></i><span>Jarvis Hand Control</span></a>
     <a href="#actividad" data-view="actividad"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></i><span>Actividad de IA</span><em id="navJobs"></em></a>
     <a href="#publicaciones" data-view="publicaciones"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14"/><path d="M21 3l-7 18-4-7-7-4z"/></svg></i><span>Publicaciones</span></a>
     <a href="#cuentas" data-view="cuentas"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.8-.3 5 1.4 5.5 4.4"/></svg></i><span>Cuentas</span></a>
@@ -223,6 +224,67 @@
   </section>
 
   <!-- ACTIVIDAD -->
+
+  <!-- JARVIS HAND CONTROL -->
+  <section id="v-jarvis" class="view">
+    <header class="top">
+      <div><h1>Jarvis Hand Control</h1><p class="muted">Controla OBS con movimientos discretos de la mano: escenas, transiciones, grabación, transmisión y audio</p></div>
+      <span class="live off" id="jvPill">● Sin conexión</span>
+    </header>
+    <div class="jv-chips" id="jvChips"></div>
+    <div class="jv-now" id="jvNow">
+      <div class="jv-move"><small>Movimiento</small><b id="jvMove">—</b></div>
+      <div class="jv-arrow">→</div>
+      <div class="jv-act"><small>Acción</small><b id="jvAct">—</b><span id="jvRes" class="muted"></span></div>
+      <div class="jv-wait hidden" id="jvWait"><b id="jvWaitTxt"></b><div class="vmd-meter"><i id="jvWaitBar"></i></div><div class="row"><button class="btn primary" id="jvConfirm">Confirmar</button><button class="btn" id="jvCancel">Cancelar</button></div></div>
+    </div>
+    <div class="rs-grid">
+      <div class="rs-left">
+        <h4>OBS ahora</h4>
+        <div class="jv-obs" id="jvObs"></div>
+        <h4>Escenas de OBS</h4>
+        <div class="jv-list" id="jvScenes"><p class="muted small">Leyendo las escenas reales de OBS…</p></div>
+        <h4>Transiciones disponibles</h4>
+        <div class="jv-list" id="jvTrans"></div>
+        <h4>Tu mano y la zona de control</h4>
+        <canvas id="jvCanvas" width="480" height="270" class="jv-canvas"></canvas>
+        <p class="hint">Los comandos solo cuentan dentro de la zona (rectángulo). Haz una pausa breve, un movimiento corto y para: así se distinguen de jugar o gesticular.</p>
+        <h4>Últimos comandos</h4>
+        <div class="jv-log" id="jvLog"><p class="muted small">Todavía no hay comandos.</p></div>
+      </div>
+      <div class="rs-right">
+        <div class="toggles one">
+          <label class="tg"><input type="checkbox" id="jvOn"><span></span><div><b>Reconocimiento</b><small>Activa la cámara para los gestos (el motor se apaga si no se usa)</small></div></label>
+          <label class="tg"><input type="checkbox" id="jvPractice"><span></span><div><b>Calibración</b><small>Reconoce y muestra tus movimientos sin ejecutar nada en OBS</small></div></label>
+        </div>
+        <div class="row"><label>Perfil de control <select id="jvProfile"><option value="off">Desactivado (ningún gesto hace nada)</option><option value="obs">Control de OBS</option><option value="director">Director de momentos (efectos de clips)</option></select></label></div>
+        <p class="hint" id="jvProfHint"></p>
+        <h4>Movimientos</h4>
+        <div class="row"><label>Sensibilidad <input type="range" id="jvSens" min="0.5" max="2" step="0.05"><span id="jvSensV"></span></label></div>
+        <div class="row"><label>Pausa previa (tiempo mínimo) <input type="number" id="jvPre" min="0" max="1" step="0.02"> s</label><label>Duración máxima <input type="number" id="jvMax" min="0.3" max="2" step="0.05"> s</label></div>
+        <div class="row"><label>Bloqueo entre comandos <input type="number" id="jvCool" min="0.2" max="10" step="0.1"> s</label><label>Ventana de combinaciones <input type="number" id="jvCombo" min="0.2" max="2" step="0.05"> s</label></div>
+        <div class="jv-zone"><b>Zona de control</b>
+          <label>Izquierda <input type="range" id="jvZ0" min="0" max="0.9" step="0.01"></label><label>Arriba <input type="range" id="jvZ1" min="0" max="0.9" step="0.01"></label>
+          <label>Derecha <input type="range" id="jvZ2" min="0.1" max="1" step="0.01"></label><label>Abajo <input type="range" id="jvZ3" min="0.1" max="1" step="0.01"></label></div>
+        <h4>Confirmaciones</h4>
+        <div class="row"><label>Confirmar con <select id="jvConfKey"></select></label><label>Cancelar con <select id="jvCancKey"></select></label><label>Tiempo <input type="number" id="jvConfT" min="1.5" max="15" step="0.5"> s</label></div>
+        <div id="jvConfActs" class="jv-checks"></div>
+        <div class="toggles one"><label class="tg"><input type="checkbox" id="jvSelect"><span></span><div><b>Elegir escena antes de cambiar</b><small>El movimiento propone la escena; se cambia al confirmar (más seguro). Apagado: cambia al instante.</small></div></label></div>
+        <h4>Asignación de movimientos</h4>
+        <div id="jvMap" class="rs-map"></div>
+        <h4>Combinaciones (patrones)</h4>
+        <div id="jvPats" class="rs-map"></div>
+        <div class="row"><button class="btn ghost" id="jvPatAdd">＋ Combinación</button></div>
+        <div class="row"><button class="btn primary" id="jvSave">Guardar Jarvis Hand Control</button></div>
+        <h4>Probar una acción</h4>
+        <div class="row"><select id="jvTestAct"></select><button class="btn" id="jvTest">Ejecutar en OBS</button></div>
+        <p class="hint">Pasa por el mismo coordinador que un gesto: lee el estado real de OBS, comprueba que tenga sentido, ejecuta y verifica.</p>
+        <h4>Simular un movimiento</h4>
+        <div class="row"><select id="jvSimKey"></select><button class="btn ghost" id="jvSim">Simular</button></div>
+        <p class="hint">Para practicar las asignaciones, confirmaciones y combinaciones sin cámara: entra al coordinador como un movimiento real (en calibración no ejecuta nada).</p>
+      </div>
+    </div>
+  </section>
   <section id="v-actividad" class="view">
     <header class="top"><div><h1>Actividad de IA</h1><p class="muted">Análisis, producciones y subidas de esta sesión</p></div></header>
     <div id="activity" class="list"></div>
@@ -408,6 +470,6 @@
   <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
 <div id="gxCursor" class="gx-cursor hidden"><i></i></div>
-<script src="/web/app.js?v=0.5.1"></script>
+<script src="/web/app.js?v=0.6.1"></script>
 </body>
 </html>

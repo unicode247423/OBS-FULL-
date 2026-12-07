@@ -1,4 +1,59 @@
 # Registro de cambios
+## 0.6.0 · Jarvis Hand Control — 2026-12-07 (en laboratorio)
+
+**OBS se controla con movimientos cortos de la mano, por la API nativa de OBS** (`obs_frontend_*`, la misma que usa obs-websocket por dentro): sin red ni contraseña, y funciona aunque el servidor WebSocket esté apagado. Las órdenes se ejecutan en el hilo de la interfaz de OBS. Antes de cada una se lee el estado real; después se valida, se ejecuta, se comprueba y queda en el registro (panel y `%LOCALAPPDATA%\AIViralClips\jarvis.log`).
+
+**Movimientos discretos** («pausa → movimiento corto → parada»), medidos en tamaños de palma para que no dependan de la forma de la mano:
+- izquierda, derecha, arriba, abajo
+- giro de muñeca en los dos sentidos
+- hacia la cámara y hacia atrás
+
+La vuelta de un movimiento no cuenta como otro. Las órdenes solo valen dentro de una zona configurable, y hay patrones combinados (p. ej. arriba+arriba). En 60 s de movimientos de juego simulados hubo 0 falsas alarmas; en 60 s hablando y gesticulando, 1.
+
+**Acciones:**
+- grabar: iniciar, detener, pausar y reanudar
+- transmitir: iniciar y detener (iniciar se rechaza si el perfil no tiene servidor o clave)
+- escena siguiente o anterior, o una escena concreta
+- transición siguiente o anterior, o una concreta
+- silenciar el micrófono o el audio del escritorio
+- mostrar u ocultar fuentes y la cámara
+- consultar el estado
+
+Detener la grabación, detener la transmisión e iniciar la transmisión piden confirmación (hacia la cámara confirma, hacia atrás cancela, sin respuesta en 4 s se cancela, si se pierde la mano se cancela). Las escenas se eligen antes de cambiar: la escena propuesta se recorre y se confirma, y si no se confirma no cambia. Si hay una transición en curso, el cambio de escena espera a que termine. Un cambio de escena manual se detecta y nunca se revierte.
+
+**Perfiles separados:** Control de OBS, Director de momentos, Composición y Desactivado. Un movimiento nunca dispara dos sistemas, y con el perfil desactivado no se pide reconocimiento. Modo calibración: se reconoce y se muestra con su latencia, sin ejecutar nada.
+
+**Panel → Jarvis Hand Control:**
+- estado de OBS, del motor y de la cámara
+- indicador de movimiento → acción, con confirmación pendiente
+- escenas y transiciones reales, y dibujo de la mano y la zona
+- registro de órdenes
+- ajustes: sensibilidad, pausa previa, duración máxima, bloqueo entre órdenes, ventana de combinaciones, zona, teclas y acciones de confirmación
+- mapeo, patrones, acción de prueba y simulación de movimientos
+
+Probado en Windows (OBS portátil 32.2.2, colección de pruebas con tres escenas y dos transiciones):
+- desde el panel: escenas, escena inexistente, transiciones, micrófono y escritorio, inicio y parada de la grabación real, y transmisión rechazada sin servidor (no se emitió nada)
+- con movimientos simulados: selección y confirmación de escena, cancelación y caducidad, giros → transiciones, micrófono, patrón de escritorio, arriba+arriba → grabación, pausa y reanudación reales (calidad de grabación «Pequeña»)
+- confirmación de la parada por los cuatro caminos: aceptar, cancelar, mano perdida y caducidad
+- calibración, separación de perfiles (Director y Desactivado no tocan OBS) y fuentes visibles u ocultas
+- al cerrar OBS se paran las órdenes y al volver todo se reconecta solo
+
+Medido con el vídeo de manos como cámara (16 hilos):
+- motor de visión: 15 fps, 4–8 ms por fotograma de manos, 55–88 % de un núcleo (≈4 % del total) y 67 MB
+- de la captura del fotograma a la decisión: 33 ms (un ciclo del plugin)
+- tarea en la interfaz de OBS: ≤ 80 ms en el peor caso (iniciar la grabación), normalmente unos 3 ms
+- a los movimientos que empiezan un patrón se suma la ventana de combinación (0,7 s)
+
+Corregido tras las pruebas:
+- cierre de OBS por mezclar el `FILE*` de libobs con el CRT de mingw
+- ruta de grabación con barras invertidas en el perfil
+- entradas duplicadas en el registro
+- falso «OBS no responde» por un desbordamiento al restar marcas de tiempo tomadas en el mismo ciclo, que anulaba órdenes sueltas
+- pausa: OBS no pausa si la grabación comparte codificador con la transmisión, y ahora se explica
+- guardar un ajuste suelto ya no borra el mapeo ni los patrones (fusión por claves en `jarvis` y `vmd`)
+
+Pendiente: probar los movimientos con la mano real ante la webcam (el vídeo de pruebas solo contiene formas estáticas).
+
 ## 0.5.0 · Viral Moments Director — 2026-12-06 (en laboratorio)
 
 **Los gestos dirigen los efectos de los momentos, no OBS.** Cuando el detector encuentra un momento (o pulsas «Marcar momento ahora»), suena el aviso, el panel muestra la alerta con el interés y la cuenta atrás, y mientras sigues reaccionando cada gesto añade un efecto o un preset al clip. Fuera de un momento los gestos no hacen nada. El guardado espera mientras diriges (12 s mínimo, hasta 25 s) y nunca interrumpe la grabación ni la captura.

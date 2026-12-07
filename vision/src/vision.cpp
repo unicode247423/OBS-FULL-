@@ -39,7 +39,53 @@
 #endif
 
 using json = nlohmann::json;
-static const char *VISION_VERSION = "0.5.0";
+static const char *VISION_VERSION = "0.6.0";
+
+// CPU y memoria del propio proceso, medidos por el sistema operativo (no estimados)
+static void proc_usage(double wall, float &cpu_pct, float &mem_mb)
+{
+	static double last_wall = -1, last_cpu = 0;
+	double cpu = 0;
+#ifdef _WIN32
+	FILETIME c, e, k, u;
+	if (GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) {
+		auto ft = [](const FILETIME &f) { return ((double)(((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime)) / 1e7; };
+		cpu = ft(k) + ft(u);
+	}
+	typedef struct {
+		DWORD cb, PageFaultCount;
+		SIZE_T PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage, QuotaPeakNonPagedPoolUsage,
+			QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage;
+	} PMC;
+	typedef BOOL(WINAPI * GPMI)(HANDLE, PMC *, DWORD);
+	static GPMI gpmi = (GPMI)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32GetProcessMemoryInfo");
+	PMC pmc{};
+	pmc.cb = sizeof(pmc);
+	if (gpmi && gpmi(GetCurrentProcess(), &pmc, sizeof(pmc)))
+		mem_mb = (float)(pmc.WorkingSetSize / (1024.0 * 1024.0));
+#else
+	if (FILE *f = fopen("/proc/self/stat", "r")) {
+		unsigned long ut = 0, stt = 0;
+		char buf[1024];
+		if (fgets(buf, sizeof(buf), f)) {
+			const char *p = strrchr(buf, ')');
+			if (p && sscanf(p + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &ut, &stt) == 2)
+				cpu = (double)(ut + stt) / (double)sysconf(_SC_CLK_TCK);
+		}
+		fclose(f);
+	}
+	if (FILE *f = fopen("/proc/self/statm", "r")) {
+		long pages = 0, rss = 0;
+		if (fscanf(f, "%ld %ld", &pages, &rss) == 2)
+			mem_mb = (float)(rss * sysconf(_SC_PAGESIZE) / (1024.0 * 1024.0));
+		fclose(f);
+	}
+#endif
+	if (last_wall >= 0 && wall > last_wall)
+		cpu_pct = (float)(100.0 * (cpu - last_cpu) / (wall - last_wall));
+	last_wall = wall;
+	last_cpu = cpu;
+}
 
 static double now_s()
 {
@@ -246,6 +292,8 @@ struct Vision {
 					dets.push_back({s, norm[s]});
 				}
 		}
+		if (im.w > 0 && im.h > 0)
+			ge.cfg.aspect = (float)im.w / (float)im.h;
 		ge.update((float)t, dets, scores, rights);
 		if (want & (AIVC_WANT_FACE | AIVC_WANT_EXPRESSION))
 			faces_step(im, t, want & AIVC_WANT_EXPRESSION);
@@ -317,6 +365,15 @@ static void load_config(const fs::path &file, GestureConfig &cfg)
 		cfg.repeat_cooldown = g.value("repeat_cooldown", cfg.repeat_cooldown);
 		cfg.swipe_dist = g.value("swipe_distance", cfg.swipe_dist);
 		cfg.pinch_deadzone = g.value("deadzone", cfg.pinch_deadzone);
+		json jv = j.value("jarvis", json::object()); // Jarvis Hand Control: movimientos discretos
+		cfg.sensitivity = std::clamp(jv.value("sensitivity", 1.0f), 0.3f, 3.0f);
+		cfg.pre_still = std::clamp(jv.value("pre_still", 0.18f), 0.0f, 1.0f);
+		cfg.move_min = std::clamp(jv.value("move_min", 0.08f), 0.03f, 0.5f);
+		cfg.move_max = std::clamp(jv.value("move_max", 0.70f), cfg.move_min + 0.1f, 2.0f);
+		cfg.refractory = std::clamp(jv.value("refractory", 0.45f), 0.1f, 3.0f);
+		if (jv.contains("zone") && jv["zone"].is_array() && jv["zone"].size() == 4)
+			for (int k = 0; k < 4; k++)
+				cfg.zone[k] = std::clamp(jv["zone"][k].get<float>(), 0.0f, 1.0f);
 		cfg.sequences.clear();
 		for (auto &sq : j.value("sequences", json::array())) {
 			std::vector<uint32_t> v;
@@ -667,6 +724,7 @@ static int live_main(Vision &v, uint32_t parent, const fs::path &config)
 			st->fps = (float)(fps_n / (t - fps_t));
 			fps_n = 0;
 			fps_t = t;
+			proc_usage(t, st->cpu_pct, st->mem_mb);
 		}
 		// publicar (contador de secuencia: impar mientras se escribe)
 		st->seq++;

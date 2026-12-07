@@ -20,6 +20,7 @@
 #include <util/dstr.h>
 #include <util/platform.h>
 #include <util/threading.h>
+#include <util/config-file.h>
 #include <math.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -126,6 +127,7 @@ static uint64_t now_ns(void)
 static void note_action(const char *fmt, const char *a);
 static void canvas_size(float *w, float *h);
 #include "aivc-moments.inc.c"
+#include "aivc-jarvis.inc.c"
 
 /* ------------------------------------------------------------------ */
 /* Memoria compartida                                                   */
@@ -229,6 +231,7 @@ static void config_defaults(void)
 	R.nseq = 0;
 	layouts_default();
 	vmd_config_defaults();
+	jv_config_defaults();
 }
 
 static char *config_path(void)
@@ -328,6 +331,8 @@ static void config_load(void)
 	if (ls)
 		obs_data_array_release(ls);
 	vmd_config_load(d);
+	jv_config_load(d);
+	V.mode_moments = J.profile == JV_DIRECTOR; /* perfiles independientes: un gesto va a un solo sistema */
 	obs_data_release(d);
 }
 
@@ -1063,6 +1068,17 @@ static void handle_cmds(obs_sceneitem_t *cam)
 				pthread_mutex_unlock(&vmd_mx);
 			}
 			break;
+		case AIVC_C_JARVIS_ACTION:
+			c.text[sizeof(c.text) - 1] = 0;
+			jv_panel_action(c.text);
+			break;
+		case AIVC_C_JARVIS_SIMULATE:
+			c.text[sizeof(c.text) - 1] = 0;
+			jv_simulate(c.text);
+			break;
+		case AIVC_C_JARVIS_REFRESH:
+			obs_queue_task(OBS_TASK_UI, jv_ui_refresh, (void *)1, false);
+			break;
 		case AIVC_C_FX_UNDO:
 			if (V.open) {
 				pthread_mutex_lock(&vmd_mx);
@@ -1199,6 +1215,7 @@ void aivc_reaction_tick(void *param, float seconds)
 	if (!R.ready)
 		return;
 	uint64_t t = now_ns();
+	jarvis_tick(t); /* Jarvis Hand Control: plazos y estado real de OBS (siempre, es barato) */
 	R.cfg_check += seconds;
 	if (R.cfg_check > 2.0f) { /* el panel cambió la configuración */
 		R.cfg_check = 0;
@@ -1232,8 +1249,8 @@ void aivc_reaction_tick(void *param, float seconds)
 
 	/* qué análisis hacen falta ahora (si nada: el motor queda en reposo y luego se cierra) */
 	uint32_t want = 0;
-	if (R.gestures_on || R.calibration)
-		want |= AIVC_WANT_HANDS;
+	if ((R.gestures_on && J.profile != JV_OFF) || R.calibration)
+		want |= AIVC_WANT_HANDS; /* perfil desactivado: ningún reconocimiento */
 	if (R.director_on)
 		want |= AIVC_WANT_FACE | AIVC_WANT_EXPRESSION | AIVC_WANT_CONTENT;
 	if (V.open && V.mode_moments && R.gestures_on)
@@ -1285,10 +1302,13 @@ void aivc_reaction_tick(void *param, float seconds)
 			R.last_event++;
 			aivc_event_rec e = snap.events[R.last_event % AIVC_EVENTS];
 			if (e.id == R.last_event) {
-				if (V.mode_moments)
-					vmd_handle_event(&e); /* los gestos dirigen efectos del momento, no OBS */
-				else
-					handle_event(&e, cam);
+				/* un evento va SOLO al perfil activo */
+				if (J.profile == JV_DIRECTOR)
+					vmd_handle_event(&e); /* los gestos dirigen efectos del momento */
+				else if (J.profile == JV_OBS)
+					jarvis_handle_event(&e); /* control directo de OBS */
+				else if (J.profile == JV_COMPOSITION)
+					handle_event(&e, cam); /* modo antiguo: mover la cámara */
 			}
 		}
 	} else if (have_state)
@@ -1358,6 +1378,8 @@ void aivc_reaction_tick(void *param, float seconds)
 		snprintf(L->director_reason, sizeof(L->director_reason), "%s",
 			 R.director_on ? (t < R.manual_until ? "En pausa: acabas de mover la cámara" : R.dir_reason) : "");
 		vmd_live(L, t);
+		jarvis_live(L, t);
+		aivc_mic_levels(&L->mic_db, &L->mic_base_db);
 		L->reserved[0] = R.armed && t < R.armed_until;
 		L->reserved[1] = R.dragging;
 		L->seq++;
@@ -1568,6 +1590,8 @@ void aivc_reaction_register(void)
 {
 	memset(&R, 0, sizeof(R));
 	pthread_mutex_init(&R.mx, NULL);
+	memset(&J, 0, sizeof(J));
+	pthread_mutex_init(&J.mx, NULL);
 	R.dir_corner = 3;
 	R.layout_idx = -1;
 	config_load();
@@ -1584,6 +1608,9 @@ void aivc_reaction_unload(void)
 		return;
 	obs_remove_tick_callback(aivc_reaction_tick, NULL);
 	R.ready = false;
+	J.exiting = true;
+	if (J.cb_added)
+		obs_frontend_remove_event_callback(jv_frontend_event, NULL);
 	engine_stop();
 #ifdef _WIN32
 	if (R.vjob)

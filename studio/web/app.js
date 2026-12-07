@@ -1067,3 +1067,175 @@ async function vmdWatchTick() {
 }
 vmdWatchTick();
 if (location.hash === '#studio') rsLoad();
+
+// ---------- v0.6: JARVIS HAND CONTROL ----------
+// Control directo de OBS con movimientos discretos. El coordinador vive en el plugin; aquí solo se configura y se observa.
+const JV_KEYS = ['move_left', 'move_right', 'move_up', 'move_down', 'roll_cw', 'roll_ccw', 'push', 'pull', 'open_palm', 'fist', 'thumbs_up', 'thumbs_down', 'point', 'two', 'three', 'four'];
+const JV_KEY_L = {
+  move_left: 'Mano a la izquierda', move_right: 'Mano a la derecha', move_up: 'Mano arriba (corto)', move_down: 'Mano abajo (corto)',
+  roll_cw: 'Giro de muñeca →', roll_ccw: 'Giro de muñeca ←', push: 'Mano hacia la cámara', pull: 'Mano hacia atrás',
+  open_palm: 'Mano abierta', fist: 'Puño', thumbs_up: 'Pulgar arriba', thumbs_down: 'Pulgar abajo', point: 'Señalar', two: 'Dos dedos', three: 'Tres dedos', four: 'Cuatro dedos',
+  pinch: 'Pinza', swipe_left: 'Barrido ←', swipe_right: 'Barrido →', swipe_up: 'Barrido ↑', swipe_down: 'Barrido ↓',
+};
+const JV_ACT = {
+  none: 'Nada', scene_next: 'Escena siguiente', scene_prev: 'Escena anterior', transition_next: 'Transición siguiente', transition_prev: 'Transición anterior',
+  record_start: 'Iniciar grabación', record_stop: 'Detener grabación', record_toggle: 'Iniciar/detener grabación', record_pause: 'Pausar grabación',
+  record_resume: 'Reanudar grabación', record_pause_toggle: 'Pausar/reanudar grabación', stream_start: 'Iniciar transmisión', stream_stop: 'Detener transmisión',
+  stream_toggle: 'Iniciar/detener transmisión', mic_toggle: 'Micrófono: silenciar/activar', mic_mute: 'Silenciar micrófono', mic_unmute: 'Activar micrófono',
+  desktop_toggle: 'Escritorio: silenciar/activar', desktop_mute: 'Silenciar escritorio', desktop_unmute: 'Activar escritorio', cam_toggle: 'Mostrar/ocultar cámara', status: 'Consultar estado',
+};
+const JV_ST = { 0: ['en curso', 'run'], 1: ['hecho', 'ok'], '-1': ['fallo', 'fail'], 2: ['omitido', 'skip'], 3: ['esperando', 'wait'], 4: ['cancelado', 'skip'], 5: ['práctica', 'wait'] };
+const JV = { cfg: null, lists: { scenes: [], transitions: [], items: [] }, timer: null, trail: [], seen: 0 };
+const jvActLabel = (a) => JV_ACT[a] || (a?.startsWith('scene:') ? 'Ir a «' + a.slice(6) + '»' : a?.startsWith('transition:') ? 'Transición «' + a.slice(11) + '»'
+  : a?.startsWith('source_toggle:') ? 'Mostrar/ocultar «' + a.slice(14) + '»' : a === 'scene_select' ? 'Elegir escena' : a === 'scene' ? 'Escena' : a || '—');
+function jvActions() {
+  const L = JV.lists;
+  return [...Object.keys(JV_ACT), ...(L.scenes || []).map((s) => 'scene:' + s.name), ...(L.transitions || []).map((t) => 'transition:' + t.name),
+    ...(L.items || []).map((i) => 'source_toggle:' + i.name)];
+}
+const jvOpts = (sel) => jvActions().map((a) => `<option value="${esc(a)}" ${a === sel ? 'selected' : ''}>${esc(jvActLabel(a))}</option>`).join('');
+const jvKeyOpts = (sel) => JV_KEYS.map((k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(JV_KEY_L[k])}</option>`).join('');
+
+async function jvLoad() {
+  try { JV.cfg = await api('/api/studio/config'); } catch (e) { return; }
+  try { JV.lists = await api('/api/jarvis/state'); } catch (e) { }
+  const c = JV.cfg, j = c.jarvis || {};
+  $('#jvOn').checked = !!c.gestures_enabled;
+  $('#jvPractice').checked = !!j.practice;
+  $('#jvProfile').value = c.profile || 'director';
+  $('#jvSens').value = j.sensitivity ?? 1; $('#jvSensV').textContent = (+$('#jvSens').value).toFixed(2);
+  $('#jvPre').value = j.pre_still ?? 0.18; $('#jvMax').value = j.move_max ?? 0.7;
+  $('#jvCool').value = j.cooldown ?? 1; $('#jvCombo').value = j.combo_window ?? 0.7;
+  const z = j.zone || [0, 0, 1, 1]; ['jvZ0', 'jvZ1', 'jvZ2', 'jvZ3'].forEach((id, i) => ($('#' + id).value = z[i]));
+  $('#jvConfKey').innerHTML = jvKeyOpts(j.confirm_key || 'push'); $('#jvCancKey').innerHTML = jvKeyOpts(j.cancel_key || 'pull');
+  $('#jvConfT').value = j.confirm_timeout ?? 4;
+  $('#jvSelect').checked = j.scene_select !== false;
+  const ca = (j.confirm_actions || []).map((x) => x.action);
+  $('#jvConfActs').innerHTML = ['record_start', 'record_stop', 'record_pause', 'stream_start', 'stream_stop', 'mic_toggle', 'desktop_toggle', 'cam_toggle']
+    .map((a) => `<label class="chk"><input type="checkbox" data-ca="${a}" ${ca.includes(a) ? 'checked' : ''}> ${esc(JV_ACT[a])}</label>`).join('');
+  jvRenderMap(); jvRenderPats(); jvProfHint();
+  $('#jvTestAct').innerHTML = jvOpts('status');
+  $('#jvSimKey').innerHTML = jvKeyOpts('move_right');
+}
+function jvRenderMap() {
+  const m = JV.cfg.jarvis?.map || {};
+  $('#jvMap').innerHTML = JV_KEYS.map((k) => `<div class="mrow"><span>${esc(JV_KEY_L[k])}</span><select data-jk="${k}">${jvOpts(m[k] || 'none')}</select></div>`).join('');
+}
+function jvRenderPats() {
+  const ps = JV.cfg.jarvis?.patterns || [];
+  $('#jvPats').innerHTML = ps.map((p, i) => `<div class="mrow step" data-pi="${i}"><input data-pf="name" value="${esc(p.name || '')}" placeholder="Nombre">
+    ${(p.steps || []).map((s, k) => `<select data-ps="${k}">${jvKeyOpts(s.key)}</select>`).join(' + ')}
+    <select data-pf="action">${jvOpts(p.action)}</select><button class="btn ghost" data-padd="${i}" title="Añadir paso">＋</button><button class="btn ghost" data-pdel="${i}">✕</button></div>`).join('')
+    || '<p class="muted small">Sin combinaciones.</p>';
+  $$('#jvPats [data-pdel]').forEach((b) => (b.onclick = () => { jvReadPats(); JV.cfg.jarvis.patterns.splice(+b.dataset.pdel, 1); jvRenderPats(); }));
+  $$('#jvPats [data-padd]').forEach((b) => (b.onclick = () => { jvReadPats(); const p = JV.cfg.jarvis.patterns[+b.dataset.padd]; if (p.steps.length < 4) p.steps.push({ key: 'move_up' }); jvRenderPats(); }));
+}
+function jvReadPats() {
+  JV.cfg.jarvis ||= {};
+  JV.cfg.jarvis.patterns = $$('#jvPats [data-pi]').map((r) => ({ name: r.querySelector('[data-pf="name"]').value.trim() || 'Combinación',
+    steps: [...r.querySelectorAll('[data-ps]')].map((s) => ({ key: s.value })), action: r.querySelector('[data-pf="action"]').value }));
+}
+function jvProfHint() {
+  const p = $('#jvProfile').value;
+  $('#jvProfHint').textContent = p === 'obs' ? 'Los movimientos controlan OBS. El director de momentos no recibe ningún gesto.'
+    : p === 'director' ? 'Los gestos dirigen los efectos de los clips durante los momentos detectados. OBS no recibe ningún gesto.'
+    : 'Ningún gesto ejecuta nada y el reconocimiento no se usa.';
+}
+$('#jvProfile').onchange = () => { jvProfHint(); rsSaveCfg({ profile: $('#jvProfile').value }, 'Perfil cambiado').then(() => rsCmd({ type: 'reload' })); };
+$('#jvOn').onchange = () => rsCmd({ type: 'gestures', a: $('#jvOn').checked ? 1 : 0 });
+$('#jvPractice').onchange = () => { JV.cfg.jarvis ||= {}; JV.cfg.jarvis.practice = $('#jvPractice').checked; rsSaveCfg({ jarvis: JV.cfg.jarvis }, $('#jvPractice').checked ? 'Calibración: se reconoce sin ejecutar' : 'Calibración desactivada'); };
+$('#jvSens').oninput = () => ($('#jvSensV').textContent = (+$('#jvSens').value).toFixed(2));
+$('#jvPatAdd').onclick = () => { jvReadPats(); JV.cfg.jarvis.patterns.push({ name: 'Nueva', steps: [{ key: 'move_up' }, { key: 'move_down' }], action: 'none' }); jvRenderPats(); };
+$('#jvSave').onclick = async () => {
+  jvReadPats();
+  const j = JV.cfg.jarvis || {};
+  j.sensitivity = +$('#jvSens').value; j.pre_still = +$('#jvPre').value; j.move_max = +$('#jvMax').value;
+  j.cooldown = +$('#jvCool').value; j.combo_window = +$('#jvCombo').value;
+  const z = ['jvZ0', 'jvZ1', 'jvZ2', 'jvZ3'].map((id) => +$('#' + id).value);
+  if (z[2] - z[0] < 0.1 || z[3] - z[1] < 0.1) return toast('La zona de control es demasiado pequeña');
+  j.zone = z; j.confirm_key = $('#jvConfKey').value; j.cancel_key = $('#jvCancKey').value;
+  if (j.confirm_key === j.cancel_key) return toast('Confirmar y cancelar deben ser movimientos distintos');
+  j.confirm_timeout = +$('#jvConfT').value; j.scene_select = $('#jvSelect').checked;
+  j.confirm_actions = $$('#jvConfActs [data-ca]').filter((c) => c.checked).map((c) => ({ action: c.dataset.ca }));
+  ['stream_stop', 'record_stop'].forEach((a) => { if (!j.confirm_actions.some((x) => x.action === a)) j.confirm_actions.push({ action: a }); }); // nunca sin confirmar
+  j.map = {}; $$('#jvMap [data-jk]').forEach((s) => (j.map[s.dataset.jk] = s.value));
+  const used = new Set(Object.entries(j.map).filter(([, v]) => v !== 'none').map(([k]) => k));
+  if (used.has(j.confirm_key) || used.has(j.cancel_key)) toast('Aviso: confirmar/cancelar también tiene una acción asignada; mientras haya algo pendiente solo confirmará o cancelará', 6000);
+  await rsSaveCfg({ jarvis: j }, 'Jarvis Hand Control guardado');
+  rsCmd({ type: 'reload' });
+};
+$('#jvTest').onclick = () => rsCmd({ type: 'jarvis_action', text: $('#jvTestAct').value }).then(() => toast('Enviado al coordinador'));
+$('#jvSim').onclick = () => rsCmd({ type: 'jarvis_simulate', text: $('#jvSimKey').value });
+$('#jvConfirm').onclick = () => rsCmd({ type: 'jarvis_action', text: 'confirm' });
+$('#jvCancel').onclick = () => rsCmd({ type: 'jarvis_action', text: 'cancel' });
+
+function jvUpdate(d) {
+  const j = d.jarvis || {}, e = d.engine || {}, p = d.plugin || {};
+  const online = !!d.online;
+  const pill = $('#jvPill');
+  pill.className = 'live ' + (online && j.obs_ok ? 'on' : 'off');
+  pill.textContent = !online ? '● OBS desconectado' : !j.obs_ok ? '● OBS no responde' : `● ${j.profile === 'obs' ? 'Controlando OBS' : j.profile === 'director' ? 'Perfil: director de momentos' : 'Gestos desactivados'}`;
+  const chip = (ok, label, val) => `<span class="chip ${ok ? 'ok' : 'bad'}"><b>${esc(label)}</b> ${esc(val)}</span>`;
+  $('#jvChips').innerHTML = chip(p.gestures, 'Reconocimiento', p.gestures ? (j.practice ? 'calibración' : 'activo') : 'apagado')
+    + chip(j.profile === 'obs', 'Perfil', j.profile === 'obs' ? 'control de OBS' : j.profile === 'director' ? 'director de momentos' : 'desactivado')
+    + chip(online && j.obs_ok, 'OBS', !online ? 'desconectado' : j.obs_ok ? 'conectado (API nativa)' : 'no responde')
+    + chip(!!p.cam_source, 'Cámara', p.cam_source || 'sin elegir')
+    + chip(e.status === 'listo', 'Motor', e.status === 'listo' ? `${Math.round(e.fps)} fps · ${(+e.ms_hands).toFixed(1)} ms · CPU ${e.cpu_pct != null ? Math.round(e.cpu_pct) : '–'} % de un núcleo · ${e.mem_mb != null ? Math.round(e.mem_mb) : '–'} MB` : (e.status || 'detenido'));
+  // indicador: último movimiento → acción → resultado
+  $('#jvMove').textContent = j.last_move ? (JV_KEY_L[j.last_move] || j.last_move) + (j.last_move_age >= 0 ? ` · hace ${j.last_move_age.toFixed(1)} s` : '') : '—';
+  const last = (j.cmds || [])[0];
+  if (last) {
+    const st = JV_ST[last.status] || ['', ''];
+    $('#jvAct').textContent = jvActLabel(last.action) + (last.target ? ' · ' + last.target : '');
+    $('#jvRes').textContent = `${st[0]} — ${last.result}${last.latency_ms ? ` · ${last.latency_ms} ms` : ''}`;
+    $('#jvNow').className = 'jv-now st-' + st[1];
+  }
+  const waiting = j.pending || j.select_active;
+  $('#jvWait').classList.toggle('hidden', !waiting);
+  if (waiting) {
+    const left = j.pending ? j.confirm_left : j.select_left, tot = j.pending ? (JV.cfg?.jarvis?.confirm_timeout || 4) : (JV.cfg?.jarvis?.select_timeout || 5);
+    $('#jvWaitTxt').textContent = j.pending ? `¿${jvActLabel(j.pending)}? Confirma con «${JV_KEY_L[JV.cfg?.jarvis?.confirm_key || 'push']}»` : `Escena elegida: «${j.select_scene}» · confirma con «${JV_KEY_L[JV.cfg?.jarvis?.confirm_key || 'push']}»`;
+    $('#jvWaitBar').style.width = Math.max(0, Math.min(100, (left / tot) * 100)) + '%';
+  }
+  const mute = (v) => (v === 2 ? 'no existe' : v ? 'silenciado' : 'activo');
+  $('#jvObs').innerHTML = `<div><small>Grabación</small><b class="${j.rec ? (j.rec_paused ? 'warn' : 'rec') : ''}">${j.rec ? (j.rec_paused ? 'en pausa' : 'grabando') : 'detenida'}</b></div>
+    <div><small>Transmisión</small><b class="${j.stream ? 'rec' : ''}">${j.stream ? 'en directo' : 'sin directo'}</b></div>
+    <div><small>Escena</small><b>${esc(j.scene || '—')}${j.transitioning ? ' (en transición)' : ''}</b></div>
+    <div><small>Transición</small><b>${esc(j.transition || '—')}</b></div>
+    <div><small>Micrófono</small><b>${mute(j.mic_muted)}</b></div><div><small>Escritorio</small><b>${mute(j.desktop_muted)}</b></div>`;
+  const sc = JV.lists.scenes || [];
+  $('#jvScenes').innerHTML = sc.length ? sc.map((s) => `<span class="${s.name === j.scene ? 'on' : ''} ${s.name === j.select_scene ? 'sel' : ''}">${esc(s.name)}</span>`).join('') : '<p class="muted small">Sin datos de OBS.</p>';
+  $('#jvTrans').innerHTML = (JV.lists.transitions || []).map((t) => `<span class="${t.name === j.transition ? 'on' : ''}">${esc(t.name)}</span>`).join('');
+  if ((j.cmd_head || 0) !== JV.seen) {
+    JV.seen = j.cmd_head;
+    $('#jvLog').innerHTML = (j.cmds || []).map((c) => { const st = JV_ST[c.status] || ['', '']; return `<div class="lr st-${st[1]}"><span class="t">hace ${c.age.toFixed(0)} s</span>
+      <span>${esc(JV_KEY_L[c.trigger] || c.trigger)}</span><b>${esc(jvActLabel(c.action))}${c.target ? ' · ' + esc(c.target) : ''}</b><span class="r">${esc(st[0])}: ${esc(c.result)}${c.latency_ms ? ` · ${c.latency_ms} ms` : ''}</span></div>`; }).join('') || '<p class="muted small">Todavía no hay comandos.</p>';
+  }
+  jvDraw(d);
+}
+function jvDraw(d) {
+  const cv = $('#jvCanvas'); if (!cv) return;
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height;
+  g.fillStyle = '#0b0d11'; g.fillRect(0, 0, W, H);
+  const z = JV.cfg?.jarvis?.zone || [0, 0, 1, 1];
+  g.strokeStyle = 'rgba(80,200,255,.6)'; g.setLineDash([6, 5]); g.strokeRect(z[0] * W, z[1] * H, (z[2] - z[0]) * W, (z[3] - z[1]) * H); g.setLineDash([]);
+  const hs = d.hands || [];
+  for (const h of hs) {
+    const lm = h.lm || []; if (lm.length < 21) continue;
+    const cx = (lm[0][0] + lm[5][0] + lm[9][0] + lm[13][0] + lm[17][0]) / 5, cy = (lm[0][1] + lm[5][1] + lm[9][1] + lm[13][1] + lm[17][1]) / 5;
+    JV.trail.push([cx, cy, performance.now()]);
+    g.fillStyle = 'rgba(255,255,255,.75)'; lm.forEach((p) => { g.beginPath(); g.arc(p[0] * W, p[1] * H, 2, 0, 7); g.fill(); });
+  }
+  const now = performance.now(); JV.trail = JV.trail.filter((p) => now - p[2] < 1200);
+  g.strokeStyle = '#ffb020'; g.lineWidth = 2; g.beginPath();
+  JV.trail.forEach((p, i) => (i ? g.lineTo(p[0] * W, p[1] * H) : g.moveTo(p[0] * W, p[1] * H))); g.stroke(); g.lineWidth = 1;
+  if (!hs.length) { g.fillStyle = '#6b7280'; g.font = '13px system-ui'; g.fillText('Sin mano a la vista', 12, 22); }
+}
+async function jvTick() {
+  if (location.hash !== '#jarvis') { JV.timer = null; return; }
+  try { jvUpdate(await api('/api/studio/live')); } catch (e) { jvUpdate({ online: false }); }
+  if (!JV._lt || performance.now() - JV._lt > 2000) { JV._lt = performance.now(); api('/api/jarvis/state').then((l) => (JV.lists = l)).catch(() => {}); }
+  JV.timer = setTimeout(jvTick, 150);
+}
+window.addEventListener('hashchange', () => { if (location.hash === '#jarvis') { jvLoad(); if (!JV.timer) jvTick(); } });
+if (location.hash === '#jarvis') { jvLoad(); jvTick(); }
