@@ -39,7 +39,7 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.6.0"
+#define PLUGIN_VERSION "0.8.0"
 #define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)

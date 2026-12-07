@@ -38,12 +38,13 @@
 #include "httplib.h"
 #include "net.hpp"
 #include "publish.hpp"
+#include "jarvis_ai.hpp"
 #include "../../engine/src/naming.hpp"
 #include "../../shared/protocol/aivc_vision.h"
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.6.0";
+static const char *STUDIO_VERSION = "0.8.0";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -2513,6 +2514,75 @@ int studio_main(int argc, char **argv)
 		}
 	});
 
+	// ---------------- JARVIS AI (agente con voz, visión, memoria y control de OBS) ----------------
+	srv.Get("/api/jarvis/ai/state", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_state()); });
+	srv.Get("/api/jarvis/ai/events", [](const httplib::Request &req, httplib::Response &res) {
+		uint64_t since = req.has_param("since") ? std::strtoull(req.get_param_value("since").c_str(), nullptr, 10) : 0;
+		json_reply(res, jarvis_events(since));
+	});
+	srv.Get("/api/jarvis/ai/transcript", [](const httplib::Request &req, httplib::Response &res) {
+		uint64_t since = req.has_param("since") ? std::strtoull(req.get_param_value("since").c_str(), nullptr, 10) : 0;
+		json_reply(res, jarvis_transcript(since));
+	});
+	srv.Get("/api/jarvis/ai/config", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_config_get()); });
+	srv.Post("/api/jarvis/ai/config", [](const httplib::Request &req, httplib::Response &res) {
+		std::string err;
+		json c = jarvis_config_set(body_json(req), err);
+		if (!err.empty())
+			return json_reply(res, {{"error", err}}, 400);
+		json_reply(res, {{"ok", true}, {"config", c}});
+	});
+	srv.Get("/api/jarvis/ai/personality", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_personality_get()); });
+	srv.Post("/api/jarvis/ai/personality", [](const httplib::Request &req, httplib::Response &res) {
+		std::string err;
+		if (!jarvis_personality_set(body_json(req), err))
+			return json_reply(res, {{"error", err}}, 400);
+		json_reply(res, {{"ok", true}});
+	});
+	srv.Post("/api/jarvis/ai/key", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req);
+		json r = b.value("clear", false) ? jarvis_key_clear() : jarvis_key_set(b.value("key", ""));
+		json_reply(res, r, r.value("ok", false) ? 200 : 400); // la clave nunca vuelve al panel ni al registro
+	});
+	srv.Post("/api/jarvis/ai/key/test", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_key_test()); });
+	srv.Post("/api/jarvis/ai/say", [](const httplib::Request &req, httplib::Response &res) { json_reply(res, jarvis_say(body_json(req).value("text", ""))); });
+	srv.Post("/api/jarvis/ai/control", [](const httplib::Request &req, httplib::Response &res) { json_reply(res, jarvis_control(body_json(req))); });
+	srv.Get("/api/jarvis/ai/memory", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_memory_get()); });
+	srv.Post("/api/jarvis/ai/memory/delete", [](const httplib::Request &req, httplib::Response &res) {
+		json_reply(res, jarvis_memory_delete(body_json(req).value("id", "")));
+	});
+	srv.Get("/api/jarvis/ai/improvements", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_improvements()); });
+	srv.Get("/api/jarvis/ai/snapshot.jpg", [](const httplib::Request &, httplib::Response &res) {
+		std::string j = jarvis_last_snapshot();
+		if (j.empty()) {
+			res.status = 404;
+			return;
+		}
+		res.set_header("Cache-Control", "no-store");
+		res.set_content(j, "image/jpeg");
+	});
+	srv.Get("/api/jarvis/ai/stage", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_stage()); });
+	srv.Post("/api/jarvis/ai/stage/stats", [](const httplib::Request &req, httplib::Response &res) {
+		static std::mutex m;
+		std::lock_guard<std::mutex> lk(m);
+		write_file_atomic(g_data_dir / "stage_stats.json", body_json(req).dump()); // FPS reales del estudio 3D dentro de OBS
+		json_reply(res, {{"ok", true}});
+	});
+	srv.Get("/api/jarvis/ai/stage/stats", [](const httplib::Request &, httplib::Response &res) {
+		std::ifstream f(g_data_dir / "stage_stats.json");
+		std::string b((std::istreambuf_iterator<char>(f)), {});
+		res.set_content(b.empty() ? "{}" : b, "application/json");
+	});
+	srv.Get("/api/jarvis/ai/agents", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_agents_get()); });
+	srv.Post("/api/jarvis/ai/agents", [](const httplib::Request &req, httplib::Response &res) {
+		std::string err;
+		json r = jarvis_agents_set(body_json(req), err);
+		if (!err.empty())
+			return json_reply(res, {{"error", err}}, 400);
+		json_reply(res, {{"ok", true}, {"agents", r}});
+	});
+	srv.Get("/api/jarvis/ai/devices", [](const httplib::Request &, httplib::Response &res) { json_reply(res, jarvis_devices()); });
+
 	// ---------------- Jarvis Hand Control ----------------
 	srv.Get("/api/jarvis/state", [](const httplib::Request &, httplib::Response &res) {
 		json lists = json::object();
@@ -2825,6 +2895,22 @@ int studio_main(int argc, char **argv)
 		return 3;
 	}
 	logln("Panel del Creador en http://127.0.0.1:" + std::to_string(g_port) + "/");
+	{ // JARVIS AI Core: fuera de OBS, habla con el plugin por memoria compartida
+		JarvisHost h;
+		h.cmd = [](const json &b, std::string &err) { return studio_cmd(b, err); };
+		h.live = [](uint32_t since) { return studio_live(since); };
+		h.plugin_cfg = [](const json &part) {
+			json cur = studio_config();
+			for (auto &[k, v] : part.items())
+				cur[k] = v;
+			write_file_atomic(g_data_dir / "reaction_studio.json", cur.dump(2));
+			std::string err;
+			studio_cmd({{"type", "reload"}, {"a", 1}}, err);
+		};
+		h.data_dir = g_data_dir;
+		h.log = [](const std::string &s) { logln(s); };
+		jarvis_start(h);
+	}
 	std::thread(autopublish_loop).detach(); // apagada por defecto; solo vigila clips nuevos
 	srv.listen_after_bind();
 	return 0;

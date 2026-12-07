@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>JARVIS · La Cabina</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#07080c;font-family:"Segoe UI",system-ui,sans-serif}
+  canvas{display:block}
+  .lt{position:absolute;left:4.2%;bottom:7%;display:flex;align-items:stretch;opacity:0;transform:translateY(16px);transition:opacity .35s,transform .35s}
+  .lt.on{opacity:1;transform:none}
+  .lt .bar{width:10px;background:var(--c,#5b8cff)}
+  .lt .box{background:linear-gradient(90deg,rgba(10,12,20,.92),rgba(10,12,20,.75));padding:12px 26px 12px 18px;backdrop-filter:blur(4px)}
+  .lt b{display:block;color:#fff;font-size:44px;letter-spacing:.5px;line-height:1}
+  .lt span{display:block;color:#c9d3ea;font-size:22px;margin-top:6px;letter-spacing:2px;text-transform:uppercase}
+  .badge{position:absolute;top:4%;left:4.2%;display:flex;gap:10px;align-items:center}
+  .badge .live{background:#e0233a;color:#fff;font-weight:800;font-size:22px;padding:6px 14px;border-radius:4px;letter-spacing:2px;display:none}
+  .badge .live.on{display:block}
+  .badge .brand{color:#fff;font-weight:800;font-size:26px;letter-spacing:4px;text-shadow:0 0 18px rgba(0,120,255,.7)}
+  .badge .brand i{font-style:normal;color:#ff3d57}
+  .topic{position:absolute;right:4.2%;bottom:7.5%;max-width:40%;text-align:right;color:#e8eefc;font-size:24px;letter-spacing:1px;opacity:0;transition:opacity .4s}
+  .topic.on{opacity:.92}
+  .nosignal{position:absolute;right:2%;top:3%;color:#ffb3ba;font-size:18px;display:none}
+</style>
+<script type="importmap">{"imports":{"three":"/web/three.module.js"}}</script>
+</head>
+<body>
+<div class="badge"><span class="live" id="live">EN VIVO</span><span class="brand">LA <i>CABINA</i></span></div>
+<div class="lt" id="lt"><div class="bar"></div><div class="box"><b id="ltName">JARVIS</b><span id="ltRole">Director</span></div></div>
+<div class="topic" id="topic"></div>
+<div class="nosignal" id="nosig">● sin conexión con JARVIS</div>
+<script type="module" src="/web/stage.js?v=0.8.0"></script>
+</body>
+</html>

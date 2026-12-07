@@ -1,4 +1,20 @@
 # Registro de cambios
+## 0.8.0 · JARVIS AI + La Cabina (estudio multiagente) — 2026-12-07 (en laboratorio)
+
+**Implementado y probado en Windows (OBS portátil 32.2.2):**
+- Fuente de audio nativa de OBS por presentador («JARVIS (voz)», «Yari (voz)», «Wilo (voz)», canales 10–12), creada después de cargar la colección y liberada al cerrar (0 fugas). Las fuentes nuevas copian la monitorización de JARVIS. Nueva acción `monitor:<fuente>=off|monitor|both`.
+- Escena «Estudio JARVIS» con La Cabina 3D (Three.js 0.187, MIT): fuente de navegador, a 30 fps, 1,07 ms por fotograma. Rótulo y LED en el que habla, labios movidos por el nivel real de cada canal y director de cámara automático.
+- Turnos: solo habla una voz a la vez (comprobado: JARVIS → Yari a 11,0 s → Wilo a 18,9 s).
+- Mesa abierta por escena: al pasar a «Estudio JARVIS» la mesa se activa en 0,26 s y espera al creador; al salir se cierra en 1,05 s y se cierran las sesiones (sin gasto).
+- Modo local sin clave: voces SAPI (Raúl/Sabina), órdenes en español («prepara el estudio», «vamos a la cabina», «vuelve al juego», grabar/detener con confirmación).
+
+**Implementado y probado solo con servidor simulado (necesita clave de OpenAI, con coste):** conversación Realtime por presentador, debate y show con moderador, herramienta `investigar` (Responses API + web_search, con fuentes `url_citation` compartidas con toda la mesa) y límite de turnos por pregunta (`studio.turns_per_question`, 4 por defecto). Pruebas: `tests/jarvis/test_core.cpp`, 70 comprobaciones.
+
+## 0.7.0 · JARVIS AI Core — 2026-12-07 (en laboratorio)
+- Núcleo fuera del proceso de OBS (aivc-studio): configuración, personalidades, memoria con controles, coste y uso, métricas, Visual Core con 7 estados.
+- Canal privado (waveOut) y canal público (memoria compartida `AIVC_SHM_VOICE` v2 → fuente nativa de OBS), con detector de fugas y antieco.
+- Visión: captura del programa de OBS (768×432, JPEG por WIC). Clave guardada con DPAPI y nunca mostrada.
+
 ## 0.6.0 · Jarvis Hand Control — 2026-12-07 (en laboratorio)
 
 **OBS se controla con movimientos cortos de la mano, por la API nativa de OBS** (`obs_frontend_*`, la misma que usa obs-websocket por dentro): sin red ni contraseña, y funciona aunque el servidor WebSocket esté apagado. Las órdenes se ejecutan en el hilo de la interfaz de OBS. Antes de cada una se lee el estado real; después se valida, se ejecuta, se comprueba y queda en el registro (panel y `%LOCALAPPDATA%\AIViralClips\jarvis.log`).

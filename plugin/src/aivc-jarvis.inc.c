@@ -457,6 +457,127 @@ static bool jv_items_cb(obs_scene_t *scene, obs_sceneitem_t *item, void *p)
 }
 
 /* jarvis_state.json: listas reales de OBS para el panel (escenas, transiciones, fuentes, audio) */
+/* estado ampliado para JARVIS AI: mezclador, filtros y salidas (con duración, cuadros perdidos y errores) */
+static void jv_hash_str(uint32_t *h, const char *c)
+{
+	for (; c && *c; c++)
+		*h = (*h ^ (uint8_t)*c) * 16777619u;
+}
+
+static void jv_filter_cb(obs_source_t *parent, obs_source_t *f, void *p);
+static bool jv_audio_enum_cb(void *p, obs_source_t *s)
+{
+	obs_data_array_t *arr = p;
+	uint32_t fl = obs_source_get_output_flags(s);
+	if (!(fl & OBS_SOURCE_AUDIO) || obs_source_get_type(s) != OBS_SOURCE_TYPE_INPUT)
+		return true;
+	if (!obs_source_active(s) && !obs_source_audio_active(s))
+		return true;
+	obs_data_t *e = obs_data_create();
+	obs_data_set_string(e, "name", obs_source_get_name(s));
+	obs_data_set_string(e, "kind", obs_source_get_unversioned_id(s));
+	float db = obs_mul_to_db(obs_source_get_volume(s));
+	obs_data_set_double(e, "volume_db", db < -100 ? -100 : roundf(db * 10) / 10);
+	obs_data_set_bool(e, "muted", obs_source_muted(s));
+	obs_data_set_int(e, "monitoring", obs_source_get_monitoring_type(s));
+	obs_data_set_int(e, "tracks", obs_source_get_audio_mixers(s));
+	obs_data_array_t *fa = obs_data_array_create();
+	obs_source_enum_filters(s, jv_filter_cb, fa);
+	obs_data_set_array(e, "filters", fa);
+	obs_data_array_release(fa);
+	obs_data_array_push_back(arr, e);
+	obs_data_release(e);
+	return true;
+}
+
+static void jv_filter_cb(obs_source_t *parent, obs_source_t *f, void *p)
+{
+	UNUSED_PARAMETER(parent);
+	obs_data_t *e = obs_data_create();
+	obs_data_set_string(e, "name", obs_source_get_name(f));
+	obs_data_set_string(e, "kind", obs_source_get_unversioned_id(f));
+	obs_data_set_bool(e, "enabled", obs_source_enabled(f));
+	obs_data_array_push_back(p, e);
+	obs_data_release(e);
+}
+
+static void jv_output_info(obs_data_t *o, const char *key, obs_output_t *out, bool active, uint32_t *h)
+{
+	obs_data_t *e = obs_data_create();
+	obs_data_set_bool(e, "active", active);
+	if (out) {
+		struct obs_video_info ovi;
+		double fps = obs_get_video_info(&ovi) && ovi.fps_den ? (double)ovi.fps_num / ovi.fps_den : 30.0;
+		int total = obs_output_get_total_frames(out);
+		long long secs = active && fps > 0 ? (long long)(total / fps) : 0;
+		obs_data_set_int(e, "seconds", secs);
+		obs_data_set_int(e, "frames_dropped", obs_output_get_frames_dropped(out));
+		obs_data_set_int(e, "frames_total", total);
+		obs_data_set_bool(e, "reconnecting", obs_output_reconnecting(out));
+		float cg = obs_output_get_congestion(out);
+		obs_data_set_double(e, "congestion", roundf(cg * 100) / 100);
+		const char *err = obs_output_get_last_error(out);
+		obs_data_set_string(e, "last_error", err ? err : "");
+		*h = (*h ^ (uint32_t)secs) * 16777619u;
+		*h = (*h ^ (uint32_t)obs_output_get_frames_dropped(out)) * 16777619u;
+		jv_hash_str(h, err);
+	}
+	*h = (*h ^ (active ? 7u : 3u)) * 16777619u;
+	obs_data_set_obj(o, key, e);
+	obs_data_release(e);
+}
+
+static void jv_state_extra(obs_data_t *o, uint32_t *h)
+{
+	obs_data_array_t *aa = obs_data_array_create();
+	obs_enum_sources(jv_audio_enum_cb, aa);
+	for (size_t i = 0; i < obs_data_array_count(aa); i++) {
+		obs_data_t *e = obs_data_array_item(aa, i);
+		jv_hash_str(h, obs_data_get_string(e, "name"));
+		*h = (*h ^ (uint32_t)(int)(obs_data_get_double(e, "volume_db") * 10)) * 16777619u;
+		*h = (*h ^ (obs_data_get_bool(e, "muted") ? 5u : 9u)) * 16777619u;
+		obs_data_array_t *fa = obs_data_get_array(e, "filters");
+		for (size_t k = 0; fa && k < obs_data_array_count(fa); k++) {
+			obs_data_t *f = obs_data_array_item(fa, k);
+			jv_hash_str(h, obs_data_get_string(f, "name"));
+			*h = (*h ^ (obs_data_get_bool(f, "enabled") ? 11u : 13u)) * 16777619u;
+			obs_data_release(f);
+		}
+		obs_data_array_release(fa);
+		obs_data_release(e);
+	}
+	obs_data_set_array(o, "audio", aa);
+	obs_data_array_release(aa);
+
+	obs_output_t *ro = obs_frontend_get_recording_output(), *so = obs_frontend_get_streaming_output(),
+		     *rb = obs_frontend_get_replay_buffer_output();
+	jv_output_info(o, "recording", ro, obs_frontend_recording_active(), h);
+	jv_output_info(o, "streaming", so, obs_frontend_streaming_active(), h);
+	obs_data_set_bool(o, "recording_paused", obs_frontend_recording_paused());
+	obs_data_set_bool(o, "replay_available", rb != NULL);
+	obs_data_set_bool(o, "replay_active", obs_frontend_replay_buffer_active());
+	obs_data_set_bool(o, "virtualcam_active", obs_frontend_virtualcam_active());
+	obs_data_set_bool(o, "studio_mode", obs_frontend_preview_program_mode_active());
+	*h = (*h ^ (obs_frontend_replay_buffer_active() ? 17u : 19u) ^ (obs_frontend_virtualcam_active() ? 23u : 29u) ^
+	      (obs_frontend_preview_program_mode_active() ? 31u : 37u) ^ (obs_frontend_recording_paused() ? 41u : 43u)) *
+	     16777619u;
+	if (ro)
+		obs_output_release(ro);
+	if (so)
+		obs_output_release(so);
+	if (rb)
+		obs_output_release(rb);
+	struct obs_video_info ovi;
+	if (obs_get_video_info(&ovi)) {
+		obs_data_set_int(o, "canvas_w", ovi.base_width);
+		obs_data_set_int(o, "canvas_h", ovi.base_height);
+		obs_data_set_double(o, "fps", ovi.fps_den ? (double)ovi.fps_num / ovi.fps_den : 0);
+	}
+	char *rp = obs_frontend_get_current_record_output_path();
+	obs_data_set_string(o, "record_path", rp ? rp : "");
+	bfree(rp);
+}
+
 static void jv_write_lists(bool force)
 {
 	obs_data_t *o = obs_data_create();
@@ -503,6 +624,7 @@ static void jv_write_lists(bool force)
 		obs_source_release(mic);
 	if (desk)
 		obs_source_release(desk);
+	jv_state_extra(o, &h);
 	obs_data_set_array(o, "scenes", sa);
 	obs_data_set_array(o, "transitions", ta);
 	obs_data_set_array(o, "items", ia);
@@ -694,6 +816,432 @@ static void jv_mute(uint32_t id, bool mic, int want) /* want: 1 silenciar, 0 act
 	obs_source_release(s);
 }
 
+/* ---------------- acciones ampliadas (JARVIS AI) ----------------
+ * volume:<fuente>=-6dB | =50% | =~+3 | =~-3 (relativo)     mute:/unmute:/mute_toggle:<fuente>
+ * item_show:/item_hide:<fuente>                  item_fullscreen:/item_restore:<fuente>
+ * filter_on:/filter_off:/filter_toggle:<fuente>/<filtro>
+ * studio_mode_on/off  preview:<escena>  transition_run
+ * replay_start/stop/save  virtualcam_start/stop
+ * Todas leen el estado real, actúan y comprueban el resultado. */
+static struct {
+	char name[96];
+	struct obs_transform_info info;
+	struct obs_sceneitem_crop crop;
+	bool used;
+} jv_saved_tf[8];
+
+static obs_sceneitem_t *jv_item(const char *name, obs_source_t **cs_out)
+{
+	obs_source_t *cs = obs_frontend_get_current_scene();
+	obs_scene_t *sc = cs ? obs_scene_from_source(cs) : NULL;
+	obs_sceneitem_t *it = sc && name && *name ? obs_scene_find_source_recursive(sc, name) : NULL;
+	*cs_out = cs;
+	return it;
+}
+
+static bool jv_run_extra(uint32_t id, const char *a, float lat)
+{
+	char why[128];
+	if (strncmp(a, "volume:", 7) == 0) {
+		char name[128];
+		snprintf(name, sizeof(name), "%s", a + 7);
+		char *eq = strrchr(name, '=');
+		if (!eq) {
+			jv_log(id, NULL, "volume", name, JVS_FAIL, "falta el valor (=-6dB, =50%, =+3dB)", 0);
+			return true;
+		}
+		*eq = 0;
+		const char *val = eq + 1;
+		obs_source_t *s = obs_get_source_by_name(name);
+		if (!s || !(obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO)) {
+			jv_log(id, NULL, "volume", name, JVS_FAIL, "no existe una fuente de audio con ese nombre", 0);
+			if (s)
+				obs_source_release(s);
+			return true;
+		}
+		/* =-6dB absoluto · =50% del máximo · =~+3 / =~-3 relativo en dB */
+		float cur_db = obs_mul_to_db(obs_source_get_volume(s)), target_db;
+		if (val[0] == '~')
+			target_db = (cur_db < -96.f ? -60.f : cur_db) + (float)atof(val + 1);
+		else if (strchr(val, '%')) {
+			double v = atof(val);
+			target_db = v <= 0 ? -100.f : obs_mul_to_db((float)(v / 100.0));
+		} else
+			target_db = (float)atof(val);
+		if (target_db > 0.f)
+			target_db = 0.f; /* el máximo de OBS en el mezclador es 0 dB */
+		float mul = target_db <= -96.f ? 0.f : obs_db_to_mul(target_db);
+		obs_source_set_volume(s, mul);
+		float now_db = obs_mul_to_db(obs_source_get_volume(s));
+		bool ok = fabsf(obs_source_get_volume(s) - mul) < 1e-4f;
+		snprintf(why, sizeof(why), ok ? "volumen %.1f dB (antes %.1f dB)" : "OBS no aplicó el volumen", now_db, cur_db);
+		jv_log(id, NULL, "volume", name, ok ? JVS_OK : JVS_FAIL, why, lat);
+		obs_source_release(s);
+		return true;
+	}
+	if (strncmp(a, "mute:", 5) == 0 || strncmp(a, "unmute:", 7) == 0 || strncmp(a, "mute_toggle:", 12) == 0) {
+		const char *name = strchr(a, ':') + 1;
+		obs_source_t *s = obs_get_source_by_name(name);
+		if (!s || !(obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO)) {
+			jv_log(id, NULL, "mute", name, JVS_FAIL, "no existe una fuente de audio con ese nombre", 0);
+			if (s)
+				obs_source_release(s);
+			return true;
+		}
+		bool m0 = obs_source_muted(s), target = a[0] == 'u' ? false : a[4] == '_' ? !m0 : true;
+		if (m0 == target)
+			jv_log(id, NULL, "mute", name, JVS_SKIP, target ? "ya estaba silenciada" : "ya estaba activa", 0);
+		else {
+			obs_source_set_muted(s, target);
+			bool ok = obs_source_muted(s) == target;
+			jv_log(id, NULL, "mute", name, ok ? JVS_OK : JVS_FAIL, ok ? (target ? "silenciada" : "activa") : "OBS no aplicó el cambio", lat);
+		}
+		obs_source_release(s);
+		return true;
+	}
+	if (strncmp(a, "monitor:", 8) == 0) { /* monitor:<fuente>=off|monitor|both */
+		char name[128];
+		snprintf(name, sizeof(name), "%s", a + 8);
+		char *eq = strrchr(name, '=');
+		const char *mode = eq ? eq + 1 : "both";
+		if (eq)
+			*eq = 0;
+		obs_source_t *s = obs_get_source_by_name(name);
+		if (!s || !(obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO)) {
+			jv_log(id, NULL, "monitor", name, JVS_FAIL, "no existe una fuente de audio con ese nombre", 0);
+			if (s)
+				obs_source_release(s);
+			return true;
+		}
+		enum obs_monitoring_type mt = strcmp(mode, "off") == 0 ? OBS_MONITORING_TYPE_NONE
+					      : strcmp(mode, "monitor") == 0 ? OBS_MONITORING_TYPE_MONITOR_ONLY
+									    : OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT;
+		obs_source_set_monitoring_type(s, mt);
+		bool ok = obs_source_get_monitoring_type(s) == mt;
+		jv_log(id, NULL, "monitor", name, ok ? JVS_OK : JVS_FAIL,
+		       ok ? (mt == OBS_MONITORING_TYPE_NONE ? "sin monitorización" : mt == OBS_MONITORING_TYPE_MONITOR_ONLY ? "solo monitorización" : "monitorización y salida")
+			  : "OBS no la aplicó",
+		       lat);
+		obs_source_release(s);
+		return true;
+	}
+	if (strncmp(a, "item_show:", 10) == 0 || strncmp(a, "item_hide:", 10) == 0) {
+		obs_source_t *cs;
+		const char *name = a + 10;
+		obs_sceneitem_t *it = jv_item(name, &cs);
+		bool want = a[5] == 's';
+		if (!it)
+			jv_log(id, NULL, "item", name, JVS_FAIL, "la fuente no está en la escena activa", 0);
+		else if (obs_sceneitem_visible(it) == want)
+			jv_log(id, NULL, "item", name, JVS_SKIP, want ? "ya estaba visible" : "ya estaba oculta", 0);
+		else {
+			obs_sceneitem_set_visible(it, want);
+			bool ok = obs_sceneitem_visible(it) == want;
+			jv_log(id, NULL, "item", name, ok ? JVS_OK : JVS_FAIL, ok ? (want ? "visible" : "oculta") : "OBS no cambió la visibilidad", lat);
+		}
+		obs_source_release(cs);
+		return true;
+	}
+	if (strncmp(a, "item_fullscreen:", 16) == 0 || strncmp(a, "item_restore:", 13) == 0) {
+		bool full = a[5] == 'f';
+		const char *name = a + (full ? 16 : 13);
+		obs_source_t *cs;
+		obs_sceneitem_t *it = jv_item(name, &cs);
+		if (!it) {
+			jv_log(id, NULL, "item", name, JVS_FAIL, "la fuente no está en la escena activa", 0);
+			obs_source_release(cs);
+			return true;
+		}
+		int slot = -1, freeslot = -1;
+		for (int i = 0; i < 8; i++) {
+			if (jv_saved_tf[i].used && strcmp(jv_saved_tf[i].name, name) == 0)
+				slot = i;
+			if (!jv_saved_tf[i].used && freeslot < 0)
+				freeslot = i;
+		}
+		if (full) {
+			if (slot < 0)
+				slot = freeslot >= 0 ? freeslot : 0;
+			snprintf(jv_saved_tf[slot].name, sizeof(jv_saved_tf[slot].name), "%s", name);
+			obs_sceneitem_get_info2(it, &jv_saved_tf[slot].info);
+			obs_sceneitem_get_crop(it, &jv_saved_tf[slot].crop);
+			jv_saved_tf[slot].used = true;
+			struct obs_video_info ovi;
+			obs_get_video_info(&ovi);
+			struct obs_transform_info ti = jv_saved_tf[slot].info;
+			ti.pos.x = 0;
+			ti.pos.y = 0;
+			ti.rot = 0;
+			ti.alignment = OBS_ALIGN_LEFT | OBS_ALIGN_TOP;
+			ti.bounds_type = OBS_BOUNDS_SCALE_INNER;
+			ti.bounds_alignment = OBS_ALIGN_CENTER;
+			ti.bounds.x = (float)ovi.base_width;
+			ti.bounds.y = (float)ovi.base_height;
+			obs_sceneitem_defer_update_begin(it);
+			obs_sceneitem_set_info2(it, &ti);
+			obs_sceneitem_set_visible(it, true);
+			obs_sceneitem_defer_update_end(it);
+			struct obs_transform_info chk;
+			obs_sceneitem_get_info2(it, &chk);
+			bool ok = chk.bounds_type == OBS_BOUNDS_SCALE_INNER && fabsf(chk.bounds.x - ti.bounds.x) < 1;
+			jv_log(id, NULL, "item_fullscreen", name, ok ? JVS_OK : JVS_FAIL, ok ? "a pantalla completa (se puede restaurar)" : "OBS no aplicó la posición", lat);
+		} else {
+			if (slot < 0)
+				jv_log(id, NULL, "item_restore", name, JVS_SKIP, "no hay una posición anterior guardada", 0);
+			else {
+				obs_sceneitem_defer_update_begin(it);
+				obs_sceneitem_set_info2(it, &jv_saved_tf[slot].info);
+				obs_sceneitem_set_crop(it, &jv_saved_tf[slot].crop);
+				obs_sceneitem_defer_update_end(it);
+				jv_saved_tf[slot].used = false;
+				jv_log(id, NULL, "item_restore", name, JVS_OK, "posición anterior restaurada", lat);
+			}
+		}
+		obs_source_release(cs);
+		return true;
+	}
+	if (strncmp(a, "filter_on:", 10) == 0 || strncmp(a, "filter_off:", 11) == 0 || strncmp(a, "filter_toggle:", 14) == 0) {
+		const char *spec = strchr(a, ':') + 1;
+		char src[128];
+		snprintf(src, sizeof(src), "%s", spec);
+		char *sl = strrchr(src, '/');
+		if (!sl) {
+			jv_log(id, NULL, "filter", spec, JVS_FAIL, "usa fuente/filtro", 0);
+			return true;
+		}
+		*sl = 0;
+		const char *fname = sl + 1;
+		obs_source_t *s = obs_get_source_by_name(src);
+		obs_source_t *f = s ? obs_source_get_filter_by_name(s, fname) : NULL;
+		if (!f)
+			jv_log(id, NULL, "filter", spec, JVS_FAIL, s ? "esa fuente no tiene un filtro con ese nombre" : "la fuente no existe", 0);
+		else {
+			bool e0 = obs_source_enabled(f), want = a[7] == 'o' ? (a[8] == 'n') : !e0;
+			if (strncmp(a, "filter_toggle:", 14) == 0)
+				want = !e0;
+			if (e0 == want)
+				jv_log(id, NULL, "filter", spec, JVS_SKIP, want ? "ya estaba activo" : "ya estaba desactivado", 0);
+			else {
+				obs_source_set_enabled(f, want);
+				bool ok = obs_source_enabled(f) == want;
+				jv_log(id, NULL, "filter", spec, ok ? JVS_OK : JVS_FAIL, ok ? (want ? "filtro activo" : "filtro desactivado") : "OBS no lo aplicó", lat);
+			}
+			obs_source_release(f);
+		}
+		if (s)
+			obs_source_release(s);
+		return true;
+	}
+	if (strcmp(a, "studio_mode_on") == 0 || strcmp(a, "studio_mode_off") == 0) {
+		bool want = a[13] == 'n';
+		if (obs_frontend_preview_program_mode_active() == want)
+			jv_log(id, NULL, a, NULL, JVS_SKIP, want ? "el modo estudio ya estaba activo" : "el modo estudio ya estaba apagado", 0);
+		else {
+			obs_frontend_set_preview_program_mode(want);
+			bool ok = obs_frontend_preview_program_mode_active() == want;
+			jv_log(id, NULL, a, NULL, ok ? JVS_OK : JVS_FAIL, ok ? (want ? "modo estudio activo" : "modo estudio apagado") : "OBS no lo aplicó", lat);
+		}
+		return true;
+	}
+	if (strncmp(a, "preview:", 8) == 0) {
+		if (!obs_frontend_preview_program_mode_active()) {
+			jv_log(id, NULL, "preview", a + 8, JVS_FAIL, "la vista previa solo existe en modo estudio", 0);
+			return true;
+		}
+		obs_source_t *sc = jv_find_scene(a + 8);
+		if (!sc)
+			jv_log(id, NULL, "preview", a + 8, JVS_FAIL, "esa escena no existe", 0);
+		else {
+			obs_frontend_set_current_preview_scene(sc);
+			obs_source_t *pv = obs_frontend_get_current_preview_scene();
+			bool ok = pv == sc;
+			jv_log(id, NULL, "preview", a + 8, ok ? JVS_OK : JVS_FAIL, ok ? "en la vista previa" : "OBS no la puso en la vista previa", lat);
+			if (pv)
+				obs_source_release(pv);
+			obs_source_release(sc);
+		}
+		return true;
+	}
+	if (strcmp(a, "transition_run") == 0) {
+		if (!obs_frontend_preview_program_mode_active())
+			jv_log(id, NULL, a, NULL, JVS_FAIL, "ejecutar la transición necesita el modo estudio (sin él, cambia de escena directamente)", 0);
+		else {
+			obs_frontend_preview_program_trigger_transition();
+			jv_log(id, NULL, a, NULL, JVS_OK, "transición ejecutada (vista previa → programa)", lat);
+		}
+		return true;
+	}
+	if (strncmp(a, "replay_", 7) == 0) {
+		obs_output_t *ro = obs_frontend_get_replay_buffer_output();
+		bool active = obs_frontend_replay_buffer_active();
+		if (!ro)
+			jv_log(id, NULL, a, NULL, JVS_FAIL, "el búfer de repetición de OBS no está habilitado (Ajustes → Salida)", 0);
+		else if (strcmp(a, "replay_start") == 0) {
+			if (active)
+				jv_log(id, NULL, a, NULL, JVS_SKIP, "el búfer de repetición ya estaba activo", 0);
+			else {
+				obs_frontend_replay_buffer_start();
+				jv_log(id, NULL, a, NULL, JVS_OK, "búfer de repetición iniciándose", lat);
+			}
+		} else if (strcmp(a, "replay_stop") == 0) {
+			if (!active)
+				jv_log(id, NULL, a, NULL, JVS_SKIP, "el búfer de repetición no estaba activo", 0);
+			else {
+				obs_frontend_replay_buffer_stop();
+				jv_log(id, NULL, a, NULL, JVS_OK, "búfer de repetición deteniéndose", lat);
+			}
+		} else if (strcmp(a, "replay_save") == 0) {
+			if (!active)
+				jv_log(id, NULL, a, NULL, JVS_FAIL, "el búfer de repetición no está activo", 0);
+			else {
+				obs_frontend_replay_buffer_save();
+				jv_log(id, NULL, a, NULL, JVS_OK, "OBS está guardando la repetición", lat);
+			}
+		} else
+			jv_log(id, NULL, a, NULL, JVS_FAIL, "acción desconocida", 0);
+		if (ro)
+			obs_output_release(ro);
+		return true;
+	}
+	if (strcmp(a, "virtualcam_start") == 0 || strcmp(a, "virtualcam_stop") == 0) {
+		bool want = a[11] == 's' && a[12] == 't' && a[13] == 'a';
+		bool active = obs_frontend_virtualcam_active();
+		if (active == want)
+			jv_log(id, NULL, a, NULL, JVS_SKIP, want ? "la cámara virtual ya estaba activa" : "la cámara virtual no estaba activa", 0);
+		else {
+			if (want)
+				obs_frontend_start_virtualcam();
+			else
+				obs_frontend_stop_virtualcam();
+			jv_log(id, NULL, a, NULL, JVS_OK, want ? "cámara virtual iniciándose" : "cámara virtual deteniéndose", lat);
+		}
+		return true;
+	}
+	return false;
+}
+
+/* ---------------- Estudio JARVIS (Dominican Virtual Studio) ----------------
+ * studio_setup: crea o completa la escena «Estudio JARVIS» con la fuente de navegador del estudio 3D (se dibuja en el
+ *               proceso del navegador de OBS, fuera del hilo principal) y la cámara del creador. No cambia de escena.
+ * studio_enter: recuerda la escena actual y pasa al estudio.   studio_exit: vuelve a la escena recordada. */
+#define JV_STUDIO_SCENE "Estudio JARVIS"
+#define JV_STUDIO_BROWSER "JARVIS Estudio 3D"
+static char jv_studio_prev[128];
+
+static bool jv_studio_setup(char *why, size_t wsz)
+{
+	obs_source_t *sc = jv_find_scene(JV_STUDIO_SCENE);
+	bool created = false;
+	if (!sc) {
+		obs_scene_t *ns = obs_scene_create(JV_STUDIO_SCENE);
+		if (!ns) {
+			snprintf(why, wsz, "OBS no pudo crear la escena");
+			return false;
+		}
+		sc = obs_source_get_ref(obs_scene_get_source(ns));
+		obs_scene_release(ns);
+		created = true;
+	}
+	obs_scene_t *scene = obs_scene_from_source(sc);
+	struct obs_video_info ovi;
+	obs_get_video_info(&ovi);
+	int added = 0;
+	if (!obs_scene_find_source(scene, JV_STUDIO_BROWSER)) {
+		obs_source_t *b = obs_get_source_by_name(JV_STUDIO_BROWSER);
+		if (!b) {
+			obs_data_t *st = obs_data_create();
+			obs_data_set_string(st, "url", "http://127.0.0.1:17860/web/stage.html");
+			obs_data_set_int(st, "width", ovi.base_width);
+			obs_data_set_int(st, "height", ovi.base_height);
+			obs_data_set_int(st, "fps", 30);
+			obs_data_set_bool(st, "fps_custom", true);
+			obs_data_set_bool(st, "reroute_audio", false); /* las voces llegan por sus propias fuentes */
+			obs_data_set_bool(st, "shutdown", false);
+			obs_data_set_bool(st, "restart_when_active", false);
+			b = obs_source_create("browser_source", JV_STUDIO_BROWSER, st, NULL);
+			obs_data_release(st);
+		}
+		if (b) {
+			obs_sceneitem_t *it = obs_scene_add(scene, b);
+			if (it) {
+				struct obs_transform_info ti;
+				obs_sceneitem_get_info2(it, &ti);
+				ti.pos.x = ti.pos.y = 0;
+				ti.bounds_type = OBS_BOUNDS_SCALE_INNER;
+				ti.bounds.x = (float)ovi.base_width;
+				ti.bounds.y = (float)ovi.base_height;
+				ti.alignment = OBS_ALIGN_LEFT | OBS_ALIGN_TOP;
+				obs_sceneitem_set_info2(it, &ti);
+				obs_sceneitem_set_order(it, OBS_ORDER_MOVE_BOTTOM);
+				added++;
+			}
+			obs_source_release(b);
+		} else {
+			obs_source_release(sc);
+			snprintf(why, wsz, "OBS no tiene la fuente de navegador (obs-browser)");
+			return false;
+		}
+	}
+	/* cámara del creador: la misma fuente (no se duplica el dispositivo), en la pantalla del invitado */
+	if (R.cam_source[0] && !obs_scene_find_source(scene, R.cam_source)) {
+		obs_source_t *cam = obs_get_source_by_name(R.cam_source);
+		if (cam) {
+			obs_sceneitem_t *it = obs_scene_add(scene, cam);
+			if (it) {
+				struct obs_transform_info ti;
+				obs_sceneitem_get_info2(it, &ti);
+				ti.bounds_type = OBS_BOUNDS_SCALE_INNER;
+				ti.bounds.x = ovi.base_width * 0.25f;
+				ti.bounds.y = ovi.base_height * 0.25f;
+				ti.pos.x = ovi.base_width * 0.735f;
+				ti.pos.y = ovi.base_height * 0.06f;
+				ti.alignment = OBS_ALIGN_LEFT | OBS_ALIGN_TOP;
+				obs_sceneitem_set_info2(it, &ti);
+				added++;
+			}
+			obs_source_release(cam);
+		}
+	}
+	bool ok = obs_scene_find_source(scene, JV_STUDIO_BROWSER) != NULL;
+	snprintf(why, wsz, "%s%s", created ? "escena «Estudio JARVIS» creada" : "escena «Estudio JARVIS» lista",
+		 added ? (R.cam_source[0] ? " con el estudio 3D y tu cámara" : " con el estudio 3D") : "");
+	obs_source_release(sc);
+	return ok;
+}
+
+static bool jv_run_studio(uint32_t id, const char *a, float lat, uint64_t ts)
+{
+	char why[160];
+	if (strcmp(a, "studio_setup") == 0) {
+		bool ok = jv_studio_setup(why, sizeof(why));
+		jv_log(id, NULL, a, JV_STUDIO_SCENE, ok ? JVS_OK : JVS_FAIL, why, lat);
+		return true;
+	}
+	if (strcmp(a, "studio_enter") == 0) {
+		if (!jv_studio_setup(why, sizeof(why))) {
+			jv_log(id, NULL, a, JV_STUDIO_SCENE, JVS_FAIL, why, 0);
+			return true;
+		}
+		obs_source_t *cur = obs_frontend_get_current_scene();
+		const char *cn = cur ? obs_source_get_name(cur) : "";
+		if (strcmp(cn, JV_STUDIO_SCENE) != 0)
+			snprintf(jv_studio_prev, sizeof(jv_studio_prev), "%s", cn);
+		if (cur)
+			obs_source_release(cur);
+		jv_set_scene(id, JV_STUDIO_SCENE, ts); /* verificado como cualquier cambio de escena (espera transiciones) */
+		return true;
+	}
+	if (strcmp(a, "studio_exit") == 0) {
+		if (!jv_studio_prev[0]) {
+			jv_log(id, NULL, a, NULL, JVS_FAIL, "no sé a qué escena volver: di cuál", 0);
+			return true;
+		}
+		jv_set_scene(id, jv_studio_prev, ts);
+		return true;
+	}
+	return false;
+}
+
 static void jv_run(const struct jv_cmd *c)
 {
 	const char *a = c->act;
@@ -837,6 +1385,10 @@ static void jv_run(const struct jv_cmd *c)
 			jv_log(id, NULL, a, NULL, JVS_FAIL, "elige la cámara en AI Reaction Studio → Cámara y fuentes", 0);
 		else
 			jv_toggle_source(id, name);
+	} else if (jv_run_studio(id, a, lat, c->ts_ns)) {
+		/* estudio virtual */
+	} else if (jv_run_extra(id, a, lat)) {
+		/* acciones ampliadas para JARVIS AI (audio, filtros, salidas, composición) */
 	} else if (strcmp(a, "status") == 0) {
 		char msg[96];
 		snprintf(msg, sizeof(msg), "%s%s · %s · escena %s", J.obs_rec ? "grabando" : "sin grabar", J.obs_rec_paused ? " (pausa)" : "",
@@ -910,6 +1462,7 @@ static void jv_frontend_event(enum obs_frontend_event ev, void *p)
 	UNUSED_PARAMETER(p);
 	if (ev == OBS_FRONTEND_EVENT_EXIT || ev == OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN) {
 		J.exiting = true;
+		voice_exit(); /* guarda y suelta la fuente «JARVIS (voz)» antes de que OBS cierre (idempotente) */
 		return;
 	}
 	if (J.exiting)
@@ -1049,10 +1602,14 @@ static void jv_dispatch(const char *act, const char *trig, uint64_t ts)
 }
 
 /* acción pedida desde el panel: misma cola, mismas comprobaciones (sin pasar por la confirmación por gesto) */
-static void jv_panel_action(const char *act)
+static void jv_panel_action_from(const char *act, const char *trig)
 {
 	if (!J.obs_ok) {
-		jv_log(0, "panel", act, NULL, JVS_FAIL, "OBS no responde", 0);
+		jv_log(0, trig, act, NULL, JVS_FAIL, "OBS no responde", 0);
+		return;
+	}
+	if (strcmp(trig, "panel") != 0) { /* JARVIS AI: confirma de palabra antes de pedir acciones delicadas */
+		jv_enqueue(0, act, trig, 0);
 		return;
 	}
 	if (strcmp(act, "confirm") == 0 || strcmp(act, "cancel") == 0) {
@@ -1075,6 +1632,11 @@ static void jv_panel_action(const char *act)
 		return;
 	}
 	jv_enqueue(0, act, "panel", 0);
+}
+
+static void jv_panel_action(const char *act)
+{
+	jv_panel_action_from(act, "panel");
 }
 
 static const char *jv_event_key(const aivc_event_rec *e)

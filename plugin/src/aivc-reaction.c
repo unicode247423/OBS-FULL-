@@ -127,7 +127,9 @@ static uint64_t now_ns(void)
 static void note_action(const char *fmt, const char *a);
 static void canvas_size(float *w, float *h);
 #include "aivc-moments.inc.c"
+static void voice_exit(void);
 #include "aivc-jarvis.inc.c"
+#include "aivc-voice.inc.c"
 
 /* ------------------------------------------------------------------ */
 /* Memoria compartida                                                   */
@@ -332,6 +334,7 @@ static void config_load(void)
 		obs_data_array_release(ls);
 	vmd_config_load(d);
 	jv_config_load(d);
+	voice_config_load(d);
 	V.mode_moments = J.profile == JV_DIRECTOR; /* perfiles independientes: un gesto va a un solo sistema */
 	obs_data_release(d);
 }
@@ -1070,7 +1073,12 @@ static void handle_cmds(obs_sceneitem_t *cam)
 			break;
 		case AIVC_C_JARVIS_ACTION:
 			c.text[sizeof(c.text) - 1] = 0;
-			jv_panel_action(c.text);
+			if (c.a) { /* JARVIS AI: el registro lleva la marca IA#<petición> para devolverle el resultado real */
+				char trig[24];
+				snprintf(trig, sizeof(trig), "IA#%u", c.a);
+				jv_panel_action_from(c.text, trig);
+			} else
+				jv_panel_action(c.text);
 			break;
 		case AIVC_C_JARVIS_SIMULATE:
 			c.text[sizeof(c.text) - 1] = 0;
@@ -1215,6 +1223,7 @@ void aivc_reaction_tick(void *param, float seconds)
 	if (!R.ready)
 		return;
 	uint64_t t = now_ns();
+	voice_tick(t); /* JARVIS AI: escucha del micrófono a petición del Core */
 	jarvis_tick(t); /* Jarvis Hand Control: plazos y estado real de OBS (siempre, es barato) */
 	R.cfg_check += seconds;
 	if (R.cfg_check > 2.0f) { /* el panel cambió la configuración */
@@ -1596,6 +1605,7 @@ void aivc_reaction_register(void)
 	R.layout_idx = -1;
 	config_load();
 	obs_register_source(&feed_info);
+	voice_register(); /* JARVIS AI: fuente de voz nativa y escucha */
 	R.ready = true;
 	/* el panel siempre puede hablar con el plugin (órdenes y estado) */
 	shm_init();
@@ -1611,6 +1621,7 @@ void aivc_reaction_unload(void)
 	J.exiting = true;
 	if (J.cb_added)
 		obs_frontend_remove_event_callback(jv_frontend_event, NULL);
+	voice_unload();
 	engine_stop();
 #ifdef _WIN32
 	if (R.vjob)

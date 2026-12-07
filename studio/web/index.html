@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Viral Clips</title>
-<link rel="stylesheet" href="/web/style.css?v=0.6.1">
+<link rel="stylesheet" href="/web/style.css?v=0.8.0">
 </head>
 <body>
 <aside class="rail">
@@ -13,6 +13,7 @@
     <a href="#inicio" data-view="inicio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg></i><span>Inicio</span></a>
     <a href="#clips" data-view="clips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h4l-3 4M10 7l3-4h4l-3 4"/><path d="M10.5 11v5l4-2.5z"/></svg></i><span>Vídeos terminados</span></a>
     <a href="#studio" data-view="studio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12"/><path d="M11 11.5V4a1.5 1.5 0 0 1 3 0v7.5"/><path d="M14 11.5V5.5a1.5 1.5 0 0 1 3 0V13"/><path d="M17 9.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-5-2.7L4.6 14a1.6 1.6 0 0 1 2.6-1.8L8 13.5"/></svg></i><span>Reaction Studio</span></a>
+    <a href="#ia" data-view="ia"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6"/><ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(30 12 12)"/><ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(-30 12 12)"/></svg></i><span>JARVIS AI</span><em id="navIa"></em></a>
     <a href="#jarvis" data-view="jarvis"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></i><span>Jarvis Hand Control</span></a>
     <a href="#actividad" data-view="actividad"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></i><span>Actividad de IA</span><em id="navJobs"></em></a>
     <a href="#publicaciones" data-view="publicaciones"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14"/><path d="M21 3l-7 18-4-7-7-4z"/></svg></i><span>Publicaciones</span></a>
@@ -226,6 +227,139 @@
   <!-- ACTIVIDAD -->
 
   <!-- JARVIS HAND CONTROL -->
+  <section id="v-ia" class="view">
+    <header class="top">
+      <div><h1>JARVIS AI</h1><p class="muted">Tu compañero inteligente dentro de OBS: escucha, habla, ve la salida de OBS, recuerda lo que le permites y maneja OBS con resultados reales</p></div>
+      <span class="live off" id="iaPill">● Apagado</span>
+    </header>
+    <div class="ia-chips" id="iaChips"></div>
+    <div class="ia-grid">
+      <div class="ia-stage card">
+        <div class="ia-core-wrap" id="iaCoreWrap">
+          <canvas id="iaCore"></canvas>
+          <div class="ia-core-label"><b id="iaState">Inactivo</b><span id="iaStateSub" class="muted"></span></div>
+        </div>
+        <div class="ia-errs" id="iaErrs"></div>
+        <div class="ia-ctl">
+          <label class="tg"><input type="checkbox" id="iaOn"><span></span><div><b>JARVIS activado</b><small>Sin conversación activa no escucha ni gasta nada</small></div></label>
+          <button class="btn primary" id="iaConv">Iniciar conversación</button>
+          <button class="btn" id="iaStop" title="Corta su voz al instante">Silenciar voz</button>
+          <button class="btn hidden" id="iaPtt" title="Mantén pulsado mientras hablas">🎙 Mantén para hablar</button>
+          <button class="btn" id="iaLook" title="JARVIS mira un fotograma de la salida de OBS">👁 Mirar pantalla</button>
+        </div>
+        <div class="ia-ch">
+          <div class="ia-chbox">
+            <label class="tg"><input type="checkbox" id="iaPriv"><span></span><div><b>Canal privado</b><small>Solo tú lo oyes (auriculares)</small></div></label>
+            <input type="range" id="iaPrivVol" min="0" max="100" step="1" title="Volumen del canal privado">
+          </div>
+          <div class="ia-chbox">
+            <label class="tg"><input type="checkbox" id="iaPub"><span></span><div><b>Canal público</b><small>Por OBS: fuente «JARVIS (voz)» en el mezclador</small></div></label>
+            <span class="small muted" id="iaPubInfo"></span>
+          </div>
+          <label>Personalidad<select id="iaPers"></select></label>
+        </div>
+      </div>
+      <div class="ia-talk card">
+        <div class="ia-talk-head"><h3>Conversación</h3><span class="small muted" id="iaMode"></span></div>
+        <div class="ia-tr" id="iaTr"><p class="muted small">Aquí aparece lo que oye, lo que responde y cada acción que ejecuta en OBS con su resultado real.</p></div>
+        <div class="ia-partial small muted" id="iaPartial"></div>
+        <form class="ia-say" id="iaSayForm"><input id="iaSay" placeholder="Escribe a JARVIS… (p. ej. «cambia a la escena de juego»)" autocomplete="off"><button class="btn primary">Enviar</button></form>
+      </div>
+    </div>
+    <div class="ia-tabs" id="iaTabs">
+      <button data-t="ajustes" class="on">Ajustes</button><button data-t="estudio">Estudio</button><button data-t="visual">Visual Core</button><button data-t="pers">Personalidad</button><button data-t="mem">Memoria</button><button data-t="mejoras">Mejoras</button><button data-t="eventos">Eventos</button>
+    </div>
+    <div class="ia-tab card" data-t="ajustes">
+      <h4>OpenAI (conversación, comprensión y visión)</h4>
+      <p class="small muted">JARVIS usa la Realtime API de OpenAI (voz a voz con herramientas). La API se paga aparte de ChatGPT: necesitas una clave de <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a> con saldo. La clave se guarda cifrada con tu usuario de Windows y nunca vuelve al panel ni aparece en registros.</p>
+      <div class="ia-key"><input type="password" id="iaKey" placeholder="sk-…" autocomplete="off"><button class="btn primary" id="iaKeySave">Guardar clave</button><button class="btn" id="iaKeyTest">Probar</button><button class="btn danger" id="iaKeyDel">Borrar</button><span class="small" id="iaKeyInfo"></span></div>
+      <div class="ia-form">
+        <label>Modelo<select id="iaModel"><option value="gpt-realtime-2.1-mini">gpt-realtime-2.1-mini (rápido y económico)</option><option value="gpt-realtime-2.1">gpt-realtime-2.1 (máxima calidad)</option></select></label>
+        <label>Voz<select id="iaVoice"></select></label>
+        <label>Velocidad de voz<input type="number" id="iaSpeed" min="0.25" max="1.5" step="0.05"></label>
+        <label>Límite de gasto diario (USD)<input type="number" id="iaBudget" min="0" max="100" step="0.5"></label>
+      </div>
+      <h4>Escucha</h4>
+      <div class="ia-form">
+        <label>Cuándo responde<select id="iaWake"><option value="nombre">Cuando dices su nombre (recomendado)</option><option value="siempre">Siempre que hablas</option><option value="pulsar">Solo mientras pulsas para hablar</option></select></label>
+        <label>Su nombre y variantes (separadas por comas)<input id="iaWords"></label>
+        <label>Seguir escuchando tras responder (s)<input type="number" id="iaFollow" min="0" max="60"></label>
+        <label>Micrófono que escucha<select id="iaMic"></select></label>
+      </div>
+      <div class="ia-form">
+        <label class="tg"><input type="checkbox" id="iaListen"><span></span><div><b>Escuchar el micrófono</b><small>El audio lo toma de OBS (con sus filtros); no abre otro dispositivo</small></div></label>
+        <label class="tg"><input type="checkbox" id="iaMuted"><span></span><div><b>Escuchar aunque el micrófono esté silenciado en OBS</b><small>Apagado = si silencias el micro en OBS, JARVIS tampoco te oye</small></div></label>
+        <label class="tg"><input type="checkbox" id="iaBarge"><span></span><div><b>Interrumpirle al hablar</b><small>Si le hablas mientras habla, se calla</small></div></label>
+        <label class="tg"><input type="checkbox" id="iaEcho"><span></span><div><b>Antieco</b><small>Actívalo si usas altavoces: no escucha mientras habla</small></div></label>
+      </div>
+      <h4>Voz</h4>
+      <div class="ia-form">
+        <label>Dispositivo del canal privado<select id="iaDev"></select></label>
+        <label>Voz local de Windows (sin Internet)<select id="iaLocalVoice"></select></label>
+        <div class="row"><button class="btn" id="iaTestVoice">Probar voz local</button></div>
+      </div>
+      <h4>Proactividad y visión</h4>
+      <div class="ia-form">
+        <label class="tg"><input type="checkbox" id="iaComment"><span></span><div><b>Comentarios por su cuenta</b><small>Según la personalidad: solo problemas, momentos interesantes o comentarista</small></div></label>
+        <label>Mínimo entre comentarios (s)<input type="number" id="iaGap" min="10" max="600"></label>
+        <label class="tg"><input type="checkbox" id="iaVision"><span></span><div><b>Visión</b><small>Un fotograma de la salida de OBS solo cuando hace falta (nunca vídeo continuo)</small></div></label>
+        <label class="tg"><input type="checkbox" id="iaVisionAuto"><span></span><div><b>Mirar al detectar un momento</b><small>Usa visión automáticamente en los momentos destacados (más coste)</small></div></label>
+      </div>
+      <div class="row"><button class="btn primary" id="iaSave">Guardar ajustes</button><span class="small muted" id="iaCost"></span></div>
+    </div>
+    <div class="ia-tab card hidden" data-t="estudio">
+      <div class="st-top">
+        <div class="st-prev"><iframe id="stPrev" title="Vista previa del estudio" loading="lazy"></iframe><span class="small muted" id="stStats">—</span></div>
+        <div class="st-ctl">
+          <h4>La Cabina (estudio virtual)</h4>
+          <p class="small muted">Escena de OBS «Estudio JARVIS»: estudio 3D en una fuente de navegador (proceso aparte, por GPU), tu cámara y una fuente de audio por presentador. JARVIS nunca cambia de escena sin que se lo pidas.</p>
+          <div class="row wrap"><button class="btn" id="stSetup">Preparar escena en OBS</button><button class="btn primary" id="stEnter">Entrar al estudio</button><button class="btn" id="stExit">Volver a mi escena</button></div>
+          <div class="row wrap"><button class="btn" id="stHello" title="Cada presentador saluda con su voz local de Windows por su propia fuente (sin gasto)">Prueba de voces</button>
+            <label class="small">Cámara<select id="stCam"></select></label></div>
+          <h4>Segmento del programa</h4>
+          <div class="ia-form"><label>Tema<input id="stTopic" placeholder="p. ej. ¿El dembow es el nuevo merengue?"></label>
+            <label>Formato<select id="stMode"><option value="debate">Debate</option><option value="noticias">Noticias</option><option value="charla">Charla</option><option value="entrevista">Entrevista</option></select></label>
+            <label>Intervenciones<input type="number" id="stTurns" min="4" max="20" value="8"></label></div>
+          <div class="row wrap"><button class="btn primary" id="stShow">Empezar segmento</button><button class="btn danger" id="stShowStop">Detener</button><span class="small muted" id="stShowInfo"></span></div>
+          <p class="small muted">Los presentadores piensan y hablan con OpenAI (una sesión de voz por presentador, mismo proceso). Tú intervienes por el micrófono cuando quieras: se callan y te dan prioridad. Di su nombre para hablarle a uno en concreto.</p>
+        </div>
+      </div>
+      <h4>Presentadores</h4>
+      <div id="stAgents" class="st-agents"></div>
+      <div class="row wrap"><button class="btn" id="stAdd">Añadir presentador</button><button class="btn primary" id="stSaveAg">Guardar presentadores</button></div>
+    </div>
+    <div class="ia-tab card hidden" data-t="visual">
+      <div class="ia-form">
+        <label>Perfil visual<select id="vcProfile"><option value="neural">Neural</option><option value="minimal">Minimalista</option><option value="atomic">Atómico</option><option value="energy">Energético</option><option value="cinema">Cinematográfico</option></select></label>
+        <label>Fotogramas por segundo<select id="vcFps"><option value="60">60</option><option value="30">30</option><option value="20">20 (bajo consumo)</option></select></label>
+        <label>Calidad<select id="vcQuality"><option value="auto">Automática (se adapta al rendimiento)</option><option value="high">Alta</option><option value="medium">Media</option><option value="low">Baja</option></select></label>
+        <label>Sensibilidad visual al audio<input type="range" id="vcSens" min="0.3" max="2.5" step="0.1"></label>
+      </div>
+      <p class="small muted">El núcleo se dibuja con Canvas (acelerado por la GPU del navegador), se pausa cuando no está a la vista, usa menos partículas en paneles pequeños y solo se mueve con lo que JARVIS hace de verdad. Medido ahora: <b id="vcStats">—</b></p>
+      <h4>Probar estados (desarrollo)</h4>
+      <div class="row wrap" id="vcDemo"><button class="btn" data-s="">Real</button><button class="btn" data-s="idle">Inactivo</button><button class="btn" data-s="listening">Escuchando</button><button class="btn" data-s="analyzing">Analizando</button><button class="btn" data-s="speaking">Hablando</button><button class="btn" data-s="executing">Ejecutando</button><button class="btn" data-s="alert">Alerta</button><button class="btn" data-s="error">Error</button></div>
+      <p class="small muted">«Real» sigue el estado del agente. Los demás botones solo cambian el dibujo para revisarlo y lo indican en pantalla.</p>
+    </div>
+    <div class="ia-tab card hidden" data-t="pers">
+      <p class="small muted">Los modos de personalidad se editan aquí sin tocar el código (archivo <code>jarvis_personality.json</code>). Cada modo: <code>nombre</code>, <code>descripcion</code>, <code>proactividad</code> (0 silencioso · 1 compañero · 2 comentarista) e <code>instrucciones</code>.</p>
+      <textarea id="iaPersJson" rows="18" class="mono" spellcheck="false"></textarea>
+      <div class="row"><button class="btn primary" id="iaPersSave">Guardar personalidad</button></div>
+    </div>
+    <div class="ia-tab card hidden" data-t="mem">
+      <label class="tg"><input type="checkbox" id="iaMemOn"><span></span><div><b>Memoria persistente</b><small>Apagada: lo que le pidas recordar dura solo esta sesión. Nunca guarda lo que oye o ve sin que se lo pidas.</small></div></label>
+      <div id="iaMemList" class="ia-mem"></div>
+      <div class="row"><button class="btn danger" id="iaMemAll">Borrar toda la memoria</button></div>
+    </div>
+    <div class="ia-tab card hidden" data-t="mejoras">
+      <p class="small muted">JARVIS analiza su propio funcionamiento (latencia, fallos, órdenes no entendidas, repeticiones, coste) y propone mejoras. No modifica su código ni sus permisos: las propuestas son para ti.</p>
+      <div id="iaImp"></div>
+      <div class="row"><button class="btn" id="iaImpRefresh">Analizar de nuevo</button></div>
+    </div>
+    <div class="ia-tab card hidden" data-t="eventos">
+      <p class="small muted">Bus de eventos de JARVIS Core (lo que mueve el Visual Core).</p>
+      <div id="iaEv" class="ia-ev mono"></div>
+    </div>
+  </section>
   <section id="v-jarvis" class="view">
     <header class="top">
       <div><h1>Jarvis Hand Control</h1><p class="muted">Controla OBS con movimientos discretos de la mano: escenas, transiciones, grabación, transmisión y audio</p></div>
@@ -470,6 +604,7 @@
   <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
 <div id="gxCursor" class="gx-cursor hidden"><i></i></div>
-<script src="/web/app.js?v=0.6.1"></script>
+<script src="/web/jarvis-core.js?v=0.8.0"></script>
+<script src="/web/app.js?v=0.8.0"></script>
 </body>
 </html>

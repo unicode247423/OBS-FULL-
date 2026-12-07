@@ -1239,3 +1239,276 @@ async function jvTick() {
 }
 window.addEventListener('hashchange', () => { if (location.hash === '#jarvis') { jvLoad(); if (!JV.timer) jvTick(); } });
 if (location.hash === '#jarvis') { jvLoad(); jvTick(); }
+
+// ======================================================================
+// JARVIS AI: agente con voz, visión, memoria y control de OBS + Visual Core
+// ======================================================================
+const IA = { core: null, timer: null, cfg: null, evSeq: 0, trSeq: 0, st: null, obs: null, demo: '' };
+const IA_STATE_TXT = { idle: 'Inactivo', listening: 'Escuchando', analyzing: 'Analizando', speaking: 'Hablando', executing: 'Ejecutando', alert: 'Alerta', error: 'Sin conexión / error' };
+const IA_COMP = { eco: 'Eco', openai: 'OpenAI', obs: 'OBS', microfono: 'Micrófono', voz_privada: 'Canal privado', voz_publica: 'Canal público', voz_local: 'Voz local', presupuesto: 'Presupuesto' };
+const IA_VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
+const IA_VC = (() => { try { return JSON.parse(localStorage.getItem('jarvis_vc') || '{}'); } catch (e) { return {}; } })();
+const iaSaveVc = () => { try { localStorage.setItem('jarvis_vc', JSON.stringify(IA_VC)); } catch (e) { } };
+
+function iaInitCore() {
+  if (IA.core || !window.JarvisCore) return;
+  IA.core = new JarvisCore($('#iaCore'));
+  IA.core.setProfile(IA_VC.profile || 'neural');
+  IA.core.setFps(IA_VC.fps || 60);
+  IA.core.setQuality(IA_VC.quality || 'auto');
+  IA.core.setSensitivity(IA_VC.sens || 1);
+  IA.core.onStats = (s) => { $('#vcStats').textContent = `${s.fps} fps · ${s.ms} ms por fotograma · ${s.n} partículas`; };
+  $('#vcProfile').value = IA_VC.profile || 'neural';
+  $('#vcFps').value = String(IA_VC.fps || 60);
+  $('#vcQuality').value = IA_VC.quality || 'auto';
+  $('#vcSens').value = IA_VC.sens || 1;
+  IA.core.start();
+}
+
+async function iaLoad() {
+  iaInitCore();
+  try {
+    const [cfg, pers, dev, obs] = await Promise.all([api('/api/jarvis/ai/config'), api('/api/jarvis/ai/personality'), api('/api/jarvis/ai/devices'), api('/api/jarvis/state').catch(() => ({}))]);
+    IA.cfg = cfg; IA.pers = pers; IA.obs = obs;
+    $('#iaPers').innerHTML = Object.entries(pers.modos || {}).map(([k, m]) => `<option value="${esc(k)}">${esc(m.nombre || k)}</option>`).join('');
+    $('#iaVoice').innerHTML = IA_VOICES.map((v) => `<option value="${v}">${v}${v === 'marin' || v === 'cedar' ? ' (recomendada)' : ''}</option>`).join('');
+    $('#iaDev').innerHTML = `<option value="">Predeterminado de Windows</option>` + (dev.outputs || []).map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    $('#iaLocalVoice').innerHTML = `<option value="">Primera voz en español</option>` + (dev.local_voices || []).map((v) => `<option value="${esc(v.id)}">${esc(v.name)}${v.lang ? ' (' + v.lang + ')' : ''}</option>`).join('');
+    const mics = (obs.audio || []).map((a) => a.name);
+    $('#iaMic').innerHTML = `<option value="">Mic/Aux de OBS${obs.mic ? ' (' + esc(obs.mic) + ')' : ''}</option>` + mics.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+    $('#iaPersJson').value = JSON.stringify(pers, null, 2);
+    iaFillForm();
+  } catch (e) { toast('JARVIS: ' + e.message, 5000); }
+  iaLoadMem(); iaLoadImp();
+}
+
+function iaFillForm() {
+  const c = IA.cfg || {};
+  $('#iaOn').checked = !!c.enabled;
+  $('#iaPriv').checked = !!c.private?.enabled;
+  $('#iaPrivVol').value = Math.round((c.private?.volume ?? 0.9) * 100);
+  $('#iaPub').checked = !!c.public?.enabled;
+  $('#iaPers').value = c.personality || 'companero';
+  $('#iaModel').value = c.model || 'gpt-realtime-2.1-mini';
+  $('#iaVoice').value = c.voice || 'marin';
+  $('#iaSpeed').value = c.speed ?? 1;
+  $('#iaBudget').value = c.budget_usd_day ?? 2;
+  $('#iaWake').value = c.wake_mode || 'nombre';
+  $('#iaWords').value = (c.wake_words || []).join(', ');
+  $('#iaFollow').value = c.follow_up_s ?? 10;
+  $('#iaMic').value = c.mic_source || '';
+  $('#iaListen').checked = c.listen !== false;
+  $('#iaMuted').checked = !!c.listen_when_muted;
+  $('#iaBarge').checked = c.barge_in !== false;
+  $('#iaEcho').checked = !!c.echo_guard;
+  $('#iaDev').value = c.private?.device || '';
+  $('#iaLocalVoice').value = c.local_voice || '';
+  $('#iaComment').checked = c.commentary?.enabled !== false;
+  $('#iaGap').value = c.commentary?.min_interval_s ?? 45;
+  $('#iaVision').checked = c.vision?.enabled !== false;
+  $('#iaVisionAuto').checked = !!c.vision?.auto_on_moment;
+  $('#iaMemOn').checked = !!c.memory?.enabled;
+  $('#iaPtt').classList.toggle('hidden', (c.wake_mode || 'nombre') !== 'pulsar');
+}
+
+async function iaSet(part, msg) {
+  try { const r = await api('/api/jarvis/ai/config', { method: 'POST', body: part }); IA.cfg = r.config; iaFillForm(); if (msg) toast(msg); }
+  catch (e) { toast(e.message, 5000); }
+}
+const iaCtl = (body) => api('/api/jarvis/ai/control', { method: 'POST', body }).catch((e) => toast(e.message, 4000));
+
+$('#iaOn').onchange = () => { iaSet({ enabled: $('#iaOn').checked }, $('#iaOn').checked ? 'JARVIS activado' : 'JARVIS desactivado'); if (!$('#iaOn').checked) iaCtl({ action: 'stop' }); };
+$('#iaConv').onclick = () => iaCtl({ action: IA.st?.conversation ? 'stop' : 'start' });
+$('#iaStop').onclick = () => iaCtl({ action: 'interrupt' });
+$('#iaLook').onclick = async () => { const r = await iaCtl({ action: 'look' }); if (r) toast((r.ok ? '👁 ' : '') + (r.resultado || '') + (r.tamano ? ` (${r.tamano}, ${r.kb} KB)` : '')); };
+const ptt = (down) => iaCtl({ action: down ? 'ptt_down' : 'ptt_up' }).then(() => $('#iaPtt').classList.toggle('on', down));
+$('#iaPtt').onpointerdown = (e) => { e.preventDefault(); ptt(true); };
+$('#iaPtt').onpointerup = $('#iaPtt').onpointerleave = () => { if ($('#iaPtt').classList.contains('on')) ptt(false); };
+$('#iaPriv').onchange = () => iaSet({ private: { enabled: $('#iaPriv').checked } }, $('#iaPriv').checked ? 'Canal privado activo' : 'Canal privado apagado');
+$('#iaPrivVol').oninput = () => { clearTimeout(IA._vt); IA._vt = setTimeout(() => iaSet({ private: { volume: +$('#iaPrivVol').value / 100 } }), 250); };
+$('#iaPub').onchange = () => iaSet({ public: { enabled: $('#iaPub').checked } }, $('#iaPub').checked ? 'Canal público: se crea la fuente «JARVIS (voz)» en el mezclador de OBS' : 'Canal público apagado');
+$('#iaPers').onchange = () => iaSet({ personality: $('#iaPers').value }, 'Personalidad: ' + $('#iaPers').selectedOptions[0].textContent);
+$('#iaSayForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const t = $('#iaSay').value.trim(); if (!t) return;
+  $('#iaSay').value = '';
+  try { await api('/api/jarvis/ai/say', { method: 'POST', body: { text: t } }); } catch (er) { toast(er.message, 4000); }
+};
+$('#iaSave').onclick = () => iaSet({
+  model: $('#iaModel').value, voice: $('#iaVoice').value, speed: +$('#iaSpeed').value, budget_usd_day: +$('#iaBudget').value,
+  wake_mode: $('#iaWake').value, wake_words: $('#iaWords').value.split(',').map((s) => s.trim()).filter(Boolean), follow_up_s: +$('#iaFollow').value,
+  mic_source: $('#iaMic').value, listen: $('#iaListen').checked, listen_when_muted: $('#iaMuted').checked, barge_in: $('#iaBarge').checked, echo_guard: $('#iaEcho').checked,
+  private: { device: $('#iaDev').value }, local_voice: $('#iaLocalVoice').value,
+  commentary: { enabled: $('#iaComment').checked, min_interval_s: +$('#iaGap').value }, vision: { enabled: $('#iaVision').checked, auto_on_moment: $('#iaVisionAuto').checked },
+}, 'Ajustes de JARVIS guardados');
+$('#iaTestVoice').onclick = () => iaCtl({ action: 'test_voice', text: 'Hola, soy JARVIS. Esta es mi voz local de Windows, la que uso cuando no hay conexión.' });
+$('#iaKeySave').onclick = async () => {
+  const k = $('#iaKey').value; $('#iaKey').value = '';
+  try { const r = await api('/api/jarvis/ai/key', { method: 'POST', body: { key: k } }); toast('Clave guardada cifrada (' + r.hint + ')'); } catch (e) { toast(e.message, 5000); }
+};
+$('#iaKeyTest').onclick = async () => { $('#iaKeyInfo').textContent = 'Probando…'; const r = await api('/api/jarvis/ai/key/test', { method: 'POST' }).catch((e) => ({ message: e.message })); $('#iaKeyInfo').textContent = r.message || ''; $('#iaKeyInfo').style.color = r.ok ? 'var(--ok)' : 'var(--bad)'; };
+$('#iaKeyDel').onclick = async () => { if (!confirm('¿Borrar la clave de OpenAI de este equipo?')) return; await api('/api/jarvis/ai/key', { method: 'POST', body: { clear: true } }).catch(() => { }); toast('Clave borrada'); };
+$('#iaPersSave').onclick = async () => {
+  let p; try { p = JSON.parse($('#iaPersJson').value); } catch (e) { return toast('El JSON no es válido: ' + e.message, 6000); }
+  try { await api('/api/jarvis/ai/personality', { method: 'POST', body: p }); toast('Personalidad guardada'); iaLoad(); } catch (e) { toast(e.message, 6000); }
+};
+$('#iaMemOn').onchange = () => iaSet({ memory: { enabled: $('#iaMemOn').checked } }, $('#iaMemOn').checked ? 'Memoria persistente activada' : 'Memoria persistente desactivada');
+$('#iaMemAll').onclick = async () => { if (!confirm('¿Borrar todos los recuerdos de JARVIS?')) return; await api('/api/jarvis/ai/memory/delete', { method: 'POST', body: { id: '*' } }); iaLoadMem(); toast('Memoria borrada'); };
+$('#iaImpRefresh').onclick = iaLoadImp;
+$$('#iaTabs button').forEach((b) => (b.onclick = () => {
+  $$('#iaTabs button').forEach((x) => x.classList.toggle('on', x === b));
+  $$('.ia-tab').forEach((t) => t.classList.toggle('hidden', t.dataset.t !== b.dataset.t));
+  if (b.dataset.t === 'mem') iaLoadMem();
+  if (b.dataset.t === 'mejoras') iaLoadImp();
+}));
+$('#vcProfile').onchange = () => { IA_VC.profile = $('#vcProfile').value; IA.core?.setProfile(IA_VC.profile); iaSaveVc(); };
+$('#vcFps').onchange = () => { IA_VC.fps = +$('#vcFps').value; IA.core?.setFps(IA_VC.fps); iaSaveVc(); };
+$('#vcQuality').onchange = () => { IA_VC.quality = $('#vcQuality').value; IA.core?.setQuality(IA_VC.quality); iaSaveVc(); };
+$('#vcSens').oninput = () => { IA_VC.sens = +$('#vcSens').value; IA.core?.setSensitivity(IA_VC.sens); iaSaveVc(); };
+$$('#vcDemo button').forEach((b) => (b.onclick = () => { IA.demo = b.dataset.s; IA.core?.setOverride(IA.demo); $$('#vcDemo button').forEach((x) => x.classList.toggle('primary', x === b)); }));
+
+async function iaLoadMem() {
+  try {
+    const m = await api('/api/jarvis/ai/memory');
+    const all = [...(m.items || []).map((i) => ({ ...i, p: true })), ...(m.session || []).map((i) => ({ ...i, p: false }))];
+    $('#iaMemList').innerHTML = all.map((i) => `<div><span>${esc(i.texto)}</span><small>${i.p ? 'persistente' : 'solo esta sesión'} · ${esc(i.creado || '')}</small><button class="btn ghost danger" data-del="${esc(i.id)}">Borrar</button></div>`).join('') || '<p class="muted small">Sin recuerdos. Pídele «recuerda que…» o déjale proponer uno; solo guarda lo que apruebas.</p>';
+    $$('#iaMemList [data-del]').forEach((b) => (b.onclick = async () => { await api('/api/jarvis/ai/memory/delete', { method: 'POST', body: { id: b.dataset.del } }); iaLoadMem(); }));
+  } catch (e) { }
+}
+async function iaLoadImp() {
+  try { const r = await api('/api/jarvis/ai/improvements'); $('#iaImp').innerHTML = r.map((i) => `<div><b>${esc(i.area)}</b> — ${esc(i.observacion)}<p>${esc(i.propuesta)}</p></div>`).join(''); } catch (e) { }
+}
+
+function iaMsg(t) {
+  const d = document.createElement('div');
+  if (t.role === 'user') { d.className = 'ia-msg user' + (t.para_jarvis === false ? ' ign' : ''); d.innerHTML = `<small>Tú${t.escrito ? ' (escrito)' : ''}${t.para_jarvis === false ? ' · no era para JARVIS' : ''}</small>${esc(t.text)}`; }
+  else if (t.role === 'jarvis') { d.className = 'ia-msg jarvis'; d.innerHTML = `<small>JARVIS${t.local ? ' · voz local' : ''}</small>${esc(t.text)}`; }
+  else if (t.role === 'tool') { d.className = 'ia-msg tool'; d.textContent = '⚙ ' + t.text; }
+  else if (t.role === 'tool_result') {
+    let r = {}; try { r = JSON.parse(t.text); } catch (e) { }
+    const ok = r.ok !== false;
+    d.className = 'ia-msg tool ' + (ok ? 'okr' : 'badr');
+    d.textContent = (ok ? '✓ ' : '✗ ') + (t.tool || '') + ': ' + (r.resultado || r.mensaje || r.estado || (r.comprobaciones ? r.comprobaciones.map((c) => (c.ok ? '✓ ' : '✗ ') + c.detalle).join(' · ') : t.text.slice(0, 300)));
+  } else return null;
+  return d;
+}
+
+async function iaTick() {
+  if (location.hash !== '#ia') { IA.timer = null; return; }
+  IA.timer = setTimeout(iaTick, 110);
+  let s;
+  try { s = await api('/api/jarvis/ai/state'); } catch (e) { IA.core?.setReal({ state: 'error' }); $('#iaState').textContent = 'Sin conexión con el panel'; return; }
+  IA.st = s;
+  const micLvl = s.mic?.listening ? Math.max(0, Math.min(1, ((s.mic.db ?? -120) + 58) / 42)) : 0;
+  IA.core?.setReal({ state: s.visual, mic: micLvl, speak: s.speak_level || 0 });
+  $('#iaState').textContent = IA.demo ? (IA_STATE_TXT[IA.demo] + ' · demostración') : (IA_STATE_TXT[s.visual] || s.visual);
+  const sub = s.visual === 'error' && s.errors?.length ? (IA_COMP[s.errors[0].component] || s.errors[0].component) + ': ' + s.errors[0].message
+    : s.visual === 'executing' ? 'Herramienta: ' + (s.last?.tool || '') : s.visual === 'speaking' ? (s.last?.partial_jarvis || '').slice(-80) : '';
+  $('#iaStateSub').textContent = sub;
+  const pill = $('#iaPill');
+  pill.className = 'live ' + (!s.enabled ? 'off' : s.errors?.length ? 'warn' : s.conversation ? 'on' : 'off');
+  pill.textContent = !s.enabled ? '● Apagado' : s.conversation ? (s.mode === 'openai' ? '● Conversando' : '● Modo local') : '● En reposo';
+  $('#navIa').textContent = s.conversation ? '●' : '';
+  $('#iaConv').textContent = s.conversation ? 'Detener conversación' : 'Iniciar conversación';
+  $('#iaConv').classList.toggle('primary', !s.conversation);
+  $('#iaMode').textContent = s.mode_text || '';
+  const ch = (ok, label, val) => `<span class="chip ${ok === true ? 'ok' : ok === false ? 'bad' : ''}">${label} <b>${esc(val)}</b></span>`;
+  const pub = s.channels?.public || {}, priv = s.channels?.private || {};
+  $('#iaChips').innerHTML = ch(s.mode === 'openai' ? true : s.key_configured ? null : false, 'IA', s.mode === 'openai' ? s.model : s.key_configured ? 'clave lista ' + (s.key_hint || '') : 'sin clave (modo local)')
+    + ch(s.plugin_alive, 'OBS', s.plugin_alive ? 'conectado' : 'sin plugin')
+    + ch(s.mic?.listening ? true : null, 'Micrófono', s.mic?.listening ? `${s.mic.source} · ${Math.round(s.mic.db)} dB${s.mic.muted ? ' (silenciado en OBS)' : ''}` : 'sin escuchar')
+    + ch(priv.enabled ? (priv.open ? true : null) : null, 'Privado', priv.enabled ? (priv.open ? priv.device : 'listo (se abre al hablar)') : 'apagado')
+    + ch(pub.enabled ? pub.present : null, 'Público', pub.enabled ? (pub.present ? `«${pub.name}» canal ${pub.channel}` : 'creando fuente…') : 'apagado')
+    + ch(null, 'Hoy', '$' + (s.cost?.today_usd ?? 0).toFixed(3) + ' / $' + (s.cost?.budget_usd ?? 0));
+  $('#iaPubInfo').textContent = pub.enabled && pub.present ? `En el mezclador de OBS (canal global ${pub.channel}): volumen, filtros y pistas desde OBS · ${pub.db > -100 ? Math.round(pub.db) + ' dB' : 'en silencio'}` : '';
+  $('#iaErrs').innerHTML = (s.errors || []).map((e) => `<div><b>${esc(IA_COMP[e.component] || e.component)}</b>${esc(e.message)}</div>`).join('');
+  $('#iaCost').textContent = `Gasto de hoy: $${(s.cost?.today_usd ?? 0).toFixed(4)} de $${s.cost?.budget_usd} · solo cuenta lo que informa la API en cada respuesta`;
+  const part = [s.last?.partial_user && 'Tú: ' + s.last.partial_user, s.last?.partial_jarvis && s.visual !== 'speaking' && 'JARVIS: ' + s.last.partial_jarvis].filter(Boolean).join(' · ');
+  $('#iaPartial').textContent = part;
+  if (s.tr_seq > IA.trSeq) {
+    const rows = await api('/api/jarvis/ai/transcript?since=' + IA.trSeq).catch(() => []);
+    const box = $('#iaTr');
+    if (!IA.trSeq) box.innerHTML = '';
+    for (const r of rows) { const d = iaMsg(r); if (d) box.appendChild(d); IA.trSeq = Math.max(IA.trSeq, r.seq); }
+    box.scrollTop = box.scrollHeight;
+  }
+  if (s.ev_seq > IA.evSeq) {
+    const evs = await api('/api/jarvis/ai/events?since=' + IA.evSeq).catch(() => []);
+    const box = $('#iaEv');
+    for (const e of evs) {
+      IA.evSeq = Math.max(IA.evSeq, e.seq);
+      if (e.type === 'tool_execution_started') IA.core?.pulse('tool');
+      else if (e.type === 'important_event_detected' && e.data.importance >= 3) IA.core?.pulse('alert');
+      else if (e.type === 'transcript' && e.data.addressed) IA.core?.pulse('heard');
+      else if (e.type === 'error' || e.type === 'connection_lost') IA.core?.pulse('error');
+      const line = document.createElement('div');
+      line.textContent = `${e.t.toFixed(2)}  ${e.type}  ${JSON.stringify(e.data)}`;
+      box.prepend(line);
+    }
+    while (box.children.length > 300) box.lastChild.remove();
+  }
+}
+window.addEventListener('hashchange', () => { if (location.hash === '#ia') { iaLoad(); if (!IA.timer) iaTick(); IA.core?.start(); } });
+if (location.hash === '#ia') { iaLoad(); iaTick(); }
+
+// ---------------- JARVIS AI · La Cabina (estudio virtual con varios presentadores) ----------------
+const ST = { agents: [], timer: null };
+const ST_ROLES = { director: 'Director/moderador', noticias: 'Noticias e investigación', debate: 'Debate y entretenimiento', invitado: 'Invitado', otro: 'Otro' };
+const ST_AVATARS = { jarvis: 'JARVIS (metálico)', presentadora: 'Presentadora', urbano: 'Urbano', default: 'Genérico' };
+const ST_LOCAL = ['Sabina', 'Raul', 'Helena', 'Laura', 'Pablo', 'Jorge', 'Dalia'];
+async function stLoad() {
+  try { ST.agents = await api('/api/jarvis/ai/agents'); } catch (e) { return; }
+  stRender();
+  const f = $('#stPrev'); if (!f.src) f.src = '/web/stage.html?preview&q=low';
+}
+function stRender() {
+  const opt = (o, v) => Object.entries(o).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const vopt = (v) => IA_VOICES.map((x) => `<option ${x === v ? 'selected' : ''}>${x}</option>`).join('');
+  const lopt = (v) => `<option value="">Predeterminada</option>` + ST_LOCAL.map((x) => `<option ${x === v ? 'selected' : ''}>${x}</option>`).join('');
+  $('#stAgents').innerHTML = ST.agents.map((a, i) => `<div class="st-ag" style="--c:${esc(a.color || '#888')}" data-i="${i}">
+    <div class="hd"><input type="color" data-k="color" value="${esc(a.color || '#888888')}"><input type="text" data-k="nombre" value="${esc(a.nombre || '')}" ${a.id === 'jarvis' ? 'title="JARVIS es el director"' : ''}>
+      ${a.id === 'jarvis' ? '' : `<button class="btn ghost danger" data-del="${i}" title="Quitar">✕</button>`}</div>
+    <div class="two"><label class="small">Función<input type="text" data-k="funcion" value="${esc(a.funcion || '')}"></label><label class="small">Rol<select data-k="rol">${opt(ST_ROLES, a.rol)}</select></label></div>
+    <div class="two"><label class="small">Voz (OpenAI)<select data-k="voz">${vopt(a.voz)}</select></label><label class="small">Voz local<select data-k="voz_local">${lopt(a.voz_local)}</select></label></div>
+    <div class="two"><label class="small">Avatar<select data-k="avatar">${opt(ST_AVATARS, a.avatar)}</select></label><label class="small">Volumen<input type="range" min="0" max="200" data-k="volumen" value="${Math.round((a.volumen ?? 1) * 100)}"></label></div>
+    <div class="row wrap"><label class="small"><input type="checkbox" data-k="visible" ${a.visible !== false ? 'checked' : ''}> En el estudio</label><label class="small"><input type="checkbox" data-k="silenciado" ${a.silenciado ? 'checked' : ''}> Silenciado</label></div>
+    <label class="small">Personalidad e instrucciones<textarea data-k="instrucciones">${esc(a.instrucciones || '')}</textarea></label>
+    <label class="small">Saludo (prueba de voces)<input type="text" data-k="saludo" value="${esc(a.saludo || '')}"></label>
+    <div class="lv"><span>Voz</span><i><b data-lv="${esc(a.id)}"></b></i><span data-src="${esc(a.id)}"></span></div>
+  </div>`).join('');
+  $$('#stAgents [data-del]').forEach((b) => (b.onclick = () => { stRead(); ST.agents.splice(+b.dataset.del, 1); stRender(); }));
+  $('#stCam').innerHTML = `<option value="auto">Automática (sigue a quien habla)</option><option value="general">Plano general</option><option value="todos">Toda la mesa</option>`
+    + ST.agents.map((a) => `<option value="agente:${esc(a.id)}">Primer plano: ${esc(a.nombre)}</option>`).join('') + `<option value="dos">Dos presentadores</option><option value="usuario">Tu puesto</option><option value="pantalla">Pantalla gigante</option>`;
+}
+function stRead() {
+  $$('#stAgents .st-ag').forEach((d) => {
+    const a = ST.agents[+d.dataset.i];
+    d.querySelectorAll('[data-k]').forEach((el) => {
+      const k = el.dataset.k;
+      a[k] = el.type === 'checkbox' ? el.checked : k === 'volumen' ? +el.value / 100 : el.value;
+    });
+  });
+}
+$('#stAdd').onclick = () => { stRead(); if (ST.agents.length >= 6) return toast('Máximo 6 participantes en esta versión'); ST.agents.push({ nombre: 'Invitado ' + ST.agents.length, funcion: 'Invitado', rol: 'invitado', voz: 'sage', voz_local: 'Sabina', color: '#3ddc97', avatar: 'default', instrucciones: 'Eres un invitado del programa: opinas con naturalidad y respondes a lo que te pregunten.', saludo: 'Hola, encantado de estar en La Cabina.', visible: true, volumen: 1 }); stRender(); };
+$('#stSaveAg').onclick = async () => { stRead(); try { const r = await api('/api/jarvis/ai/agents', { method: 'POST', body: ST.agents }); ST.agents = r.agents; stRender(); toast('Presentadores guardados'); } catch (e) { toast(e.message, 5000); } };
+const stCtl = async (body, ok) => { const r = await iaCtl(body); if (r) toast((r.ok === false ? 'No se pudo: ' : '') + (r.resultado || ok || '')); return r; };
+$('#stSetup').onclick = () => stCtl({ action: 'studio', setup: true, enter: false });
+$('#stEnter').onclick = () => stCtl({ action: 'studio', enter: true });
+$('#stExit').onclick = () => stCtl({ action: 'studio', enter: false });
+$('#stHello').onclick = () => stCtl({ action: 'presentation' }, 'Prueba de voces: cada presentador saluda por su fuente');
+$('#stCam').onchange = () => { const v = $('#stCam').value; stCtl(v.startsWith('agente:') ? { action: 'camera', plano: 'agente', agente: v.slice(7) } : { action: 'camera', plano: v }); };
+$('#stShow').onclick = () => stCtl({ action: 'show_start', tema: $('#stTopic').value || 'charla libre', modo: $('#stMode').value, turnos: +$('#stTurns').value });
+$('#stShowStop').onclick = () => stCtl({ action: 'show_stop' }, 'Segmento detenido');
+async function stTick() {
+  if (location.hash !== '#ia' || $('.ia-tab[data-t="estudio"]').classList.contains('hidden')) { ST.timer = null; return; }
+  ST.timer = setTimeout(stTick, 150);
+  try {
+    const [stg, stats] = await Promise.all([api('/api/jarvis/ai/stage'), api('/api/jarvis/ai/stage/stats').catch(() => ({}))]);
+    for (const a of stg.agents || []) { const b = document.querySelector(`[data-lv="${a.id}"]`); if (b) b.style.width = Math.round((a.level || 0) * 100) + '%'; }
+    const chans = (IA.st?.channels?.agents) || [];
+    for (const a of ST.agents) { const s = document.querySelector(`[data-src="${a.id}"]`); const c = chans.find((x) => x.ch === a.ch); if (s) s.textContent = c ? `OBS: «${c.name}»` : 'sin fuente en OBS'; }
+    $('#stShowInfo').textContent = stg.show?.active ? `En el aire: ${stg.show.turns}/${stg.show.max_turns} intervenciones${stg.show.paused ? ' · pausado (hablas tú)' : ''}` : '';
+    $('#stStats').textContent = stats.fps ? `Estudio en OBS: ${stats.fps} fps · ${stats.ms} ms por fotograma · ${stats.w}x${stats.h} · calidad ${stats.quality}` : 'El estudio todavía no se ha abierto en OBS (Preparar escena)';
+  } catch (e) { }
+}
+$$('#iaTabs button').forEach((b) => b.addEventListener('click', () => { if (b.dataset.t === 'estudio') { stLoad(); if (!ST.timer) stTick(); } }));
