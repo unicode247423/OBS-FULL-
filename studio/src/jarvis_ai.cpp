@@ -1609,29 +1609,8 @@ struct Core {
 				metric_inc(to_me ? "heard_addressed" : "heard_ignored");
 			}
 			{ // durante el programa todo lo que dice el creador va al estudio
-				std::string target;
-				bool in_show, resume;
-				{
-					std::lock_guard<std::mutex> lk(mx);
-					in_show = show.active;
-					if (in_show) {
-						show_line("creador", txt);
-						target = addressed_agent(txt);
-						std::string n = norm(txt);
-						resume = n.size() < 40 && (has_word(n, "sigan") || has_word(n, "continuen") || has_word(n, "sigue") || has_word(n, "dale"));
-						show.budget_until = show.turns + 1 + cfg.value("studio", json::object()).value("turns_per_question", 4);
-						if (!target.empty()) {
-							show.next.push_front({target, "El creador te habla directamente: «" + txt + "». Respóndele a él."});
-							show.paused = false;
-						} else if (resume)
-							show.paused = false;
-					}
-				}
-				if (in_show) {
-					if (target.empty() && !resume)
-						request_response(); // JARVIS atiende al creador; reanuda el programa con show_turno
+				if (show_user_text(txt))
 					return;
-				}
 			}
 			std::string wm = cfg.value("wake_mode", "nombre");
 			if (stop && speaking()) {
@@ -2253,6 +2232,32 @@ struct Core {
 		if (closing)
 			show.active = false;
 	}
+	// el creador habla durante el programa (voz o texto): va al estudio. Devuelve true si lo atendió el programa.
+	bool show_user_text(const std::string &txt)
+	{
+		std::string target;
+		bool in_show, resume = false;
+		{
+			std::lock_guard<std::mutex> lk(mx);
+			in_show = show.active;
+			if (in_show) {
+				show_line("creador", txt);
+				target = addressed_agent(txt);
+				std::string n = norm(txt);
+				resume = n.size() < 40 && (has_word(n, "sigan") || has_word(n, "continuen") || has_word(n, "sigue") || has_word(n, "dale"));
+				show.budget_until = show.turns + 1 + cfg.value("studio", json::object()).value("turns_per_question", 4);
+				if (!target.empty()) {
+					show.next.push_front({target, "El creador te habla directamente: «" + txt + "». Respóndele a él."});
+					show.paused = false;
+				} else if (resume)
+					show.paused = false;
+			}
+		}
+		if (in_show && target.empty() && !resume)
+			request_response(); // JARVIS atiende al creador; reanuda el programa con show_turno
+		return in_show;
+	}
+
 	// investigación en Internet: Responses API con la herramienta web_search (fuentes reales con URL)
 	json research(const std::string &q)
 	{
@@ -3222,7 +3227,8 @@ json jarvis_say(const std::string &text)
 			 {"item", {{"type", "message"}, {"role", "user"}, {"content", json::array({json{{"type", "input_text"}, {"text", text}}})}}}});
 		if (g->speaking())
 			g->interrupt("nuevo mensaje escrito");
-		g->request_response();
+		if (!g->show_user_text(text))
+			g->request_response();
 		return {{"ok", true}, {"mode", "openai"}};
 	}
 	// modo local
