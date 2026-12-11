@@ -45,7 +45,7 @@
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.10.0";
+static const char *STUDIO_VERSION = "0.11.0";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -566,7 +566,8 @@ static std::deque<json> g_live_items;   // memes y sonidos ya resueltos a un arc
 static uint64_t g_live_seq = 0;
 static int64_t g_live_plugin_seen = -1; // último evento del plugin atendido (-1 = aún no leído)
 static std::map<std::string, std::deque<std::string>> g_live_recent;
-static const char *const LIVE_TAGS[] = {"risa", "sorpresa", "epico", "fail", "enojo", "saludo", "despedida", "aplausos", "suspenso", "triste"};
+static const char *const LIVE_TAGS[] = {"risa",      "sorpresa", "epico",    "fail",  "enojo", "saludo",
+					"despedida", "aplausos", "suspenso", "triste", "intro", "transiciones"};
 
 static fs::path live_root() { return g_clips_root.parent_path() / "biblioteca"; }
 
@@ -596,7 +597,9 @@ static void live_ensure_library()
 		{"epico", {"ac_bassdrop", "im_hit", "im_boom"}},   {"fail", {"tr_glitch", "ac_scratch"}},
 		{"enojo", {"ac_sting", "im_clang"}},               {"saludo", {"hk_chime", "hk_pop"}},
 		{"despedida", {"tr_whoosh_down", "hk_chime"}},     {"suspenso", {"ri_reverse", "ri_noise", "ri_tone"}},
-		{"triste", {"ac_bell"}}};
+		{"triste", {"ac_bell"}},
+		{"intro", {"ri_tone", "im_hit"}},
+		{"transiciones", {"tr_swoosh_in", "tr_swipe", "tr_whoosh_up", "tr_air", "tr_shutter"}}};
 	fs::path sfx = exe_dir() / "sfx";
 	for (auto &[tag, names] : seed) {
 		fs::path dir = root / "sonidos" / tag;
@@ -652,7 +655,8 @@ static std::string live_url(const std::string &rel)
 }
 
 // elige un archivo de la carpeta sin repetir los últimos; con g_live_mx tomado
-static json live_resolve(const std::string &kind, const std::string &tag, const std::string &reason, const std::string &src)
+static json live_resolve(const std::string &kind, const std::string &tag, const std::string &reason, const std::string &src,
+			 const json &extra = json::object())
 {
 	std::string folder = kind == "meme" ? "memes" : "sonidos";
 	std::vector<std::string> files;
@@ -663,6 +667,8 @@ static json live_resolve(const std::string &kind, const std::string &tag, const 
 			files.push_back(u8(f.path().filename()));
 	std::sort(files.begin(), files.end());
 	json it = {{"id", ++g_live_seq}, {"kind", kind}, {"tag", tag}, {"reason", reason}, {"src", src}, {"t", (double)time(nullptr)}};
+	for (auto &[k, v] : extra.items())
+		it[k] = v;
 	if (files.empty()) {
 		it["url"] = "";
 		it["note"] = "la carpeta " + folder + "\\" + tag + " está vacía";
@@ -709,7 +715,8 @@ static void live_poll_plugin()
 			if (id <= g_live_plugin_seen)
 				continue;
 			g_live_plugin_seen = id;
-			live_resolve(e.value("kind", "sound"), e.value("tag", "sorpresa"), e.value("reason", ""), "director");
+			live_resolve(e.value("kind", "sound"), e.value("tag", "sorpresa"), e.value("reason", ""), "director",
+				     {{"style", e.value("style", "")}, {"phase", e.value("phase", "")}});
 		}
 	} catch (...) {
 	}
@@ -1830,6 +1837,8 @@ static json body_json(const httplib::Request &req)
 	}
 }
 
+#include "studio_pro.inc.cpp"
+
 static std::string page_msg(const std::string &title, const std::string &msg, bool ok)
 {
 	return "<!DOCTYPE html><html><head><meta charset='utf-8'><title>AI Viral Clips</title><style>body{font-family:Segoe UI,"
@@ -2687,6 +2696,7 @@ int studio_main(int argc, char **argv)
 
 
 	// ---------------- Producción en vivo ----------------
+	pro_routes(srv); // Render PRO y Control de espacio
 	srv.Get("/api/live/state", [](const httplib::Request &, httplib::Response &res) {
 		json st = json::object();
 		try {
@@ -2714,7 +2724,8 @@ int studio_main(int argc, char **argv)
 		json items = json::array();
 		if (req.has_param("since"))
 			for (auto &it : g_live_items)
-				if (it.value("id", (uint64_t)0) > since && !it.value("url", "").empty())
+				if (it.value("id", (uint64_t)0) > since && (!it.value("url", "").empty() || it.value("kind", "") == "intro" ||
+									      it.value("kind", "") == "trans" || it.value("kind", "") == "outro"))
 					items.push_back(it);
 		json cfg = json::object();
 		try {
@@ -2725,7 +2736,13 @@ int studio_main(int argc, char **argv)
 				 {"items", items},
 				 {"corner", cfg.value("meme_corner", "tr")},
 				 {"meme_size", cfg.value("meme_size", 0.34)},
-				 {"volume", cfg.value("volume", 0.8)}});
+				 {"volume", cfg.value("volume", 0.8)},
+				 {"fx_color", cfg.value("fx_color", "#7c5cff")},
+				 {"fx_color2", cfg.value("fx_color2", "#ff3d7f")},
+				 {"fx_intro_text", cfg.value("fx_intro_text", "")},
+				 {"fx_intro_sub", cfg.value("fx_intro_sub", "")},
+				 {"fx_outro_text", cfg.value("fx_outro_text", "")},
+				 {"fx_trans_ms", cfg.value("fx_trans_ms", 800)}});
 	});
 	srv.Get("/api/live/library", [](const httplib::Request &, httplib::Response &res) { json_reply(res, live_library()); });
 	srv.Post("/api/live/fire", [](const httplib::Request &req, httplib::Response &res) {
@@ -2786,6 +2803,7 @@ int studio_main(int argc, char **argv)
 		clampv("sound_cooldown_s", 3, 600, 20);
 		clampv("volume", 0, 1, 0.8);
 		clampv("meme_size", 0.15, 0.6, 0.34);
+		clampv("fx_trans_ms", 400, 1600, 800);
 		cur["live"] = lv;
 		write_file_atomic(g_data_dir / "reaction_studio.json", cur.dump(2));
 		std::string err;

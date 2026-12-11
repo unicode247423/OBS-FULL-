@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Viral Clips</title>
-<link rel="stylesheet" href="/web/style.css?v=0.10.0">
+<link rel="stylesheet" href="/web/style.css?v=0.11.0">
 </head>
 <body>
 <aside class="rail">
@@ -13,6 +13,8 @@
     <a href="#inicio" data-view="inicio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg></i><span>Inicio</span></a>
     <a href="#clips" data-view="clips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h4l-3 4M10 7l3-4h4l-3 4"/><path d="M10.5 11v5l4-2.5z"/></svg></i><span>Vídeos terminados</span></a>
     <a href="#produccion" data-view="produccion"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="13" height="14" rx="2"/><path d="m15.5 10 6-3.5v11l-6-3.5"/><circle cx="9" cy="12" r="2.2"/></svg></i><span>Producción en vivo</span><em id="navLv"></em></a>
+    <a href="#render" data-view="render"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg></i><span>Render PRO</span><em id="navRender"></em></a>
+    <a href="#espacio" data-view="espacio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></i><span>Espacio</span><em id="navSpace"></em></a>
     <a href="#studio" data-view="studio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12"/><path d="M11 11.5V4a1.5 1.5 0 0 1 3 0v7.5"/><path d="M14 11.5V5.5a1.5 1.5 0 0 1 3 0V13"/><path d="M17 9.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-5-2.7L4.6 14a1.6 1.6 0 0 1 2.6-1.8L8 13.5"/></svg></i><span>Reaction Studio</span></a>
     <a href="#ia" data-view="ia"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6"/><ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(30 12 12)"/><ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(-30 12 12)"/></svg></i><span>JARVIS AI</span><em id="navIa"></em></a>
     <a href="#jarvis" data-view="jarvis"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></i><span>Jarvis Hand Control</span></a>
@@ -74,7 +76,7 @@
   <!-- AI REACTION STUDIO -->
   <section id="v-produccion" class="view">
     <header class="top">
-      <div><h1>Producción en vivo</h1><p class="muted">El Director en Vivo realiza tu grabación o tu directo: cambia escenas y transiciones, lanza memes, sonidos y zooms de reacción, y monta escenas verticales. Independiente de la captura de clips.</p></div>
+      <div><h1>Producción en vivo</h1><p class="muted">Tu grabación o tu directo salen producidos: intro de apertura, transiciones propias, memes, sonidos y zooms de reacción, cierre con despedida y marco vertical 9:16. El Director en Vivo cambia de plano solo. Independiente de la captura de clips.</p></div>
       <span class="live off" id="lvPill">● Apagado</span>
     </header>
     <div class="lv-grid">
@@ -93,7 +95,9 @@
         <div class="lv-roles" id="lvRoles"></div>
         <div class="row lv-acts">
           <button class="btn primary" id="lvPrepare" title="Crea las escenas que falten con tu cámara, tu contenido y la capa en vivo">Preparar escenas</button>
-          <button class="btn" id="lvVert" title="Lienzo 1080×1920 y escenas verticales (sin grabar ni transmitir)">Pasar a vertical 9:16</button>
+          <button class="btn" id="lvVert" title="Marco 1080×1920 en una colección de escenas propia, donde colocas tus elementos">Marco vertical 9:16</button>
+          <button class="btn" id="lvOverlayAll" title="Pone la capa de efectos (transparente) encima de todas tus escenas para que la intro, las transiciones y los memes salgan en cualquier escena">Efectos en todas mis escenas</button>
+          <button class="btn danger" id="lvFinish" title="Muestra el cierre y luego detiene la grabación o la transmisión">Terminar con despedida</button>
           <span class="small muted" id="lvActMsg"></span>
         </div>
         <h4>Registro del Director</h4>
@@ -105,6 +109,21 @@
           <p class="small muted">Memes y sonidos de tu biblioteca. Suenan en la grabación y en el directo (capa en vivo).</p>
           <div class="lv-board" id="lvBoard"></div>
           <div class="row"><button class="btn" id="lvOpenLib">Abrir biblioteca</button><span class="small muted" id="lvLibInfo"></span></div>
+        </div>
+        <div class="card">
+          <h4>Efectos de producción</h4>
+          <p class="small muted">Salen dentro de la grabación y del directo, sin editar después. Funcionan aunque el Director esté apagado (necesitan la capa de efectos en la escena).</p>
+          <div class="lv-set">
+            <label class="tg"><input type="checkbox" id="fxIntro"><span></span><div><b>Intro al empezar</b><small>Tarjeta animada con sonido al iniciar la grabación o el directo</small></div></label>
+            <label>Título de la intro<input type="text" id="fxIntroText" maxlength="60" placeholder="¡Empezamos!"></label>
+            <label>Subtítulo<input type="text" id="fxIntroSub" maxlength="60" placeholder="Tu canal · episodio"></label>
+            <label class="tg"><input type="checkbox" id="fxTrans"><span></span><div><b>Transiciones propias</b><small>Tapan cada cambio de escena con animación y «whoosh»</small></div></label>
+            <label>Estilo<select id="fxStyle"><option value="auto">Automático según el plano</option><option value="barrido">Barrido</option><option value="zoom">Zoom</option><option value="cortina">Cortina</option><option value="destello">Destello</option><option value="glitch">Glitch</option></select></label>
+            <label>Duración (ms)<input type="range" id="fxMs" min="400" max="1600" step="50"></label>
+            <label>Colores<span class="row"><input type="color" id="fxC1"><input type="color" id="fxC2"></span></label>
+            <label>Texto del cierre<input type="text" id="fxOutro" maxlength="60" placeholder="¡Gracias por ver!"></label>
+          </div>
+          <div class="row wrap"><button class="btn primary" id="fxSave">Guardar efectos</button><button class="btn" data-fx="intro">Probar intro</button><button class="btn" data-fx="sel">Probar transición</button><button class="btn" data-fx="outro">Probar cierre</button></div>
         </div>
         <div class="card">
           <h4>Ajustes</h4>
@@ -122,6 +141,71 @@
             <label>Volumen de la capa<input type="range" id="lvVol" min="0" max="1" step="0.05"></label>
           </div>
           <button class="btn primary" id="lvSave">Guardar ajustes</button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="v-render" class="view">
+    <header class="top">
+      <div><h1>Render PRO</h1><p class="muted">Termina tus grabaciones y clips con calidad de estudio: voz limpia, volumen estándar de redes (−14 LUFS medido en dos pasadas), color, nitidez, reescalado hasta 4K y codificación de alta calidad por GPU. Solo cuando tú lo pides; el original no se toca.</p></div>
+    </header>
+    <div class="lv-grid">
+      <div class="card">
+        <h4>1 · Elige el vídeo</h4>
+        <div class="row wrap"><button class="btn" id="rpPick">Elegir archivo…</button><span class="small muted" id="rpRecDir"></span></div>
+        <div class="rp-list" id="rpList"></div>
+        <h4>2 · Preajuste</h4>
+        <div class="lv-set">
+          <label>Calidad<select id="rpQ"><option value="maximo">Máxima (más lento)</option><option value="alto" selected>Alta</option><option value="rapido">Rápida</option></select></label>
+          <label>Códec<select id="rpCodec"><option value="hevc">HEVC/H.265 (mejor calidad por MB)</option><option value="h264">H.264 (máxima compatibilidad)</option></select></label>
+          <label>Resolución<select id="rpRes"><option value="original">Original</option><option value="1080p">1080p</option><option value="1440p">1440p (YouTube da más calidad)</option><option value="4k">4K</option></select></label>
+          <label>Color<select id="rpColor"><option value="natural">Natural</option><option value="vivo">Vivo</option><option value="cine">Cine</option><option value="ninguno">Sin cambios</option></select></label>
+          <label>Nitidez<input type="range" id="rpSharp" min="0" max="1.5" step="0.1" value="0.5"></label>
+          <label>FPS<select id="rpFps"><option value="0">Original</option><option value="30">30</option><option value="60">60</option></select></label>
+          <label class="tg"><input type="checkbox" id="rpCleanA" checked><span></span><div><b>Limpiar la voz</b><small>Quita zumbido y ruido de fondo, compresión suave</small></div></label>
+          <label class="tg"><input type="checkbox" id="rpLoud" checked><span></span><div><b>Volumen estándar</b><small>−14 LUFS, pico −1 dB (YouTube, TikTok, Instagram)</small></div></label>
+          <label class="tg"><input type="checkbox" id="rpDen" checked><span></span><div><b>Reducir ruido de imagen</b><small>Útil con webcams y poca luz</small></div></label>
+        </div>
+        <h4>3 · Dónde guardarlo</h4>
+        <div class="row wrap"><span class="small" id="rpOut"></span><button class="btn" id="rpOutPick">Cambiar carpeta…</button></div>
+        <div class="row"><button class="btn primary" id="rpGo" disabled>Renderizar</button><span class="small muted" id="rpSel">Ningún vídeo elegido</span></div>
+      </div>
+      <div class="lv-side">
+        <div class="card">
+          <h4>Renders</h4>
+          <div id="rpJobs" class="rp-jobs"><p class="muted small">Todavía no hay renders en esta sesión.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="v-espacio" class="view">
+    <header class="top">
+      <div><h1>Espacio</h1><p class="muted">Cuánto ocupan tus vídeos y limpieza a mano o automática. Nada se borra sin tu confirmación o sin una regla que tú actives.</p></div>
+      <span class="live off" id="spDisk">—</span>
+    </header>
+    <div class="lv-grid">
+      <div class="card">
+        <h4>Uso por tipo</h4>
+        <div id="spCats" class="sp-cats"></div>
+        <h4>Borrar ahora</h4>
+        <div class="lv-set">
+          <label>Qué<select id="spWhen"><option value="0">Todo lo marcado</option><option value="7">Más antiguo de 7 días</option><option value="30">Más antiguo de 30 días</option><option value="90">Más antiguo de 90 días</option></select></label>
+          <label class="tg"><input type="checkbox" id="spPerm"><span></span><div><b>Borrar definitivamente</b><small>Libera el espacio ya. Si no, va a la Papelera de Windows (recuperable, pero sigue ocupando hasta vaciarla)</small></div></label>
+        </div>
+        <div class="row"><button class="btn danger" id="spClean">Calcular y borrar…</button><span class="small muted" id="spMsg"></span></div>
+      </div>
+      <div class="lv-side">
+        <div class="card">
+          <h4>Limpieza automática</h4>
+          <p class="small muted">Para no llenar el disco sin darte cuenta. Revisa una vez por hora. Desactivada hasta que la actives.</p>
+          <div class="lv-set">
+            <label class="tg"><input type="checkbox" id="spAuto"><span></span><div><b>Activar limpieza automática</b></div></label>
+            <div id="spAutoCats" class="sp-autocats"></div>
+            <label>Borrar lo que tenga más de (días)<input type="number" id="spDays" min="0" max="3650" step="1"></label>
+            <label>o mantener como máximo (GB, 0 = sin límite)<input type="number" id="spGb" min="0" max="100000" step="5"></label>
+            <label class="tg"><input type="checkbox" id="spAutoPerm"><span></span><div><b>Definitivo</b><small>Si no, a la Papelera</small></div></label>
+          </div>
+          <div class="row"><button class="btn primary" id="spAutoSave">Guardar</button><span class="small muted" id="spAutoInfo"></span></div>
         </div>
       </div>
     </div>
@@ -662,7 +746,7 @@
   <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
 <div id="gxCursor" class="gx-cursor hidden"><i></i></div>
-<script src="/web/jarvis-core.js?v=0.10.0"></script>
-<script src="/web/app.js?v=0.10.0"></script>
+<script src="/web/jarvis-core.js?v=0.11.0"></script>
+<script src="/web/app.js?v=0.11.0"></script>
 </body>
 </html>

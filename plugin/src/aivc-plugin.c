@@ -39,7 +39,7 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.10.0"
+#define PLUGIN_VERSION "0.11.0"
 #define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)
@@ -805,6 +805,23 @@ static void detect_attach(void)
 	}
 }
 
+/* carpeta de grabaciones de OBS y última grabación (se leen en el hilo de la interfaz; el panel las usa para el
+   Render PRO y para el control de espacio) */
+static char g_rec_dir[512], g_last_rec[512];
+static void rec_paths_update(void)
+{
+	char *d = obs_frontend_get_current_record_output_path();
+	if (d) {
+		snprintf(g_rec_dir, sizeof(g_rec_dir), "%s", d);
+		bfree(d);
+	}
+	char *l = obs_frontend_get_last_recording();
+	if (l) {
+		snprintf(g_last_rec, sizeof(g_last_rec), "%s", l);
+		bfree(l);
+	}
+}
+
 /* Enlace con el Panel del Creador (proceso aparte): estado de OBS y petición «Crear clip ahora» */
 static float link_status_t = 10.0f, link_req_t = 0.0f;
 static void link_tick(float seconds)
@@ -836,6 +853,8 @@ static void link_tick(float seconds)
 	obs_data_set_string(d, "plugin_version", PLUGIN_VERSION);
 	obs_data_set_int(d, "time", (long long)time(NULL));
 	obs_data_set_bool(d, "ring_active", g->ring_active);
+	obs_data_set_string(d, "rec_dir", g_rec_dir);
+	obs_data_set_string(d, "last_recording", g_last_rec);
 	obs_data_set_int(d, "buffer_seconds", g->buffer_seconds);
 	obs_data_set_int(d, "width", g->ring_w);
 	obs_data_set_int(d, "height", g->ring_h);
@@ -1275,6 +1294,9 @@ static void save_hotkey(void)
 
 static void frontend_event_cb(enum obs_frontend_event event, void *data)
 {
+	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING || event == OBS_FRONTEND_EVENT_RECORDING_STOPPED ||
+	    event == OBS_FRONTEND_EVENT_PROFILE_CHANGED || event == OBS_FRONTEND_EVENT_RECORDING_STARTED)
+		rec_paths_update();
 	UNUSED_PARAMETER(data);
 	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
 		char *path = obs_module_config_path("settings.json");
@@ -1398,6 +1420,20 @@ void aivc_mic_levels(float *short_db, float *base_db)
 	}
 	*short_db = (float)g->det[0].short_db;
 	*base_db = (float)g->det[0].baseline_db;
+}
+/* Modo vertical: OBS solo cambia el lienzo si ninguna salida usa el vídeo; el búfer de clips se pausa y vuelve. */
+bool aivc_ring_pause(void)
+{
+	if (!g)
+		return false;
+	bool was = g->ring != NULL;
+	ring_stop();
+	return was;
+}
+void aivc_ring_resume(void)
+{
+	if (g)
+		ring_start();
 }
 /* audio del escritorio/juego (detector 1) para el Director en Vivo */
 void aivc_desk_levels(float *short_db, float *base_db)

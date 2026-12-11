@@ -1532,6 +1532,10 @@ function lvFill() {
   $('#lvMinShot').value = c.min_shot_s ?? 5; $('#lvManual').value = c.manual_pause_s ?? 30; $('#lvTalk').value = c.talk_to_cam_s ?? 6;
   $('#lvIdle').value = c.idle_pause_s ?? 45; $('#lvMemeCd').value = c.meme_cooldown_s ?? 45; $('#lvSoundCd').value = c.sound_cooldown_s ?? 20;
   $('#lvCorner').value = c.meme_corner || 'tr'; $('#lvVol').value = c.volume ?? 0.8;
+  $('#fxIntro').checked = c.fx_intro !== false; $('#fxTrans').checked = c.fx_trans !== false;
+  $('#fxIntroText').value = c.fx_intro_text || ''; $('#fxIntroSub').value = c.fx_intro_sub || ''; $('#fxOutro').value = c.fx_outro_text || '';
+  $('#fxStyle').value = c.fx_trans_style || 'auto'; $('#fxMs').value = c.fx_trans_ms ?? 800;
+  $('#fxC1').value = c.fx_color || '#7c5cff'; $('#fxC2').value = c.fx_color2 || '#ff3d7f';
 }
 function lvBoard() {
   const L = LV.lib; if (!L) return;
@@ -1563,19 +1567,19 @@ function lvUpdate(s) {
   $('#lvScene').textContent = s.scene ? '«' + s.scene + '»' : '';
   const g = s.signals || {};
   $('#lvSig').innerHTML = online ? [
-    g.talking ? '🎙 hablas' : '🎙 callado',
+    (g.talking ? '🎙 hablas' : '🎙 callado') + (g.mic_db !== undefined ? ` <span class="muted">(${Math.round(g.mic_db)} dB, ruido ${Math.round(g.mic_floor_db ?? -60)})</span>` : ''),
     `🎮 contenido ${Math.round((g.content || 0) * 100)} %`,
     g.vision ? (g.face ? `🙂 cara${g.smile > 0.5 ? ' · sonríes' : ''}${g.surprise > 0.45 ? ' · sorpresa' : ''}` : '🙂 sin cara') : '📷 sin visión (solo audio)',
   ].join(' · ') : '';
   const m = s.metrics || {};
-  $('#lvState').textContent = online ? `${s.vertical ? 'Vertical 9:16' : 'Horizontal'}${s.manual_left > 0 ? ` · cedido ${Math.ceil(s.manual_left)} s` : ''} · ${m.switches || 0} cambios · ${m.memes || 0} memes · ${m.sounds || 0} sonidos` : '';
+  $('#lvState').textContent = online ? `${s.vertical ? 'Marco vertical 9:16' : 'Horizontal'}${s.aitum ? ' · Aitum Vertical instalado' : ''}${s.manual_left > 0 ? ` · cedido ${Math.ceil(s.manual_left)} s` : ''} · ${m.switches || 0} cambios · ${m.memes || 0} memes · ${m.sounds || 0} sonidos` : '';
   const roles = s.roles || {};
   $('#lvRoles').innerHTML = LV_ROLES.map(([k, n]) => {
     const r = roles[k] || {};
     return `<div class="lv-role ${s.role === k ? 'on' : ''}"><b>${n}</b><span class="small ${r.exists ? 'muted' : 'miss'}" title="${esc(r.scene || '')}">${r.exists ? esc(r.scene) : 'Falta la escena'}</span><button class="btn" data-r="${k}" ${r.exists ? '' : 'disabled'}>Poner</button></div>`;
   }).join('');
   $$('#lvRoles button').forEach((b) => (b.onclick = async () => { try { await lvAction('live_role:' + b.dataset.r); } catch (e) { toast(e.message); } }));
-  $('#lvVert').textContent = s.vertical ? 'Volver a horizontal 16:9' : 'Pasar a vertical 9:16';
+  $('#lvVert').textContent = s.vertical ? 'Volver a horizontal 16:9' : 'Marco vertical 9:16';
   const log = s.log || [], now = s.now || 0;
   $('#lvLog').innerHTML = log.length ? log.map((e) => {
     const ago = Math.max(0, Math.round(now - e.t));
@@ -1601,9 +1605,116 @@ $('#lvPrepare').onclick = async () => {
 };
 $('#lvVert').onclick = async () => {
   const toV = !LV.st.vertical;
-  if (!confirm(toV ? 'OBS pasará a lienzo vertical 1080×1920 y a las escenas verticales. Se guarda tu lienzo horizontal para volver. ¿Seguir?' : 'OBS volverá a tu lienzo horizontal guardado. ¿Seguir?')) return;
-  try { await lvAction(toV ? 'vertical_on' : 'vertical_off'); $('#lvActMsg').textContent = toV ? 'Pasando a vertical…' : 'Volviendo a horizontal…'; } catch (e) { toast(e.message); }
+  if (!confirm(toV ? 'OBS pasará a un marco vertical 1080×1920 con su propia colección de escenas («AIVC Vertical»). Ahí colocas tus elementos como quieras; tus escenas horizontales no se tocan. El búfer de clips se pausa un instante. ¿Seguir?'
+                   : 'OBS volverá a tu lienzo horizontal y a tu colección de escenas de antes. ¿Seguir?')) return;
+  try { await lvAction(toV ? 'vertical_on' : 'vertical_off'); $('#lvActMsg').textContent = toV ? 'Pasando al marco vertical… (resultado en el registro)' : 'Volviendo a horizontal…'; } catch (e) { toast(e.message); }
 };
+$('#lvOverlayAll').onclick = async () => { try { await lvAction('live_overlay_all'); $('#lvActMsg').textContent = 'Capa de efectos añadida (mira el registro)'; } catch (e) { toast(e.message); } };
+$('#lvFinish').onclick = async () => {
+  if (!confirm('Se mostrará el cierre y, a los 3,6 s, OBS detendrá la grabación o la transmisión. ¿Terminar ahora?')) return;
+  try { await lvAction('live_finish'); toast('Cierre en marcha'); } catch (e) { toast(e.message); }
+};
+const fxRead = () => ({
+  fx_intro: $('#fxIntro').checked, fx_trans: $('#fxTrans').checked, fx_intro_text: $('#fxIntroText').value.trim(), fx_intro_sub: $('#fxIntroSub').value.trim(),
+  fx_outro_text: $('#fxOutro').value.trim(), fx_trans_style: $('#fxStyle').value, fx_trans_ms: +$('#fxMs').value, fx_color: $('#fxC1').value, fx_color2: $('#fxC2').value,
+});
+$('#fxSave').onclick = () => lvSaveCfg(fxRead(), 'Efectos guardados');
+$$('[data-fx]').forEach((b) => (b.onclick = async () => {
+  await lvSaveCfg(fxRead());
+  const k = b.dataset.fx, st = k === 'sel' ? ($('#fxStyle').value === 'auto' ? 'barrido' : $('#fxStyle').value) : k;
+  try { await lvAction('live_fx_test:' + st); toast('Mira la vista previa de OBS'); } catch (e) { toast(e.message); }
+}));
 $('#lvOpenLib').onclick = () => api('/api/live/open', { method: 'POST', body: {} }).catch((e) => toast(e.message));
 window.addEventListener('hashchange', () => { if (location.hash === '#produccion') { lvLoad(); if (!LV.timer) lvTick(); } });
 if (location.hash === '#produccion') { lvLoad(); lvTick(); }
+
+
+// ======================================================================
+// Render PRO (bajo demanda) y Espacio (limpieza de vídeos)
+// ======================================================================
+const RP = { sel: '', src: null, timer: null };
+const fmtMB = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.round(b / 1048576) + ' MB';
+const fmtDate = (t) => t ? new Date(t * 1000).toLocaleString('es', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+function rpSelect(p) { RP.sel = p; $('#rpSel').textContent = p ? baseName(p) : 'Ningún vídeo elegido'; $('#rpGo').disabled = !p; $$('#rpList .rp-it').forEach((d) => d.classList.toggle('on', d.dataset.p === p)); }
+async function rpLoad() {
+  try { RP.src = await api('/api/render/sources'); } catch (e) { return; }
+  const S = RP.src;
+  $('#rpRecDir').textContent = S.rec_dir ? 'Grabaciones de OBS: ' + S.rec_dir : 'Abre OBS para ver tus grabaciones aquí';
+  $('#rpOut').textContent = S.outdir;
+  const it = (x, k) => `<div class="rp-it" data-p="${esc(x.path)}"><b>${k}</b><span>${esc(x.name)}</span><small>${fmtMB(x.bytes)} · ${fmtDate(x.mtime)}</small></div>`;
+  const rows = [...(S.recordings || []).map((x) => it(x, '🎬')), ...(S.clips || []).slice(0, 15).map((x) => it(x, '✂'))];
+  $('#rpList').innerHTML = rows.length ? rows.join('') : '<p class="muted small">No hay grabaciones ni clips todavía. Usa «Elegir archivo…».</p>';
+  $$('#rpList .rp-it').forEach((d) => (d.onclick = () => rpSelect(d.dataset.p)));
+  rpSelect(RP.sel);
+}
+function rpJobs() {
+  const js = (status.jobs || []).filter((j) => j.kind === 'render');
+  $('#navRender').textContent = js.filter((j) => !['listo', 'error'].includes(j.status)).length || '';
+  if (!js.length) return;
+  $('#rpJobs').innerHTML = js.map((j) => {
+    const p = (j.detail || '').split(' · ').pop();
+    return `<div class="rp-job ${j.status}"><b>${esc(j.label.replace('Render PRO · ', ''))}</b><div class="bar"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div>
+      <small>${esc(j.status)} · ${esc(j.detail || '')}</small>${j.status === 'listo' ? `<button class="btn" data-rev="${esc(p)}">Mostrar en la carpeta</button>` : ''}</div>`;
+  }).join('');
+  $$('#rpJobs [data-rev]').forEach((b) => (b.onclick = () => api('/api/render/reveal', { method: 'POST', body: { path: b.dataset.rev } }).catch((e) => toast(e.message))));
+}
+async function rpTick() {
+  if (location.hash !== '#render') { RP.timer = null; return; }
+  try { status = await api('/api/status'); rpJobs(); } catch (e) {}
+  RP.timer = setTimeout(rpTick, 1000);
+}
+$('#rpPick').onclick = async () => { const r = await api('/api/render/pick-file', { method: 'POST', body: {} }).catch(() => ({})); if (r.path) rpSelect(r.path); };
+$('#rpOutPick').onclick = async () => { const r = await api('/api/render/pick-folder', { method: 'POST', body: {} }).catch(() => ({})); if (r.path) $('#rpOut').textContent = r.path; };
+$('#rpGo').onclick = async () => {
+  if (!RP.sel) return;
+  const preset = { quality: $('#rpQ').value, codec: $('#rpCodec').value, resolution: $('#rpRes').value, color: $('#rpColor').value, sharpen: +$('#rpSharp').value,
+    fps: +$('#rpFps').value, clean_audio: $('#rpCleanA').checked, loudnorm: $('#rpLoud').checked, video_denoise: $('#rpDen').checked };
+  try { await api('/api/render/start', { method: 'POST', body: { input: RP.sel, outdir: $('#rpOut').textContent, preset } }); toast('Render PRO en marcha: puedes seguir grabando'); } catch (e) { toast(e.message); }
+};
+window.addEventListener('hashchange', () => { if (location.hash === '#render') { rpLoad(); if (!RP.timer) rpTick(); } });
+if (location.hash === '#render') { rpLoad(); rpTick(); }
+
+const SP = { u: null, marked: new Set(['buffer']) };
+async function spLoad() {
+  try { SP.u = await api('/api/space/usage'); } catch (e) { return; }
+  const U = SP.u;
+  $('#spDisk').textContent = U.disk_total ? `Libre ${fmtMB(U.disk_free)} de ${fmtMB(U.disk_total)}` : '—';
+  $('#spDisk').className = 'live ' + (U.disk_total && U.disk_free / U.disk_total < 0.1 ? 'on' : 'off');
+  const max = Math.max(1, ...U.categories.map((c) => c.bytes));
+  $('#spCats').innerHTML = U.categories.map((c) => `<label class="sp-cat"><input type="checkbox" data-c="${c.id}" ${SP.marked.has(c.id) ? 'checked' : ''}>
+    <div><b>${esc(c.label)}</b><small>${c.files} ${c.id === 'clips' ? 'clip(s)' : 'vídeo(s)'} · ${fmtMB(c.bytes)}${c.oldest ? ' · el más antiguo: ' + fmtDate(c.oldest) : ''}</small>
+    <div class="bar"><i style="width:${Math.round(c.bytes / max * 100)}%"></i></div></div><button class="btn ghost" data-open="${c.id}" title="${esc(c.dir)}">Abrir</button></label>`).join('')
+    + (U.rec_dir_known ? '' : '<p class="small muted">Las grabaciones de OBS aparecerán cuando OBS esté abierto.</p>');
+  $$('#spCats [data-c]').forEach((i) => (i.onchange = () => { i.checked ? SP.marked.add(i.dataset.c) : SP.marked.delete(i.dataset.c); }));
+  $$('#spCats [data-open]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); api('/api/space/open', { method: 'POST', body: { id: b.dataset.open } }).catch((x) => toast(x.message)); }));
+  const C = U.cleanup || {};
+  $('#spAuto').checked = !!C.auto; $('#spDays').value = C.older_days ?? 14; $('#spGb').value = C.max_gb ?? 0; $('#spAutoPerm').checked = !!C.permanent;
+  const ac = new Set(C.categories || ['buffer']);
+  $('#spAutoCats').innerHTML = U.categories.map((c) => `<label class="small"><input type="checkbox" data-ac="${c.id}" ${ac.has(c.id) ? 'checked' : ''}> ${esc(c.label)}</label>`).join('');
+  $('#spAutoInfo').textContent = C.last_run ? `Última limpieza: ${fmtDate(C.last_run)} · ${C.last_result}` : '';
+  $('#navSpace').textContent = U.disk_total && U.disk_free / U.disk_total < 0.1 ? '!' : '';
+}
+$('#spClean').onclick = async () => {
+  const cats = [...SP.marked];
+  if (!cats.length) return toast('Marca qué tipo de vídeos quieres borrar');
+  const body = { categories: cats, older_days: +$('#spWhen').value, permanent: $('#spPerm').checked };
+  let sim;
+  try { sim = await api('/api/space/clean', { method: 'POST', body: { ...body, dry_run: true } }); } catch (e) { return toast(e.message); }
+  if (!sim.count) return toast('No hay nada que borrar con esa selección');
+  const names = cats.map((c) => (SP.u.categories.find((x) => x.id === c) || {}).label).join(', ');
+  if (!confirm(`Se ${body.permanent ? 'BORRARÁN DEFINITIVAMENTE' : 'moverán a la Papelera'} ${sim.count} elemento(s), ${fmtMB(sim.freed_bytes)}, de: ${names}.` +
+               `${body.permanent ? '\n\nNo se podrán recuperar.' : ''}\nLos archivos que se están escribiendo ahora se saltan. ¿Seguir?`)) return;
+  try {
+    const r = await api('/api/space/clean', { method: 'POST', body: { ...body, dry_run: false, confirm: true } });
+    $('#spMsg').textContent = `${r.deleted.length} elemento(s), ${fmtMB(r.freed_bytes)} ${r.permanent ? 'borrados' : 'a la Papelera'}${r.failed.length ? ` · ${r.failed.length} omitidos (en uso)` : ''}`;
+    spLoad();
+  } catch (e) { toast(e.message); }
+};
+$('#spAutoSave').onclick = async () => {
+  const body = { auto: $('#spAuto').checked, older_days: +$('#spDays').value, max_gb: +$('#spGb').value, permanent: $('#spAutoPerm').checked,
+    categories: $$('#spAutoCats [data-ac]').filter((i) => i.checked).map((i) => i.dataset.ac) };
+  if (body.auto && body.categories.includes('recordings') && !confirm('La limpieza automática también borrará grabaciones de OBS antiguas. ¿Seguro?')) return;
+  try { await api('/api/space/auto', { method: 'POST', body }); toast(body.auto ? 'Limpieza automática activada' : 'Limpieza automática desactivada'); spLoad(); } catch (e) { toast(e.message); }
+};
+window.addEventListener('hashchange', () => { if (location.hash === '#espacio') spLoad(); });
+if (location.hash === '#espacio') spLoad();

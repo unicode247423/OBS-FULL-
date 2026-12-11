@@ -44,7 +44,7 @@
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
-static const char *ENGINE_VERSION = "0.10.0";
+static const char *ENGINE_VERSION = "0.11.0";
 
 // ---------------------------------------------------------------------------
 // Utilidades de texto y rutas
@@ -2896,6 +2896,7 @@ static int export_profile_main(const fs::path &dir0, const json &prof, const std
 }
 
 #include "react.hpp"
+#include "master.hpp"
 
 static int rerender_main(const fs::path &dir0, bool preview = false, const json &edit_override = json())
 {
@@ -3376,6 +3377,26 @@ static int engine_main(const std::vector<std::string> &args)
 				}
 			}
 			return rerender_main(d, pv, eo);
+		} else if (a == "--master") { /* Render PRO bajo demanda */
+			fs::path in = utf8_path(next());
+			fs::path od, st;
+			json pr = json::object();
+			for (size_t q = 0; q + 1 < args.size(); q++) {
+				if (args[q] == "--out")
+					od = utf8_path(args[q + 1]);
+				else if (args[q] == "--status")
+					st = utf8_path(args[q + 1]);
+				else if (args[q] == "--preset") {
+					try {
+						fs::path pf = utf8_path(args[q + 1]);
+						pr = fs::exists(pf) ? json::parse(read_file(pf)) : json::parse(args[q + 1]);
+					} catch (...) {
+						std::cerr << "--preset: JSON no válido\n";
+						return 2;
+					}
+				}
+			}
+			return master_main(in, od, pr, st);
 		} else if (a == "--export-profile") {
 			fs::path d = utf8_path(next());
 			std::string pj = next(), fmt;

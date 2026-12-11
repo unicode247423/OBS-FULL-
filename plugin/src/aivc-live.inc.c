@@ -57,16 +57,25 @@ static struct {
 	struct {
 		uint32_t id;
 		double t;
-		char kind[8], tag[16], reason[120];
+		char kind[8], tag[16], reason[120], style[16], phase[8];
 	} ev[LIVE_EVS];
 	uint32_t ev_seq;
 	live_signals sig;
 	float mic_db, mic_base, desk_db, desk_base;
+	float mic_floor, desk_floor; /* suelo de ruido propio (no la base del detector de clips, que sigue a la voz) */
+	bool floor_ok, talk_hold;
+	/* efectos de producción (independientes del Director): intro, transiciones propias, cierre */
+	bool fx_intro, fx_trans, was_air;
+	char fx_style[16], fx_scene[128], fx_skip[128];
+	uint64_t fx_skip_until, apply_at_ns, finish_at_ns;
 	uint32_t steps, switches, memes, sounds, zooms;
 	double step_us_max, step_us_sum;
 } LV;
 
 void aivc_desk_levels(float *short_db, float *base_db); /* aivc-plugin.c */
+static bool live_aitum(void);
+static int live_overlay_all_scenes(void);
+static void live_overlay_in(obs_scene_t *scene, bool vertical, float W, float H);
 
 static double live_now(void) { return os_gettime_ns() / 1e9; }
 
@@ -129,6 +138,9 @@ static void live_config_load(obs_data_t *d)
 	obs_data_set_default_bool(l, "memes", true);
 	obs_data_set_default_bool(l, "sounds", true);
 	obs_data_set_default_bool(l, "reactions", true);
+	obs_data_set_default_bool(l, "fx_intro", true);
+	obs_data_set_default_bool(l, "fx_trans", true);
+	obs_data_set_default_string(l, "fx_trans_style", "auto");
 	bool was = LV.enabled;
 	LV.enabled = obs_data_get_bool(l, "enabled");
 	LV.act = strcmp(obs_data_get_string(l, "mode"), "activo") == 0;
@@ -144,6 +156,9 @@ static void live_config_load(obs_data_t *d)
 	LV.cfg.memes = obs_data_get_bool(l, "memes");
 	LV.cfg.sounds = obs_data_get_bool(l, "sounds");
 	LV.cfg.reactions = obs_data_get_bool(l, "reactions");
+	LV.fx_intro = obs_data_get_bool(l, "fx_intro");
+	LV.fx_trans = obs_data_get_bool(l, "fx_trans");
+	snprintf(LV.fx_style, sizeof(LV.fx_style), "%s", obs_data_get_string(l, "fx_trans_style"));
 	obs_data_t *ro = obs_data_get_obj(l, "roles"), *vo = obs_data_get_obj(l, "vroles");
 	for (int i = 0; i < LR_COUNT; i++) {
 		const char *a = ro ? obs_data_get_string(ro, LIVE_ROLE_NAMES[i]) : "";
@@ -230,7 +245,7 @@ static void live_ui_restore(void *p)
 }
 
 /* ---------------------------------------------------------------- publicación para el panel y la capa */
-static void live_emit(const char *kind, const char *tag, const char *reason)
+static void live_emit_fx(const char *kind, const char *tag, const char *reason, const char *style, const char *phase)
 {
 	int i = LV.ev_seq % LIVE_EVS;
 	LV.ev_seq++;
@@ -239,6 +254,8 @@ static void live_emit(const char *kind, const char *tag, const char *reason)
 	snprintf(LV.ev[i].kind, sizeof(LV.ev[i].kind), "%s", kind);
 	snprintf(LV.ev[i].tag, sizeof(LV.ev[i].tag), "%s", tag);
 	snprintf(LV.ev[i].reason, sizeof(LV.ev[i].reason), "%s", reason);
+	snprintf(LV.ev[i].style, sizeof(LV.ev[i].style), "%s", style ? style : "");
+	snprintf(LV.ev[i].phase, sizeof(LV.ev[i].phase), "%s", phase ? phase : "");
 	obs_data_t *d = obs_data_create();
 	obs_data_set_int(d, "seq", LV.ev_seq);
 	obs_data_array_t *a = obs_data_array_create();
@@ -253,6 +270,8 @@ static void live_emit(const char *kind, const char *tag, const char *reason)
 		obs_data_set_string(e, "kind", LV.ev[k].kind);
 		obs_data_set_string(e, "tag", LV.ev[k].tag);
 		obs_data_set_string(e, "reason", LV.ev[k].reason);
+		obs_data_set_string(e, "style", LV.ev[k].style);
+		obs_data_set_string(e, "phase", LV.ev[k].phase);
 		obs_data_array_push_back(a, e);
 		obs_data_release(e);
 	}
@@ -265,12 +284,34 @@ static void live_emit(const char *kind, const char *tag, const char *reason)
 	obs_data_release(d);
 }
 
+static void live_emit(const char *kind, const char *tag, const char *reason) { live_emit_fx(kind, tag, reason, NULL, NULL); }
+
+/* estilo de transición: el del creador, o automático según el plano de destino */
+static const char *live_trans_style(live_role to)
+{
+	if (strcmp(LV.fx_style, "auto") != 0 && *LV.fx_style)
+		return LV.fx_style;
+	switch (to) {
+	case LR_CAMARA:
+		return "zoom";
+	case LR_PAUSA:
+		return "cortina";
+	case LR_CHARLA:
+		return "destello";
+	default:
+		return "barrido";
+	}
+}
+
 static void live_write_state(void)
 {
 	obs_data_t *d = obs_data_create();
 	obs_data_set_bool(d, "enabled", LV.enabled);
 	obs_data_set_string(d, "mode", LV.act ? "activo" : "ensayo");
 	obs_data_set_bool(d, "vertical", LV.vertical);
+	obs_data_set_bool(d, "aitum", live_aitum());
+	obs_data_set_bool(d, "fx_intro", LV.fx_intro);
+	obs_data_set_bool(d, "fx_trans", LV.fx_trans);
 	obs_data_set_bool(d, "live", LV.sig.live);
 	obs_data_set_string(d, "scene", J.scene);
 	obs_data_set_string(d, "role", LV.st.role == LR_NONE ? "" : LIVE_ROLE_NAMES[LV.st.role]);
@@ -294,6 +335,8 @@ static void live_write_state(void)
 	obs_data_set_double(s, "surprise", LV.sig.surprise);
 	obs_data_set_double(s, "mic_db", LV.mic_db);
 	obs_data_set_double(s, "mic_base_db", LV.mic_base);
+	obs_data_set_double(s, "mic_floor_db", LV.mic_floor);
+	obs_data_set_double(s, "desk_floor_db", LV.desk_floor);
 	obs_data_set_double(s, "desk_db", LV.desk_db);
 	obs_data_set_double(s, "desk_base_db", LV.desk_base);
 	obs_data_set_double(s, "talk_s", LV.st.talk_s);
@@ -331,6 +374,17 @@ static void live_write_state(void)
 	obs_data_release(d);
 }
 
+/* «Terminar con despedida»: la capa muestra el cierre y, al acabar, se detiene lo que esté activo */
+static void live_ui_finish(void *p)
+{
+	UNUSED_PARAMETER(p);
+	if (obs_frontend_recording_active())
+		obs_frontend_recording_stop();
+	if (obs_frontend_streaming_active())
+		obs_frontend_streaming_stop();
+	live_log("cierre terminado: grabación/transmisión detenida");
+}
+
 /* ---------------------------------------------------------------- bucle (hilo de vídeo; barato) */
 static void live_tick(uint64_t t)
 {
@@ -358,6 +412,29 @@ static void live_tick(uint64_t t)
 		LV.last_state_ns = t;
 		if (LV.enabled || LV.log_n)
 			live_write_state();
+	}
+	/* ---- efectos de producción: funcionan aunque el Director esté apagado ---- */
+	bool on_air = J.obs_rec || J.obs_stream;
+	if (on_air && !LV.was_air && LV.fx_intro)
+		live_emit_fx("intro", "intro", "empieza la grabación o la transmisión", "intro", "cover");
+	if (on_air && !LV.was_air && LV.fx_intro)
+		live_log("intro de apertura en la grabación o transmisión");
+	LV.was_air = on_air;
+	if (LV.apply_at_ns && t >= LV.apply_at_ns) { /* cambio del Director: la transición ya tapa la pantalla */
+		LV.apply_at_ns = 0;
+		obs_queue_task(OBS_TASK_UI, live_ui_apply, NULL, false);
+	}
+	if (LV.finish_at_ns && t >= LV.finish_at_ns) { /* «Terminar con despedida» */
+		LV.finish_at_ns = 0;
+		obs_queue_task(OBS_TASK_UI, live_ui_finish, NULL, false);
+	}
+	if (strcmp(J.scene, LV.fx_scene) != 0) {
+		bool skip = *LV.fx_skip && strcmp(J.scene, LV.fx_skip) == 0 && t < LV.fx_skip_until;
+		if (*LV.fx_scene && *J.scene && on_air && LV.fx_trans && !skip) /* cambio a mano: la transición revela la escena */
+			live_emit_fx("trans", "transiciones", "cambio de escena", live_trans_style(live_role_of(J.scene)), "reveal");
+		snprintf(LV.fx_scene, sizeof(LV.fx_scene), "%s", J.scene);
+		if (skip)
+			LV.fx_skip[0] = 0;
 	}
 	if (!LV.enabled || t - LV.last_step_ns < 250000000ULL)
 		return;
@@ -393,13 +470,29 @@ static void live_tick(uint64_t t)
 	g.live = J.obs_rec || J.obs_stream;
 	aivc_mic_levels(&LV.mic_db, &LV.mic_base);
 	aivc_desk_levels(&LV.desk_db, &LV.desk_base);
-	g.talking = LV.mic_db > LV.mic_base + 6.0f && LV.mic_db > -48.0f;
-	float rel = (LV.desk_db - LV.desk_base) / 15.0f, ab = (LV.desk_db + 50.0f) / 35.0f;
+	/* suelo de ruido: baja rápido, sube muy despacio (~0,3 dB/s) → la voz siempre queda por encima */
+	if (!LV.floor_ok) {
+		LV.mic_floor = LV.mic_db < -40.0f ? LV.mic_db : -60.0f;
+		LV.desk_floor = LV.desk_db < -40.0f ? LV.desk_db : -60.0f;
+		LV.floor_ok = true;
+	}
+	LV.mic_floor = LV.mic_db < LV.mic_floor ? LV.mic_floor + (LV.mic_db - LV.mic_floor) * 0.35f : LV.mic_floor + 0.08f;
+	LV.desk_floor = LV.desk_db < LV.desk_floor ? LV.desk_floor + (LV.desk_db - LV.desk_floor) * 0.35f : LV.desk_floor + 0.08f;
+	if (LV.mic_floor < -75.0f)
+		LV.mic_floor = -75.0f;
+	if (LV.desk_floor < -75.0f)
+		LV.desk_floor = -75.0f;
+	/* voz: claramente sobre el ruido; con histéresis para no cortar entre palabras */
+	float over = LV.mic_db - LV.mic_floor;
+	LV.talk_hold = LV.talk_hold ? (over > 6.0f && LV.mic_db > -56.0f) : (over > 10.0f && LV.mic_db > -52.0f);
+	g.talking = LV.talk_hold;
+	float rel = (LV.desk_db - LV.desk_floor) / 18.0f, ab = (LV.desk_db + 55.0f) / 35.0f;
 	rel = rel < 0 ? 0 : rel > 1 ? 1 : rel;
 	ab = ab < 0 ? 0 : ab > 1 ? 1 : ab;
-	g.content = 0.5f * rel + 0.5f * ab;
+	g.content = 0.6f * rel + 0.4f * ab;
 	/* pico de emoción propio (independiente de la captura de clips): voz muy por encima de su base ≥ 0,5 s */
-	bool loud = LV.mic_db > LV.mic_base + 14.0f && LV.mic_db > -30.0f;
+	/* grito/risa: muy por encima de tu voz normal (base lenta) y del ruido */
+	bool loud = LV.mic_db > (LV.mic_base > LV.mic_floor + 10.0f ? LV.mic_base : LV.mic_floor + 10.0f) + 12.0f && LV.mic_db > -30.0f;
 	LV.loud_ticks = loud ? LV.loud_ticks + 1 : 0;
 	if (LV.loud_ticks >= 2 && now - LV.last_peak > 8.0) {
 		g.peak = true;
@@ -424,7 +517,9 @@ static void live_tick(uint64_t t)
 	live_step(&LV.cfg, &LV.st, &g, now, dt, &d);
 	LV.steps++;
 	const char *pre = LV.act ? "" : "(ensayo) ";
-	if (d.sound && strcmp(d.emotion, "saludo") == 0) {
+	if (d.sound && strcmp(d.emotion, "saludo") == 0 && LV.fx_intro) {
+		/* la intro de apertura ya lleva su sonido */
+	} else if (d.sound && strcmp(d.emotion, "saludo") == 0) {
 		LV.sounds++;
 		live_log("%ssonido de saludo: %s", pre, d.reason);
 		if (LV.act)
@@ -481,7 +576,17 @@ static void live_tick(uint64_t t)
 			pthread_mutex_unlock(&LV.mx);
 			snprintf(LV.expect_scene, sizeof(LV.expect_scene), "%s", sc);
 			LV.expect_until_ns = t + 5000000000ULL;
-			obs_queue_task(OBS_TASK_UI, live_ui_apply, NULL, false);
+			if (LV.fx_trans && LV.sig.live) {
+				/* transición propia: la capa tapa la pantalla y el corte ocurre debajo, en su punto máximo */
+				pthread_mutex_lock(&LV.mx);
+				LV.pend_tr = LT_CUT;
+				pthread_mutex_unlock(&LV.mx);
+				live_emit_fx("trans", "transiciones", d.reason, live_trans_style(d.switch_to), "cover");
+				snprintf(LV.fx_skip, sizeof(LV.fx_skip), "%s", sc);
+				LV.fx_skip_until = t + 3000000000ULL;
+				LV.apply_at_ns = t + 450000000ULL;
+			} else
+				obs_queue_task(OBS_TASK_UI, live_ui_apply, NULL, false);
 		}
 	}
 	double us = (os_gettime_ns() - t0) / 1000.0;
@@ -615,8 +720,11 @@ static bool live_prepare(bool vertical, char *why, size_t wsz)
 			obs_scene_release(ns);
 		}
 		obs_scene_t *scene = obs_scene_from_source(sc);
-		if (fresh) {
+		if (fresh)
 			created++;
+		if (fresh && vertical && r != LR_PAUSA) {
+			/* vertical: escena vacía (solo la capa en vivo); el creador coloca sus elementos */
+		} else if (fresh) {
 			if (r == LR_JUEGO) {
 				if (vertical) {
 					live_add(scene, camn, 0, 0, W, H * 0.40f, true);
@@ -677,6 +785,12 @@ static bool live_prepare(bool vertical, char *why, size_t wsz)
 
 static char *live_backup_path(void) { return obs_module_config_path("live_video_backup.json"); }
 
+#define LIVE_VCOLL "AIVC Vertical"
+bool aivc_ring_pause(void); /* aivc-plugin.c */
+void aivc_ring_resume(void);
+
+static bool live_aitum(void) { return obs_get_module("vertical-canvas") != NULL; }
+
 static void live_vertical_load(void)
 {
 	char *p = live_backup_path();
@@ -687,13 +801,47 @@ static void live_vertical_load(void)
 	struct obs_video_info ovi;
 	if (LV.vertical && obs_get_video_info(&ovi) && (ovi.base_width > ovi.base_height))
 		LV.vertical = false; /* el creador cambió el lienzo en los ajustes de OBS */
+	if (live_aitum())
+		blog(LOG_INFO, "[ai-viral-clips] Producción en vivo: Aitum Vertical detectado (su lienzo vertical sigue disponible aparte)");
 }
 
+static bool live_has_collection(const char *name)
+{
+	char **l = obs_frontend_get_scene_collections();
+	bool ok = false;
+	for (char **i = l; i && *i && !ok; i++)
+		ok = strcmp(*i, name) == 0;
+	bfree(l);
+	return ok;
+}
+
+/* fija el lienzo del perfil y lo aplica; devuelve false si OBS no pudo (alguna salida sigue activa) */
+static bool live_set_canvas(config_t *pc, uint64_t bx, uint64_t by, uint64_t ox, uint64_t oy)
+{
+	config_set_uint(pc, "Video", "BaseCX", bx);
+	config_set_uint(pc, "Video", "BaseCY", by);
+	config_set_uint(pc, "Video", "OutputCX", ox);
+	config_set_uint(pc, "Video", "OutputCY", oy);
+	config_save_safe(pc, "tmp", NULL);
+	obs_frontend_reset_video();
+	struct obs_video_info ovi;
+	return obs_get_video_info(&ovi) && ovi.base_width == bx && ovi.base_height == by;
+}
+
+/*
+ * Modo vertical = un MARCO 9:16 limpio. Usa una colección de escenas propia («AIVC Vertical») para que las escenas
+ * horizontales no se deformen ni aparezcan con bordes negros; ahí el creador coloca sus propios elementos (no se
+ * auto-coloca nada). Al volver se restauran el lienzo y la colección horizontal tal como estaban.
+ */
 static bool live_vertical(bool on, char *why, size_t wsz)
 {
 	if (J.obs_rec || J.obs_stream) {
-		snprintf(why, wsz, "no se cambia el lienzo mientras grabas o transmites");
+		snprintf(why, wsz, "no se cambia el formato mientras grabas o transmites");
 		return false;
+	}
+	if (on == LV.vertical) {
+		snprintf(why, wsz, on ? "ya estás en vertical 9:16" : "ya estás en horizontal");
+		return true;
 	}
 	config_t *pc = obs_frontend_get_profile_config();
 	if (!pc) {
@@ -704,56 +852,79 @@ static bool live_vertical(bool on, char *why, size_t wsz)
 	obs_data_t *b = p ? obs_data_create_from_json_file(p) : NULL;
 	if (!b)
 		b = obs_data_create();
-	if (on) {
-		if (!LV.vertical) { /* guardar el lienzo horizontal */
-			obs_data_set_int(b, "BaseCX", config_get_uint(pc, "Video", "BaseCX"));
-			obs_data_set_int(b, "BaseCY", config_get_uint(pc, "Video", "BaseCY"));
-			obs_data_set_int(b, "OutputCX", config_get_uint(pc, "Video", "OutputCX"));
-			obs_data_set_int(b, "OutputCY", config_get_uint(pc, "Video", "OutputCY"));
-		}
-		config_set_uint(pc, "Video", "BaseCX", 1080);
-		config_set_uint(pc, "Video", "BaseCY", 1920);
-		config_set_uint(pc, "Video", "OutputCX", 1080);
-		config_set_uint(pc, "Video", "OutputCY", 1920);
-	} else {
-		if (!obs_data_get_int(b, "BaseCX")) {
-			snprintf(why, wsz, "no hay un lienzo horizontal guardado");
-			obs_data_release(b);
-			bfree(p);
-			return false;
-		}
-		config_set_uint(pc, "Video", "BaseCX", obs_data_get_int(b, "BaseCX"));
-		config_set_uint(pc, "Video", "BaseCY", obs_data_get_int(b, "BaseCY"));
-		config_set_uint(pc, "Video", "OutputCX", obs_data_get_int(b, "OutputCX"));
-		config_set_uint(pc, "Video", "OutputCY", obs_data_get_int(b, "OutputCY"));
+	if (on) { /* guardar lienzo y colección horizontales */
+		obs_data_set_int(b, "BaseCX", config_get_uint(pc, "Video", "BaseCX"));
+		obs_data_set_int(b, "BaseCY", config_get_uint(pc, "Video", "BaseCY"));
+		obs_data_set_int(b, "OutputCX", config_get_uint(pc, "Video", "OutputCX"));
+		obs_data_set_int(b, "OutputCY", config_get_uint(pc, "Video", "OutputCY"));
+		char *cur = obs_frontend_get_current_scene_collection();
+		if (cur && strcmp(cur, LIVE_VCOLL) != 0)
+			obs_data_set_string(b, "collection", cur);
+		bfree(cur);
+	} else if (!obs_data_get_int(b, "BaseCX")) {
+		snprintf(why, wsz, "no hay un lienzo horizontal guardado");
+		obs_data_release(b);
+		bfree(p);
+		return false;
 	}
-	config_save_safe(pc, "tmp", NULL);
-	obs_frontend_reset_video();
+	bool ring = aivc_ring_pause(); /* sin esto OBS responde «Tried to reset when already active» */
+	bool ok = on ? live_set_canvas(pc, 1080, 1920, 1080, 1920)
+		     : live_set_canvas(pc, obs_data_get_int(b, "BaseCX"), obs_data_get_int(b, "BaseCY"), obs_data_get_int(b, "OutputCX"),
+				       obs_data_get_int(b, "OutputCY"));
+	if (!ok) {
+		if (ring)
+			aivc_ring_resume();
+		snprintf(why, wsz, "OBS no pudo cambiar el lienzo: apaga la cámara virtual o el búfer de repetición de OBS y repite");
+		live_log("%s", why);
+		obs_data_release(b);
+		bfree(p);
+		return false;
+	}
+	if (on) {
+		if (live_has_collection(LIVE_VCOLL))
+			obs_frontend_set_current_scene_collection(LIVE_VCOLL);
+		else
+			obs_frontend_add_scene_collection(LIVE_VCOLL); /* colección nueva y vacía: solo el marco 9:16 */
+		live_overlay_all_scenes(); /* capa transparente de efectos (intro, transiciones, memes); nada más */
+	} else {
+		const char *hc = obs_data_get_string(b, "collection");
+		if (*hc && live_has_collection(hc))
+			obs_frontend_set_current_scene_collection(hc);
+	}
 	LV.vertical = on;
 	obs_data_set_bool(b, "vertical", on);
 	if (p)
 		obs_data_save_json_safe(b, p, "tmp", NULL);
 	obs_data_release(b);
 	bfree(p);
+	if (ring)
+		aivc_ring_resume(); /* el búfer vuelve con la nueva resolución */
 	struct obs_video_info ovi;
 	obs_get_video_info(&ovi);
-	if (on) {
-		char w2[160];
-		live_prepare(true, w2, sizeof(w2));
-	}
-	/* pasar a la escena del plano por defecto del nuevo formato */
-	live_role home = live_default_role(&LV.cfg);
-	obs_source_t *sc = jv_find_scene(on ? LV.vroles[home] : LV.roles[home]);
-	if (sc) {
-		snprintf(LV.expect_scene, sizeof(LV.expect_scene), "%s", obs_source_get_name(sc));
-		LV.expect_until_ns = os_gettime_ns() + 5000000000ULL;
-		obs_frontend_set_current_scene(sc);
-		obs_source_release(sc);
-	}
-	snprintf(why, wsz, "%s: lienzo %ux%u", on ? "modo vertical 9:16" : "de vuelta a horizontal", ovi.base_width, ovi.base_height);
+	snprintf(why, wsz, "%s: lienzo %ux%u%s", on ? "marco vertical 9:16 (colección «" LIVE_VCOLL "»; coloca ahí tus elementos)" : "de vuelta a horizontal",
+		 ovi.base_width, ovi.base_height, on && live_aitum() ? "; también tienes Aitum Vertical" : "");
 	live_log("%s", why);
 	LV.last_roles_ns = 0;
 	return true;
+}
+
+static int live_overlay_all_scenes(void)
+{
+	struct obs_frontend_source_list sl = {0};
+	obs_frontend_get_scenes(&sl);
+	struct obs_video_info ovi;
+	obs_get_video_info(&ovi);
+	bool vert = ovi.base_height > ovi.base_width;
+	int n = 0;
+	for (size_t i = 0; i < sl.sources.num; i++) {
+		obs_scene_t *sc = obs_scene_from_source(sl.sources.array[i]);
+		if (sc) {
+			live_overlay_in(sc, vert, (float)ovi.base_width, (float)ovi.base_height);
+			n++;
+		}
+	}
+	obs_frontend_source_list_free(&sl);
+	return n;
 }
 
 /* acciones de texto (panel, JARVIS, gestos) — se ejecutan en el hilo de la interfaz desde jv_run */
@@ -768,6 +939,32 @@ static bool live_run_action(uint32_t id, const char *a, float lat)
 	if (strcmp(a, "vertical_on") == 0 || strcmp(a, "vertical_off") == 0) {
 		bool ok = live_vertical(a[10] == 'n', why, sizeof(why));
 		jv_log(id, NULL, a, NULL, ok ? JVS_OK : JVS_FAIL, why, lat);
+		return true;
+	}
+	if (strcmp(a, "live_finish") == 0) { /* cierre con despedida y luego se detiene */
+		if (!J.obs_rec && !J.obs_stream) {
+			jv_log(id, NULL, a, NULL, JVS_FAIL, "no estás grabando ni transmitiendo", lat);
+			return true;
+		}
+		live_emit_fx("outro", "despedida", "cierre del vídeo", "outro", "cover");
+		LV.finish_at_ns = os_gettime_ns() + 3600000000ULL;
+		live_log("cierre con despedida: se detiene en 3,6 s");
+		jv_log(id, NULL, a, NULL, JVS_OK, "cierre con despedida en marcha", lat);
+		return true;
+	}
+	if (strncmp(a, "live_fx_test:", 13) == 0) { /* probar un efecto desde el panel */
+		const char *st = a + 13;
+		bool intro = strcmp(st, "intro") == 0, outro = strcmp(st, "outro") == 0;
+		live_emit_fx(intro ? "intro" : outro ? "outro" : "trans", intro ? "intro" : outro ? "despedida" : "transiciones", "prueba desde el panel", st,
+			     "cover");
+		jv_log(id, NULL, a, NULL, JVS_OK, "efecto de prueba enviado a la capa", lat);
+		return true;
+	}
+	if (strcmp(a, "live_overlay_all") == 0) { /* capa de efectos encima de TODAS las escenas de la colección */
+		int n = live_overlay_all_scenes();
+		snprintf(why, sizeof(why), "capa de efectos encima de %d escena(s) (transparente salvo cuando hay un efecto)", n);
+		live_log("%s", why);
+		jv_log(id, NULL, a, NULL, JVS_OK, why, lat);
 		return true;
 	}
 	if (strncmp(a, "live_role:", 10) == 0) { /* el creador pide un plano: se pone y el Director se aparta */

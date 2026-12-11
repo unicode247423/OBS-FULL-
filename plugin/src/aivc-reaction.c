@@ -1315,7 +1315,7 @@ void aivc_reaction_tick(void *param, float seconds)
 		static int n_src = 0;
 		if (++n_src % 2 == 0)
 			write_sources();
-		if (!*R.cam_source && R.gestures_on) { /* gestos activados sin cámara elegida: la primera cámara real */
+		if (!*R.cam_source && (R.gestures_on || LV.enabled)) { /* gestos o Director en Vivo sin cámara elegida: la primera cámara real */
 			char dev[128] = "";
 			obs_enum_sources(find_capture_device, dev);
 			if (*dev) {
@@ -1349,8 +1349,8 @@ void aivc_reaction_tick(void *param, float seconds)
 	pthread_mutex_lock(&R.mx);
 	has_feed = R.feed_cam != NULL;
 	pthread_mutex_unlock(&R.mx);
-	bool active = (R.gestures_on || R.director_on || R.calibration) && has_feed;
-	if ((active || R.gestures_on) && !R.fr) /* el panel necesita el estado aunque falte la cámara */
+	bool active = (R.gestures_on || R.director_on || R.calibration || LV.enabled) && has_feed;
+	if ((active || R.gestures_on || LV.enabled) && !R.fr) /* el panel necesita el estado aunque falte la cámara */
 		shm_init();
 	if (!R.fr && !R.ctl) {
 		return;

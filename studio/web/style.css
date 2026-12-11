@@ -426,3 +426,19 @@ body.dock .ia-grid{grid-template-columns:1fr}
 .lv-set{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
 .lv-set .tg{grid-column:span 2}
 @media (max-width:1100px){.lv-grid{grid-template-columns:1fr}.lv-ctl{grid-template-columns:1fr}.lv-roles{grid-template-columns:repeat(2,1fr)}}
+
+/* Render PRO y Espacio */
+.rp-list { display: grid; gap: 6px; max-height: 300px; overflow: auto; margin: 8px 0 14px; }
+.rp-it { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 10px; background: var(--panel2, rgba(255,255,255,.04)); cursor: pointer; border: 1px solid transparent; }
+.rp-it span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-it small { opacity: .7; }
+.rp-it.on { border-color: var(--acc, #7c5cff); background: rgba(124,92,255,.12); }
+.rp-job { padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.06); display: grid; gap: 6px; }
+.rp-job small { opacity: .75; word-break: break-all; }
+.rp-job.error small { color: var(--bad, #ff5d6c); }
+.rp-job .bar, .sp-cat .bar { height: 6px; border-radius: 6px; background: rgba(255,255,255,.08); overflow: hidden; }
+.rp-job .bar i, .sp-cat .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--acc, #7c5cff), #ff3d7f); }
+.sp-cats { display: grid; gap: 8px; margin: 8px 0 14px; }
+.sp-cat { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; padding: 10px; border-radius: 10px; background: var(--panel2, rgba(255,255,255,.04)); }
+.sp-cat small { display: block; opacity: .75; margin: 2px 0 6px; }
+.sp-autocats { display: grid; gap: 4px; }
