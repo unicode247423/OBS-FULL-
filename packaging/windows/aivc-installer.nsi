@@ -104,8 +104,11 @@ FunctionEnd
 Function RunObs
   ${If} $ObsDir != ""
   ${AndIf} ${FileExists} "$ObsDir\bin\64bit\obs64.exe"
-    ; sin privilegios de administrador: lo abre el Explorador del usuario
-    Exec '"$WINDIR\explorer.exe" "$ObsDir\bin\64bit\obs64.exe"'
+    ; OBS debe arrancar con su carpeta bin\64bit como carpeta de trabajo (si no: «Failed to find locale/en-US.ini»).
+    ; Un acceso directo guarda esa carpeta, y abrirlo con el Explorador lo lanza sin privilegios de administrador.
+    SetOutPath "$ObsDir\bin\64bit"
+    CreateShortcut "$TEMP\AIVC-abrir-OBS.lnk" "$ObsDir\bin\64bit\obs64.exe"
+    Exec '"$WINDIR\explorer.exe" "$TEMP\AIVC-abrir-OBS.lnk"'
   ${EndIf}
 FunctionEnd
 
