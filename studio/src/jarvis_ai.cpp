@@ -237,7 +237,7 @@ json default_config()
 		{"enabled", false},
 		{"provider", "openai"}, // openai | gemini (nivel gratuito de Google)
 		{"gemini_model", "gemini-3.1-flash-live-preview"},
-		{"gemini_research_model", "gemini-2.5-flash"},
+		{"gemini_research_model", "gemini-3.5-flash-lite"},
 		{"model", "gpt-realtime-2.1-mini"},
 		{"transcribe_model", "gpt-transcribe"},
 		{"voice", "marin"},
@@ -385,6 +385,7 @@ struct Core {
 	std::atomic<bool> rt_want{false};
 	std::string rt_status = "desconectado";
 	bool response_active = false, pending_response = false;
+	json pending_extra = json::object(); // instrucciones de la respuesta que espera turno
 	std::string resp_item;
 	uint64_t resp_start_sample = 0;
 	bool resp_audio = false;
@@ -400,8 +401,10 @@ struct Core {
 		std::shared_ptr<WsConn> ws;
 		std::thread th;
 		std::atomic<bool> connected{false}, busy{false}, stop{false};
-		std::string partial, item;
+		std::string partial, item, last_hint;
 		int ch = 1;
+		std::atomic<bool> spoke{false};
+		int retries = 0;
 	};
 	std::map<std::string, std::unique_ptr<AgentSess>> asess;
 	struct Show {
@@ -1198,6 +1201,11 @@ struct Core {
 		if (name == "estudio_preparar")
 			return act("studio_setup");
 		if (name == "show_iniciar") {
+			{
+				std::lock_guard<std::mutex> lk(mx);
+				if (show.active && show.open_table)
+					return {{"ok", true}, {"resultado", "la mesa abierta ya está en marcha: no hace falta iniciar un segmento; da la palabra con show_turno"}};
+			}
 			bool online;
 			{
 				std::lock_guard<std::mutex> lk(mx);
@@ -1506,6 +1514,8 @@ struct Core {
 			active = response_active;
 			if (active) {
 				pending_response = true;
+				if (!extra.empty())
+					pending_extra = extra; // no perder las instrucciones (p. ej. del moderador)
 				return;
 			}
 			response_active = true; // hasta que llegue response.created/done
@@ -1568,7 +1578,7 @@ struct Core {
 		if (t == "session.created" || t == "session.updated") {
 			std::lock_guard<std::mutex> lk(mx);
 			if (t == "session.created") {
-				emit(rt_was_connected ? "connection_restored" : "connected", {{"model", cfg.value("model", "")}});
+				emit(rt_was_connected ? "connection_restored" : "connected", {{"model", gemini() ? cfg.value("gemini_model", "") : cfg.value("model", "")}, {"provider", cfg.value("provider", "openai")}});
 				rt_was_connected = true;
 			}
 			rt_status = "conectado";
@@ -1723,11 +1733,14 @@ struct Core {
 			}).detach();
 		} else if (t == "response.done") {
 			bool again;
+			json again_extra;
 			{
 				std::lock_guard<std::mutex> lk(mx);
 				response_active = false;
 				again = pending_response;
 				pending_response = false;
+				again_extra = pending_extra;
+				pending_extra = json::object();
 				json r = e.value("response", json::object());
 				std::string st = r.value("status", "");
 				if (st == "failed") {
@@ -1743,7 +1756,7 @@ struct Core {
 				}
 			}
 			if (again)
-				request_response();
+				request_response(again_extra);
 		} else if (t == "error") {
 			json er = e.value("error", json::object());
 			std::string code = er.value("code", ""), msg = er.value("message", "");
@@ -1790,7 +1803,7 @@ struct Core {
 	}
 
 	// conexión en tiempo real con el proveedor activo; con Gemini se envuelve en el adaptador de protocolo
-	std::unique_ptr<WsConn> open_ws(const std::string &model, const std::string &k, bool listen, int &st, std::string &err)
+	std::unique_ptr<WsConn> open_ws(const std::string &model, const std::string &k, bool listen, int &st, std::string &err, bool search = false)
 	{
 		bool gem;
 		{
@@ -1805,6 +1818,7 @@ struct Core {
 			GeminiOpts o;
 			o.model = model;
 			o.listen = listen;
+			o.search = search;
 			return gemini_bridge(std::move(raw), o);
 		}
 		std::vector<std::pair<std::string, std::string>> hdr = {{"Authorization", "Bearer " + k}};
@@ -1918,6 +1932,11 @@ struct Core {
 				c << "\n";
 			}
 		}
+		if (show.research.empty() && gemini())
+			c << "No hay investigación previa: quien dé datos debe buscarlos antes en Google y nombrar el medio; sin confirmación, nada de detalles concretos sobre personas reales.\n";
+		else if (show.research.empty())
+			c << "NO HAY INVESTIGACIÓN CONFIRMADA en este programa: nadie puede dar detalles concretos sobre personas reales "
+			     "(peleas, motivos, salidas, acusaciones) ni presentarlos como rumor. Se puede opinar en general y decir que no se ha podido confirmar.\n";
 		c << "Últimas intervenciones:\n";
 		size_t from = show.log.size() > 12 ? show.log.size() - 12 : 0;
 		for (size_t i = from; i < show.log.size(); i++)
@@ -1930,7 +1949,12 @@ struct Core {
 	{
 		return pers.value("base", "") + "\n\nEn este programa NO eres JARVIS: eres " + a.value("nombre", "") + ". " + a.value("instrucciones", "") +
 		       "\nHablas en español dominicano natural, frases cortas para la voz (1–3 frases), sin acotaciones ni nombres delante. "
-		       "No repitas lo ya dicho: aporta algo nuevo o responde a lo último. No inventes datos ni noticias.";
+		       "No repitas lo ya dicho: aporta algo nuevo o responde a lo último. No inventes datos ni noticias. "
+		       "Sobre personas reales, programas o noticias, solo das como hecho lo que aparezca en la investigación del programa; "
+		       "si no hay investigación o no lo dice, di claramente que no lo has podido confirmar y opina sin inventar hechos, rumores ni acusaciones." +
+		       std::string(gemini() ? " Tienes la búsqueda de Google: antes de dar un dato sobre personas reales, programas o noticias, BÚSCALO y nombra el medio. "
+					      "Si no lo encuentras, dilo."
+					    : "");
 	}
 	void show_line(const std::string &who_id, const std::string &text)
 	{
@@ -1959,7 +1983,7 @@ struct Core {
 		}
 		int st = 0;
 		std::string err, msg;
-		auto c = open_ws(model, key_copy, false, st, err);
+		auto c = open_ws(model, key_copy, false, st, err, true);
 		key_copy.assign(key_copy.size(), '\0');
 		if (!c) {
 			std::lock_guard<std::mutex> lk(mx);
@@ -1990,6 +2014,7 @@ struct Core {
 			std::string t = e.value("type", "");
 			if (t == "response.output_audio.delta") {
 				std::string pcm = b64_decode(e.value("delta", ""));
+				as->spoke = true;
 				if (as->item.empty()) {
 					as->item = e.value("item_id", "");
 					std::lock_guard<std::mutex> lk(mx);
@@ -2017,6 +2042,19 @@ struct Core {
 			} else if (t == "response.done") {
 				as->busy = false;
 				as->item.clear();
+				bool retry = !as->spoke && as->retries == 0 && e.value("response", json::object()).value("status", "") == "completed";
+				as->retries = as->spoke ? 0 : as->retries + 1;
+				if (retry) { // respuesta vacía (pasa a veces con Gemini): un reintento con la misma indicación
+					std::string h = as->last_hint;
+					{
+						std::lock_guard<std::mutex> lk(mx);
+						emit("agent_retry", {{"id", id}});
+						if (show.turns > 0)
+							show.turns--; // el turno vacío no cuenta
+					}
+					std::thread([this, id, h] { agent_turn(id, h + " (contesta ahora en voz alta, 1–2 frases)"); }).detach();
+					continue;
+				}
 				std::lock_guard<std::mutex> lk(mx);
 				account(e.value("response", json::object()).value("usage", json::object()));
 				if (show.speaking == id) {
@@ -2104,6 +2142,11 @@ struct Core {
 			emit("agent_turn_started", {{"id", id}, {"hint", hint}});
 		}
 		as->busy = true;
+		as->spoke = false;
+		if (hint.find("(contesta ahora en voz alta") == std::string::npos) {
+			as->last_hint = hint;
+			as->retries = 0;
+		}
 		bool ok = as->ws->send_text(json{{"type", "response.create"},
 						 {"response",
 						  {{"conversation", "none"},
@@ -2289,8 +2332,9 @@ struct Core {
 					show.paused = false;
 			}
 		}
-		if (in_show && target.empty() && !resume)
-			request_response(); // JARVIS atiende al creador; reanuda el programa con show_turno
+		if (in_show && target.empty() && !resume) // JARVIS modera: investiga si hace falta y reparte la palabra
+			jarvis_turn("el creador acaba de decir: «" + txt + "». Si pregunta por algo actual (personas, programas, noticias), llama primero investigar. "
+				    "Luego responde en una frase y da la palabra con show_turno (Yari con los datos, Wilo con su opinión). Si solo saluda o comenta algo breve, contéstale tú.");
 		return in_show;
 	}
 
@@ -2309,7 +2353,7 @@ struct Core {
 			std::lock_guard<std::mutex> lk(mx);
 			gem = gemini();
 			if (gem)
-				model = cfg.value("gemini_research_model", "gemini-2.5-flash");
+				model = cfg.value("gemini_research_model", "gemini-3.5-flash-lite");
 		}
 		if (k.empty())
 			return {{"ok", false}, {"resultado", "investigar en Internet necesita la clave de la IA"}};
@@ -2376,7 +2420,7 @@ struct Core {
 		return out;
 	}
 	// investigación con Gemini: generateContent con la búsqueda de Google (gratis dentro del límite diario)
-	json research_gemini(const std::string &q, std::string k, const std::string &model)
+	json research_gemini(const std::string &q, std::string k, const std::string &model, bool retry = true)
 	{
 		std::string prompt = "Investiga en Internet, con fuentes actuales, para un programa de conversación dominicano: " + q +
 				     "\nResponde en español, en 120 palabras como máximo: 1) qué está confirmado y por quién (nombra el medio), "
@@ -2396,6 +2440,39 @@ struct Core {
 			st = r.status;
 			body = r.body;
 			err = r.error;
+		}
+		if (st == 404 && retry) { // modelo retirado: Google indica cuál usar («use models/X»)
+			std::string m;
+			try {
+				m = json::parse(body)["error"].value("message", "");
+			} catch (...) {
+			}
+			size_t p = m.find("use models/");
+			if (p != std::string::npos) {
+				std::string nm = m.substr(p + 11);
+				nm = nm.substr(0, nm.find_first_of(" ,;"));
+				while (!nm.empty() && (nm.back() == '.' || nm.back() == ')'))
+					nm.pop_back();
+				if (!nm.empty() && nm != model) {
+					{
+						std::lock_guard<std::mutex> lk(mx);
+						cfg["gemini_research_model"] = nm;
+						save_cfg();
+						log("investigación: el modelo " + model + " ya no está disponible; se usa " + nm);
+					}
+					return research_gemini(q, k, nm, false);
+				}
+			}
+		}
+		std::string live_err;
+		if (st != 200 && st != 0) { // sin búsqueda en el nivel gratuito para ese modelo (429/403…): por Gemini Live
+			json lv = live_search(q, k, t0);
+			if (lv.value("ok", false)) {
+				k.assign(k.size(), '\0');
+				return finish_research(lv);
+			}
+			log("investigación por Gemini Live: " + lv.value("resultado", ""));
+			live_err = lv.value("resultado", "");
 		}
 		k.assign(k.size(), '\0');
 		json out = {{"ok", false}};
@@ -2427,8 +2504,15 @@ struct Core {
 		} catch (...) {
 			out["resultado"] = st ? "respuesta no válida de la búsqueda" : "sin conexión: " + err;
 		}
+		if (!live_err.empty())
+			out["resultado"] = "no pude buscar desde aquí (límite del nivel gratuito). Yari y Wilo SÍ tienen la búsqueda de Google: "
+					   "dale la palabra a Yari con show_turno y pídele que lo busque y cuente lo confirmado con el medio.";
+		return finish_research(out);
+	}
+	json finish_research(const json &out)
+	{
 		std::lock_guard<std::mutex> lk(mx);
-		emit("analysis_completed", {{"kind", "web_search"}, {"ok", out.value("ok", false)}, {"fuentes", out.value("fuentes", json::array()).size()}});
+		emit("analysis_completed", {{"kind", "web_search"}, {"ok", out.value("ok", false)}, {"fuentes", out.value("fuentes", json::array()).size()}, {"via", out.value("via", "")}});
 		metric_inc("web_searches");
 		if (out.value("ok", false)) {
 			show.research.push_back(out);
@@ -2437,6 +2521,78 @@ struct Core {
 			say_line("tool_result", json{{"ok", true}, {"resultado", "Investigación: " + out.value("resumen", "")}, {"fuentes", out["fuentes"]}}.dump(), {{"tool", "investigar"}});
 		}
 		return out;
+	}
+	// búsqueda de Google a través de una sesión corta de Gemini Live (la búsqueda está incluida en su nivel gratuito)
+	json live_search(const std::string &q, const std::string &k, double t0)
+	{
+		std::string model;
+		{
+			std::lock_guard<std::mutex> lk(mx);
+			model = cfg.value("gemini_model", "gemini-3.1-flash-live-preview");
+		}
+		int st = 0;
+		std::string err;
+		std::vector<std::pair<std::string, std::string>> hdr = {{"x-goog-api-key", k}};
+		auto c = host.ws ? host.ws(GEMINI_HOST, GEMINI_WS_PATH, hdr, st, err) : ws_connect(GEMINI_HOST, GEMINI_WS_PATH, hdr, st, err);
+		if (!c)
+			return {{"ok", false}, {"resultado", "no se pudo abrir la búsqueda: " + err}};
+		std::shared_ptr<WsConn> ws(c.release());
+		std::atomic<bool> fin{false};
+		std::thread guard([ws, &fin] { // tope de tiempo: 45 s
+			for (int i = 0; i < 450 && !fin; i++)
+				std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			if (!fin)
+				ws->close();
+		});
+		std::string sys = "Eres un investigador para un programa de conversación dominicano. Busca SIEMPRE en Google antes de responder. "
+				  "Responde en español, en 100 palabras como máximo: qué está confirmado y por qué medio, qué es rumor, y qué dicen los protagonistas. "
+				  "Si no encuentras información fiable, dilo. No inventes nada.";
+		json setup = {{"setup",
+			       {{"model", "models/" + model},
+				{"generationConfig", {{"responseModalities", json::array({"AUDIO"})}}},
+				{"systemInstruction", {{"parts", json::array({json{{"text", sys}}})}}},
+				{"tools", json::array({json{{"googleSearch", json::object()}}})},
+				{"outputAudioTranscription", json::object()}}}};
+		std::string text, msg;
+		json fuentes = json::array();
+		std::set<std::string> seen;
+		bool ok_setup = false, done = false;
+		ws->send_text(setup.dump());
+		while (!done && ws->recv(msg, err)) {
+			json m;
+			try {
+				m = json::parse(msg);
+			} catch (...) {
+				continue;
+			}
+			if (m.contains("setupComplete") && !ok_setup) {
+				ok_setup = true;
+				ws->send_text(json{{"realtimeInput", {{"text", "Investiga: " + q}}}}.dump());
+				continue;
+			}
+			json sc = m.value("serverContent", json::object());
+			if (sc.contains("outputTranscription"))
+				text += sc["outputTranscription"].value("text", "");
+			json gm = sc.value("groundingMetadata", json::object());
+			for (auto &ch : gm.value("groundingChunks", json::array())) {
+				json w = ch.value("web", json::object());
+				std::string u = w.value("uri", "");
+				if (!u.empty() && !seen.count(u)) {
+					seen.insert(u);
+					fuentes.push_back({{"titulo", w.value("title", "")}, {"url", u}});
+				}
+			}
+			if (sc.value("turnComplete", false))
+				done = true;
+		}
+		fin = true;
+		ws->close();
+		guard.join();
+		if (!done)
+			return {{"ok", false}, {"resultado", ok_setup ? "la búsqueda no terminó: " + err : "Gemini rechazó la búsqueda: " + err}};
+		if (text.empty())
+			return {{"ok", false}, {"resultado", "la búsqueda no devolvió texto"}};
+		return {{"ok", true}, {"consulta", q}, {"resumen", text}, {"fuentes", fuentes}, {"via", "gemini_live"}, {"ms", (int)((now_s() - t0) * 1000)}};
 	}
 
 	// mesa abierta: al entrar en la escena del estudio los presentadores se activan y esperan al creador

@@ -10,6 +10,7 @@
 struct GeminiOpts {
 	std::string model = "gemini-3.1-flash-live-preview";
 	bool listen = true; // sesión principal (escucha el micrófono); los presentadores solo reciben texto
+	bool search = false; // búsqueda de Google integrada (presentadores, que no tienen otras herramientas)
 };
 
 // envuelve una conexión WebSocket ya abierta con generativelanguage.googleapis.com

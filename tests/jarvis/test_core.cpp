@@ -409,6 +409,8 @@ int main()
 		CHECK(wy->wait_count("response.create", yc + 1, 4000), "le habla a Yari por su nombre: responde Yari");
 		CHECK(wy->last("response.create")["response"]["input"][0]["content"][0].value("text", "").find("El creador te habla directamente") != std::string::npos,
 		      "con la pregunta del creador");
+		wy->push({{"type", "response.output_audio.delta"}, {"item_id", "y2"}, {"delta", b64_encode(pcm.data(), 480)}});
+		std::this_thread::sleep_for(50ms);
 		wy->push({{"type", "response.done"}, {"response", {{"status", "completed"}}}});
 		// JARVIS modera: da la palabra a Wilo con show_turno (sin otra respuesta hablada que se solape)
 		int rc2 = g_ws->count("response.create");

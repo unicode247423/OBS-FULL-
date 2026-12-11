@@ -65,7 +65,8 @@ struct Bridge : WsConn {
 	std::map<std::string, std::string> call_names;
 	std::string pending_ctx, last_user;
 	int raw_pending = 0;
-	int tools_pending = 0; // llamadas autorizadas cuya salida aún no envió el núcleo // mensajes retenidos aún en la cola: lo nuevo espera detrás de ellos
+	int tools_pending = 0;
+	bool flush_after_turn = false, user_item = false; // texto pedido mientras el modelo hablaba: se envía al terminar el turno // llamadas autorizadas cuya salida aún no envió el núcleo // mensajes retenidos aún en la cola: lo nuevo espera detrás de ellos
 
 	Bridge(std::unique_ptr<WsConn> r, const GeminiOpts &op) : raw(std::move(r)), o(op) {}
 
@@ -116,6 +117,8 @@ struct Bridge : WsConn {
 					}
 				if (!decl.empty())
 					setup["tools"] = json::array({json{{"functionDeclarations", decl}}});
+				else if (o.search)
+					setup["tools"] = json::array({json{{"googleSearch", json::object()}}});
 				setup_sent = true;
 				return raw_send({{"setup", setup}});
 			}
@@ -160,8 +163,12 @@ struct Bridge : WsConn {
 				return raw_send({{"toolResponse", {{"functionResponses", json::array({json{{"id", id}, {"name", call_names[id]}, {"response", out}}})}}}});
 			}
 			for (auto &c : it.value("content", json::array()))
-				if (c.contains("text"))
-					pending_ctx += c.value("text", "") + "\n";
+				if (c.contains("text")) {
+					std::string tx = c.value("text", "");
+					pending_ctx += tx + "\n";
+					if (tx.rfind("[EVENTO]", 0) != 0)
+						user_item = true; // mensaje escrito por el creador: merece su propio turno
+				}
 			return true;
 		}
 		if (t == "response.create") {
@@ -184,7 +191,13 @@ struct Bridge : WsConn {
 					created = done = false;
 					out_text.clear();
 				}
-				return true; // el texto pendiente se queda para el próximo turno
+				if (!user_item && !r.contains("input") && ins.empty())
+					; // solo contexto: viaja con el próximo turno
+				else if (text.find_first_not_of(" \n") != std::string::npos) {
+					pending_ctx = text;
+					flush_after_turn = true;
+				}
+				return true;
 			}
 			if (awaiting_tool) { // tras la salida de una herramienta Gemini continúa solo
 				next_allowed = true;
@@ -199,6 +212,7 @@ struct Bridge : WsConn {
 				last_user.clear();
 			}
 			pending_ctx.clear();
+			user_item = false;
 			return raw_send({{"realtimeInput", {{"text", text}}}});
 		}
 		if (t == "response.cancel") {
@@ -399,6 +413,15 @@ struct Bridge : WsConn {
 			allowed = false;
 			if (!awaiting_tool)
 				requested = false;
+			if (flush_after_turn && !awaiting_tool) {
+				flush_after_turn = false;
+				user_item = false;
+				std::string t = pending_ctx;
+				pending_ctx.clear();
+				next_allowed = true;
+				requested = true;
+				raw_send({{"realtimeInput", {{"text", t}}}});
+			}
 		}
 	}
 

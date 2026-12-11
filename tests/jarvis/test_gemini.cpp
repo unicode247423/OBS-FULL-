@@ -217,6 +217,7 @@ int main()
 	auto *ra = new FakeRaw;
 	GeminiOpts oa;
 	oa.listen = false;
+	oa.search = true;
 	auto ag = gemini_bridge(std::unique_ptr<WsConn>(ra), oa);
 	std::string persona = "Eres Yari, presentadora.";
 	ag->send_text(json{{"type", "session.update"}, {"session", {{"instructions", persona}, {"audio", {{"input", {{"turn_detection", nullptr}}}, {"output", {{"voice", "coral"}}}}}}}}.dump());
@@ -224,6 +225,7 @@ int main()
 	CHECK(sa["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"].value("voiceName", "") == "Aoede" && !sa.contains("inputAudioTranscription") &&
 		      !sa.contains("realtimeInputConfig"),
 	      "voz coral → Aoede; sin micrófono");
+	CHECK(sa["tools"][0].contains("googleSearch"), "el presentador tiene la búsqueda de Google integrada");
 	ag->send_text(json{{"type", "response.create"},
 			   {"response",
 			    {{"conversation", "none"},
@@ -253,6 +255,28 @@ int main()
 	bp->send_text(json{{"type", "input_audio_buffer.commit"}}.dump());
 	CHECK(rp->last_out()["realtimeInput"].contains("activityEnd"), "activityEnd al soltar");
 
+
+	printf("11) Escribe mientras JARVIS habla\n");
+	{
+		auto *rw = new FakeRaw;
+		auto bw = gemini_bridge(std::unique_ptr<WsConn>(rw), o);
+		bw->send_text(su.dump());
+		bw->send_text(json{{"type", "response.create"}, {"response", {{"instructions", SYS + "\nSaluda."}}}}.dump());
+		rw->feed(audio());
+		drain(*bw);
+		size_t n0 = rw->out.size();
+		bw->send_text(json{{"type", "conversation.item.create"}, {"item", {{"type", "message"}, {"role", "user"}, {"content", json::array({json{{"type", "input_text"}, {"text", "Jarvis, investiga X"}}})}}}}.dump());
+		bw->send_text(json{{"type", "response.create"}}.dump());
+		CHECK(rw->out.size() == n0, "no se envía mientras el modelo habla");
+		rw->feed(complete());
+		drain(*bw);
+		std::string t = rw->last_out().value("realtimeInput", json::object()).value("text", "");
+		CHECK(t.find("investiga X") != std::string::npos, "al terminar su turno, el mensaje escrito sale y obtiene respuesta");
+		rw->feed(audio());
+		rw->feed(complete());
+		auto e2 = drain(*bw);
+		CHECK(count(e2, "response.output_audio.delta") == 1, "y esa respuesta se oye");
+	}
 	printf("%s (%d ok, %d fallos)\n", fails ? "HAY FALLOS" : "Todo correcto", oks, fails);
 	return fails ? 1 : 0;
 }
