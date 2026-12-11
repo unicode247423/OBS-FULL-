@@ -75,13 +75,13 @@ TOOLS=... MODELS=... ORT=... LICENSES=... bash packaging/windows/build-installer
 
 Texto completo: [LICENSE](LICENSE) (Licencia de Uso No Comercial de AI Viral Clips 1.0). La carpeta `plugin/` es GPL-2.0-or-later porque OBS lo exige ([plugin/LICENSE](plugin/LICENSE)). Componentes de terceros: [NOTICE.md](NOTICE.md).
 
-Para un uso comercial, abre un *issue* o contacta con el autor.
+Para un uso comercial, escribe al autor: **numero2474@gmail.com**.
 
 ## Apoya el proyecto
 
 AI Viral Clips es gratis. Si te ayuda a crear, puedes invitar al creador a un café:
 
-- 💜 **Donar**: <!-- DONACIONES: pon aquí tu enlace (Ko-fi, PayPal, Buy Me a Coffee o GitHub Sponsors) --> *(enlace próximamente)*
+- 💜 **Donar por PayPal** al correo **numero2474@gmail.com** (en PayPal: Enviar → escribe el correo). No hace falta ningún enlace.
 
 ## Contribuir
 

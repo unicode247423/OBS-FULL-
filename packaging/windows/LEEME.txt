@@ -47,4 +47,5 @@ Se conservan tus clips, tu biblioteca y tus ajustes.
 Licencia: AI Viral Clips es gratis para usar, compartir y mejorar; está prohibido
 comercializarlo. Copyright (c) 2026 Nathanael Diaz. Texto completo en LICENCIA.txt.
 El plugin de OBS es GPL-2.0-or-later. Lo que tú grabas y creas es tuyo.
+Donaciones (voluntarias): PayPal al correo numero2474@gmail.com.
 Licencias de terceros: carpeta engine\LICENSES y TERCEROS.txt.
