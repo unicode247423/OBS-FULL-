@@ -39,7 +39,7 @@
 #endif
 
 using json = nlohmann::json;
-static const char *VISION_VERSION = "0.8.0";
+static const char *VISION_VERSION = "0.9.0";
 
 // CPU y memoria del propio proceso, medidos por el sistema operativo (no estimados)
 static void proc_usage(double wall, float &cpu_pct, float &mem_mb)

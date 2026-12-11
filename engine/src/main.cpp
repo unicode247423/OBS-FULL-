@@ -44,7 +44,7 @@
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
-static const char *ENGINE_VERSION = "0.8.0";
+static const char *ENGINE_VERSION = "0.9.0";
 
 // ---------------------------------------------------------------------------
 // Utilidades de texto y rutas
@@ -1200,8 +1200,11 @@ static void write_wav(const fs::path &p, const std::vector<float> &s, int rate)
 	}
 }
 
+#include "sfx.hpp"
+
 static fs::path ensure_sfx(const fs::path &dir)
 {
+	sfx::ensure(dir, [](const fs::path &p, const std::vector<float> &s, int r) { write_wav(p, s, r); });
 	fs::create_directories(dir);
 	const int R = 48000;
 	const double PI = 3.14159265358979;
@@ -1309,6 +1312,7 @@ struct RenderPlan {
 	double total = 0;              // duración final
 	FaceTrack faces;
 	std::vector<double> track_x;   // trayectoria suavizada
+	std::string type, key;         // tipo de momento y clave estable (efectos de sonido)
 };
 
 static std::vector<std::string> transitions_for(const std::string &style)
@@ -1863,47 +1867,72 @@ static bool render_format(const Tools &t, const fs::path &in, const fs::path &di
 		double vol;
 	};
 	std::vector<Ev> evs;
+	// v0.9: biblioteca variada (sfx.hpp); la elección es estable por clip y no repite el mismo sonido seguido
+	sfx::Picker pk(pl.key + fmt);
+	auto exists = [&](const std::string &f) { return !f.empty() && fs::exists(sfx_dir / f); };
+	auto add = [&](double t, const std::string &grp, const char *fallback, double vol) {
+		std::string f = pk.pick(grp);
+		if (!exists(f))
+			f = fallback;
+		evs.push_back({std::max(0.0, t), f, vol});
+	};
 	if (ed.sfx) {
-		if (keep.size() > 1 && td > 0) {
+		if (keep.size() > 1 && td > 0) { // sonido de transición en cada corte
 			double off = 0;
 			for (size_t i = 1; i < keep.size(); i++) {
 				off += keep[i - 1].second - keep[i - 1].first - td;
-				evs.push_back({std::max(0.0, off - 0.15), "whoosh.wav", 0.55});
+				add(off - 0.15, "transition", "whoosh.wav", 0.5);
 			}
 		}
 		if (ed.hook)
-			evs.push_back({0.0, "pop.wav", 0.45});
-		for (double p : pl.punches)
-			evs.push_back({std::max(0.0, p - 0.05), "impact.wav", p == pl.main_peak ? 0.7 : 0.4});
+			add(0.0, "hook", "pop.wav", 0.42);
+		std::string peak_grp = "peak_" + pl.type;
+		for (double p : pl.punches) {
+			bool main = p == pl.main_peak;
+			if (main && sfx::groups().count(peak_grp))
+				add(p - 0.05, peak_grp, "impact.wav", 0.62);
+			else
+				add(p - 0.05, "impact", "impact.wav", main ? 0.62 : 0.36);
+		}
 		if (pl.main_peak > 1.6) // subida de tensión antes del momento fuerte
-			evs.push_back({pl.main_peak - 1.25, "riser.wav", 0.35});
+			add(pl.main_peak - 1.25, "riser", "riser.wav", 0.32);
+		if (pl.total > 8) // cierre: un roce suave al final
+			add(pl.total - 0.55, "transition", "whoosh.wav", 0.25);
 	}
 	if (!sfx_dir.empty()) // sonidos de los efectos dirigidos con gestos
 		for (auto &f : fxo) {
-			if (f.e == "impact_zoom" || f.e == "flash" || f.e == "freeze" || f.e == "glitch")
-				evs.push_back({std::max(0.0, f.a - 0.03), "impact.wav", 0.35 + 0.2 * std::min(1.0, f.I)});
+			if (f.e == "glitch")
+				add(f.a - 0.03, "glitch", "impact.wav", 0.45);
+			else if (f.e == "impact_zoom" || f.e == "flash" || f.e == "freeze")
+				add(f.a - 0.03, "impact", "impact.wav", 0.35 + 0.2 * std::min(1.0, f.I));
 			else if (f.e == "slide_h" || f.e == "slide_v" || f.e == "spin" || f.e == "split" || f.e == "reaction_highlight" ||
 				 f.e == "cam_bigger")
-				evs.push_back({std::max(0.0, f.a - 0.12), "whoosh.wav", 0.45});
+				add(f.a - 0.12, "transition", "whoosh.wav", 0.42);
 		}
 	if (!evs.empty()) {
+		std::string used;
+		for (auto &e : evs)
+			used += (used.empty() ? "" : ", ") + e.file.substr(0, e.file.size() - 4) + "@" + fx3(e.t);
+		logln("Efectos de sonido " + fmt + ": " + used);
 		std::map<std::string, std::vector<size_t>> by_file;
 		for (size_t i = 0; i < evs.size(); i++)
 			by_file[evs[i].file].push_back(i);
 		std::vector<std::string> labels(evs.size());
 		int input_idx = 1 + (int)vid_inputs.size();
+		int file_no = 0;
 		for (auto &kv : by_file) {
 			extra_inputs.push_back(path_utf8(sfx_dir / kv.first));
 			std::string src = std::to_string(input_idx++) + ":a";
+			std::string pre = "sf" + std::to_string(file_no++) + "_"; // etiqueta única por archivo
 			if (kv.second.size() > 1) {
 				fc << "[" << src << "]asplit=" << kv.second.size();
 				for (size_t k = 0; k < kv.second.size(); k++)
-					fc << "[" << kv.first.substr(0, 3) << k << "]";
+					fc << "[" << pre << k << "]";
 				fc << ";";
 			}
 			for (size_t k = 0; k < kv.second.size(); k++) {
 				size_t ei = kv.second[k];
-				std::string in_l = kv.second.size() > 1 ? kv.first.substr(0, 3) + std::to_string(k) : src;
+				std::string in_l = kv.second.size() > 1 ? pre + std::to_string(k) : src;
 				long ms = std::lround(evs[ei].t * 1000);
 				labels[ei] = "fx" + std::to_string(ei);
 				fc << "[" << in_l << "]aresample=48000,aformat=channel_layouts=stereo,adelay=" << ms << "|" << ms
@@ -2265,11 +2294,14 @@ static bool produce_clip(const Tools &t, const Analysis &an, const fs::path &dir
 	if (m.peak < a || m.peak > b)
 		m.peak = (a + b) / 2;
 	RenderPlan pl;
+	pl.type = meta.value("type", "");
+	pl.key = meta.value("id", path_utf8(dir.filename()));
 	pl.keep = ed.trim_silence ? keep_segments(an.e, an.words, a, b) : std::vector<std::pair<double, double>>{{a, b}};
 	double edited = 0;
 	for (auto &k : pl.keep)
 		edited += k.second - k.first;
-	if (edited < std::min(pr.min_len, b - a) * 0.6) {
+	double keep_min = std::min(b - a, std::max(std::min(pr.min_len, b - a) * 0.6, std::max(g_len_min, 15.0) * 0.9));
+	if (edited < keep_min) { // quitar silencios no puede dejar el clip demasiado corto
 		logln("Recorte de silencios descartado (dejaría solo " + std::to_string(edited) + " s)");
 		pl.keep = {{a, b}};
 	}
@@ -3270,6 +3302,7 @@ static int engine_main(const std::vector<std::string> &args)
 	int max_clips = 1;
 	double min_score = 0;
 	double skip_before = 0;
+	double window_s = 0; // captura continua: analizar solo los últimos N s del búfer
 	fs::path exportdir;
 	bool smart_force = false;
 	std::string notify;
@@ -3308,6 +3341,12 @@ static int engine_main(const std::vector<std::string> &args)
 			exportdir = utf8_path(next());
 		else if (a == "--skip-before")
 			skip_before = std::atof(next().c_str());
+		else if (a == "--window")
+			window_s = std::atof(next().c_str());
+		else if (a == "--min-len")
+			g_len_min = std::clamp(std::atof(next().c_str()), 5.0, 180.0);
+		else if (a == "--max-len")
+			g_len_max = std::clamp(std::atof(next().c_str()), 10.0, 600.0);
 		else if (a == "--smart")
 			smart_force = true;
 		else if (a == "--min-score")
@@ -3440,6 +3479,26 @@ static int engine_main(const std::vector<std::string> &args)
 		return 3;
 	}
 	logln("Duración " + fx3(an.duration) + " s, " + std::to_string(an.sw) + "x" + std::to_string(an.sh));
+	fs::path original_input; // búfer completo (captura continua): se borra al final como antes
+	if (window_s > 0 && an.duration > window_s + 5) {
+		// solo la parte nueva + contexto: transcribir y analizar 2–3 min en vez de 5 acelera cada ventana
+		fs::path win = o.outdir / "clips" / (stamp + "_ventana.mp4"); // fuera de la carpeta de trabajo (se renombra por clip)
+		auto t0w = std::chrono::steady_clock::now();
+		int rc = run(t.ffmpeg, {"-y", "-hide_banner", "-loglevel", "error", "-ss", fx3(an.duration - window_s), "-i", path_utf8(o.input), "-map", "0",
+					"-c", "copy", "-avoid_negative_ts", "make_zero", path_utf8(win)},
+			     {}, work / "ffmpeg_window.log");
+		int ww = 0, wh = 0;
+		double wd = rc == 0 && fs::exists(win) ? probe_duration(t, win, work, ww, wh) : 0;
+		if (wd > 1.0) {
+			original_input = o.input;
+			o.input = win;
+			an.input = win;
+			an.duration = wd;
+			logln("Ventana de análisis: últimos " + fx3(wd) + " s del búfer (" +
+			      fx3(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0w).count()) + " s en cortarla)");
+		} else
+			logln("No se pudo cortar la ventana; se analiza el búfer completo");
+	}
 	if (!load_energy(t, an, work)) {
 		logln("Extracción de audio falló");
 		return 4;
@@ -3589,6 +3648,8 @@ static int engine_main(const std::vector<std::string> &args)
 			logln("Captura continua: ningún momento llega al mínimo " + std::to_string((int)min_score) + "; se descarta");
 			g_log.close();
 			std::error_code ec;
+			if (!original_input.empty())
+				fs::remove(original_input, ec);
 			fs::remove_all(work, ec);
 			fs::remove(o.input, ec);
 			std::cout << "descartado\n";
@@ -3671,6 +3732,8 @@ static int engine_main(const std::vector<std::string> &args)
 		std::error_code ec;
 		fs::remove_all(work, ec);
 		fs::remove(o.input, ec);
+		if (!original_input.empty())
+			fs::remove(original_input, ec);
 		std::cout << "descartado\n";
 		return 0;
 	}
@@ -3762,6 +3825,12 @@ static int engine_main(const std::vector<std::string> &args)
 	}
 #endif
 	if (o.trigger == "continuo" && made) { // el original de 2 minutos ya no hace falta
+		std::error_code ec;
+		fs::remove(o.input, ec);
+		if (!original_input.empty())
+			fs::remove(original_input, ec);
+	}
+	if (!original_input.empty()) { // la copia de la ventana nunca se queda
 		std::error_code ec;
 		fs::remove(o.input, ec);
 	}

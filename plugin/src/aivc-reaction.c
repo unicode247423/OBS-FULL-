@@ -382,6 +382,8 @@ static obs_source_t *feed_parent(obs_weak_source_t *w)
 	return res;
 }
 
+static bool ensure_cam_feed(const char *name);
+
 /* nombre de la fuente de cámara: la configurada o la que tiene el filtro de visión */
 static void cam_name(char *out, size_t n)
 {
@@ -1156,6 +1158,14 @@ static void handle_cmds(obs_sceneitem_t *cam)
 					obs_source_filter_remove(src, f);
 				note_action("Visión quitada de %s", c.text);
 			} else {
+				if (!c.a) { /* cámara: una sola, y quitar la visión de cámara de cualquier otra fuente */
+					obs_source_release(f);
+					obs_source_release(src);
+					ensure_cam_feed(c.text);
+					snprintf(R.cam_source, sizeof(R.cam_source), "%s", c.text);
+					note_action("Cámara preparada: %s", c.text);
+					break;
+				}
 				obs_data_t *st = obs_data_create();
 				obs_data_set_string(st, "role", c.a ? "content" : "camera");
 				if (!f) {
@@ -1175,6 +1185,70 @@ static void handle_cmds(obs_sceneitem_t *cam)
 			break;
 		}
 	}
+}
+
+/* Gestos: la visión de cámara va SOLO en la cámara elegida (antes podía quedarse en un vídeo de prueba
+   y los gestos no veían la cámara real) */
+struct feed_fix {
+	const char *keep;
+	int removed;
+};
+static bool strip_other_cam_feeds(void *param, obs_source_t *src)
+{
+	struct feed_fix *ff = param;
+	if (strcmp(obs_source_get_name(src), ff->keep) == 0)
+		return true;
+	obs_source_t *f = obs_source_get_filter_by_name(src, "AI Viral Clips — Visión");
+	if (f) {
+		obs_data_t *fs = obs_source_get_settings(f);
+		if (strcmp(obs_data_get_string(fs, "role"), "content") != 0) {
+			obs_source_filter_remove(src, f);
+			ff->removed++;
+			blog(LOG_INFO, "[ai-viral-clips] Gestos: visión quitada de «%s» (la cámara elegida es «%s»)", obs_source_get_name(src), ff->keep);
+		}
+		obs_data_release(fs);
+		obs_source_release(f);
+	}
+	return true;
+}
+static bool ensure_cam_feed(const char *name)
+{
+	if (!name || !*name)
+		return false;
+	obs_source_t *src = obs_get_source_by_name(name);
+	if (!src)
+		return false;
+	struct feed_fix ff = {name, 0};
+	obs_enum_sources(strip_other_cam_feeds, &ff);
+	obs_source_t *f = obs_source_get_filter_by_name(src, "AI Viral Clips — Visión");
+	obs_data_t *st = obs_data_create();
+	obs_data_set_string(st, "role", "camera");
+	bool created = false;
+	if (!f) {
+		f = obs_source_create_private("aivc_vision_feed", "AI Viral Clips — Visión", st);
+		if (f) {
+			obs_source_filter_add(src, f);
+			created = true;
+		}
+	} else
+		obs_source_update(f, st); /* vuelve a registrarse como cámara */
+	obs_data_release(st);
+	obs_source_release(f);
+	obs_source_release(src);
+	if (created)
+		blog(LOG_INFO, "[ai-viral-clips] Gestos: visión conectada a la cámara «%s»", name);
+	return true;
+}
+
+static bool find_capture_device(void *param, obs_source_t *src)
+{
+	char *out = param;
+	const char *id = obs_source_get_unversioned_id(src);
+	if (!*out && (strcmp(id, "dshow_input") == 0 || strcmp(id, "av_capture_input") == 0 || strcmp(id, "v4l2_input") == 0)) {
+		snprintf(out, 128, "%s", obs_source_get_name(src));
+		return false;
+	}
+	return true;
 }
 
 /* lista de fuentes de vídeo para el panel (cada 3 s; barato) */
@@ -1231,6 +1305,24 @@ void aivc_reaction_tick(void *param, float seconds)
 		static int n_src = 0;
 		if (++n_src % 2 == 0)
 			write_sources();
+		if (!*R.cam_source && R.gestures_on) { /* gestos activados sin cámara elegida: la primera cámara real */
+			char dev[128] = "";
+			obs_enum_sources(find_capture_device, dev);
+			if (*dev) {
+				snprintf(R.cam_source, sizeof(R.cam_source), "%s", dev);
+				blog(LOG_INFO, "[ai-viral-clips] Gestos: sin cámara elegida en el panel; se usa «%s»", dev);
+			}
+		}
+		if (*R.cam_source) { /* la cámara elegida en el panel es la que ven los gestos */
+			bool ok = false;
+			pthread_mutex_lock(&R.mx);
+			obs_source_t *p = feed_parent(R.feed_cam);
+			pthread_mutex_unlock(&R.mx);
+			ok = p && strcmp(obs_source_get_name(p), R.cam_source) == 0;
+			obs_source_release(p);
+			if (!ok)
+				ensure_cam_feed(R.cam_source);
+		}
 		char *p = config_path();
 		struct stat stt;
 		if (p && stat(p, &stt) == 0 && stt.st_mtime != R.cfg_mtime) {

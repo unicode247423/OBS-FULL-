@@ -208,11 +208,39 @@ struct TypeSpec {
 	double min_len, max_len, pre;
 };
 
-static const TypeSpec TYPES[] = {{"risas", "😂 Risas", 12, 60, 7},
-				 {"pelea", "🔥 Pelea / escándalo", 25, 240, 10},
-				 {"consejo", "💡 Consejo / frase", 10, 90, 1},
-				 {"baile", "💃 Baile / música", 10, 60, 3},
-				 {"epico", "⚡ Momento épico", 12, 45, 8}};
+// Duraciones pensadas para vídeos cortos (Shorts/TikTok/Reels): con contexto antes del pico y sin pasar de ~1,5 min.
+// (v0.9: los mínimos de 10–12 s dejaban clips de 6–17 s y «pelea» llegaba a 4 min.)
+static const TypeSpec TYPES[] = {{"risas", "😂 Risas", 20, 60, 12},
+				 {"pelea", "🔥 Pelea / escándalo", 30, 90, 14},
+				 {"consejo", "💡 Consejo / frase", 18, 75, 2},
+				 {"baile", "💃 Baile / música", 18, 60, 5},
+				 {"epico", "⚡ Momento épico", 20, 60, 12}};
+
+// Preferencia del creador (panel): 0 = la de cada tipo
+static double g_len_min = 0, g_len_max = 0;
+
+// Ajusta [a, b] a la duración deseada alrededor del pico: el contexto se añade sobre todo antes (40 %) y después (60 %)
+static void fit_length(double &a, double &b, double peak, double mn, double mx, double duration)
+{
+	if (mx > 0 && mn > mx)
+		mn = mx;
+	if (b - a < mn) {
+		double need = mn - (b - a);
+		double before = std::min(a, need * 0.4);
+		a -= before;
+		b = std::min(duration, b + (need - before));
+		if (b - a < mn) // final del vídeo: lo que falte, antes
+			a = std::max(0.0, b - mn);
+	}
+	if (mx > 0 && b - a > mx) { // centrar en el pico: 35 % antes, 65 % después
+		double na = std::max(a, peak - mx * 0.35);
+		double nb = std::min(b, na + mx);
+		if (nb - na < mx)
+			na = std::max(a, nb - mx);
+		a = na;
+		b = nb;
+	}
+}
 
 struct TypeSignals {
 	std::vector<std::vector<double>> sig; // 0 risas, 1 pelea, 2 consejo (vacío), 3 baile, 4 épico
@@ -332,10 +360,14 @@ static std::vector<SmartMoment> select_smart(const Features &F, const std::vecto
 				k0--;
 			double a = std::max(0.0, std::min(k0 * 0.1, peak - T.pre));
 			double b = std::min(duration, std::max(j * 0.1 + 2.0, a + T.min_len));
-			if (b - a > T.max_len)
-				b = a + T.max_len;
+			double mn = std::max(T.min_len, g_len_min), mx = g_len_max > 0 ? std::min(T.max_len, g_len_max) : T.max_len;
+			if (g_len_min > 0 && g_len_min < T.min_len)
+				mn = g_len_min; // el creador prefiere clips más cortos
+			fit_length(a, b, peak, mn, mx, duration);
 			a = snap_start(a);
 			b = snap_end(b);
+			if (mx > 0 && b - a > mx + 4) // la frase de cierre no puede alargarlo demasiado
+				b = a + mx;
 			double strength = std::clamp(vs[i] / std::max(0.25, p90 * 1.4), 0.0, 1.2);
 			json rs = json::array();
 			rs.push_back({{"factor", T.type}, {"valor", (int)std::lround(strength * 100)}, {"explicacion", std::string(T.label) + " detectado"}});
@@ -356,8 +388,10 @@ static std::vector<SmartMoment> select_smart(const Features &F, const std::vecto
 			b = sents[sj].b;
 			adv += lex_hits(sents[sj].text, LEX_ADVICE);
 		}
-		if (b - a < TYPES[2].min_len)
-			b = std::min(duration, a + TYPES[2].min_len);
+		{
+			double mn = g_len_min > 0 ? g_len_min : TYPES[2].min_len, mx = g_len_max > 0 ? g_len_max : TYPES[2].max_len;
+			fit_length(a, b, a, mn, mx, duration);
+		}
 		double strength = std::clamp(0.35 + adv * 0.18, 0.0, 1.2);
 		json rs = json::array();
 		rs.push_back({{"factor", "consejo"}, {"valor", adv}, {"explicacion", "Frase con consejo o reflexión"}});

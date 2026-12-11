@@ -1,0 +1,19 @@
+Componentes de terceros incluidos en AI Viral Clips
+===================================================
+
+- FFmpeg (compilación «gpl-shared» de BtbN, rama master) — GPL-3.0.
+  Código fuente: https://ffmpeg.org/download.html y https://github.com/BtbN/FFmpeg-Builds
+  Texto: engine\LICENSES\FFmpeg-GPL-3.0.txt
+- whisper.cpp (whisper-cli) y modelo ggml-base — MIT. engine\LICENSES\whisper.cpp-MIT.txt
+- ONNX Runtime con DirectML (Microsoft) — MIT. engine\LICENSES\onnxruntime-MIT.txt y
+  engine\LICENSES\onnxruntime-ThirdPartyNotices.txt
+- Modelos de OpenCV Zoo (palm_detection_mediapipe, handpose_estimation_mediapipe,
+  facial_expression_recognition_mobilefacenet) — Apache-2.0.
+- libfacedetection — BSD-3-Clause. engine\LICENSES\libfacedetection-BSD.txt
+- nlohmann/json — MIT. engine\LICENSES\nlohmann-json-MIT.txt
+- three.js 0.187.0 — MIT. engine\LICENSES\three.js-MIT.txt
+- Fuentes Anton, Archivo Black, Bangers, Bebas Neue, Montserrat, Poppins — SIL OFL 1.1;
+  Luckiest Guy — Apache-2.0. Textos en engine\fonts.
+- El plugin usa la API de OBS Studio (libobs, GPL-2.0 o posterior).
+
+Los efectos de sonido son sintetizados por AI Viral Clips (sin muestras de terceros).

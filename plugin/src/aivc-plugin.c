@@ -39,7 +39,7 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.8.0"
+#define PLUGIN_VERSION "0.9.0"
 #define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)
@@ -84,6 +84,8 @@ struct aivc {
 	} det[2];
 	bool det_mic, det_desktop;
 	bool continuous;
+	int cont_every_s;      /* captura continua: cada cuánto revisa la IA (antes, búfer − 30 s ≈ 4,5 min) */
+	int clip_min_s, clip_max_s; /* duración deseada de los clips */
 	int min_score;
 	bool notify_detect, notify_ready;
 	char moment_trigger[16]; /* «auto» (audio) o «director» (marcado desde el panel) */
@@ -250,6 +252,15 @@ static char *find_engine(void)
 	return NULL;
 }
 
+/* intervalo de la captura continua: el elegido, sin pasar del búfer menos el contexto */
+static int cont_every(void)
+{
+	int every = g->cont_every_s > 0 ? g->cont_every_s : 90;
+	if (every > g->buffer_seconds - 45)
+		every = g->buffer_seconds - 45;
+	return every < 45 ? 45 : every;
+}
+
 static void launch_engine(const char *clip_path, const char *trigger, const char *director)
 {
 	char *engine = find_engine();
@@ -282,8 +293,14 @@ static void launch_engine(const char *clip_path, const char *trigger, const char
 	}
 	if (director && *director)
 		dstr_catf(&cmd, " --director \"%s\"", director);
+	if (g->clip_min_s > 0)
+		dstr_catf(&cmd, " --min-len %d", g->clip_min_s);
+	if (g->clip_max_s > 0)
+		dstr_catf(&cmd, " --max-len %d", g->clip_max_s);
 	if (strcmp(trigger, "continuo") == 0) {
-		dstr_catf(&cmd, " --max-clips 3 --skip-before %d", g->cont_count > 0 ? 30 : 0);
+		/* solo la parte nueva del búfer + 45 s de contexto (lo anterior ya se analizó) */
+		int every = cont_every();
+		dstr_catf(&cmd, " --max-clips 3 --window %d --skip-before %d", every + 45, g->cont_count > 0 ? 45 : 0);
 		g->cont_count++;
 	}
 	if (g->notify_ready) {
@@ -845,7 +862,7 @@ static void tick_cb(void *param, float seconds)
 	uint64_t now = os_gettime_ns();
 	if (g->continuous && g->ring_active && !os_atomic_load_long(&g->trigger_pending)) {
 		/* captura continua: guardar cada (búfer − 10 s) y dejar que la IA elija o descarte */
-		int every = g->buffer_seconds - 30 < 60 ? 60 : g->buffer_seconds - 30;
+		int every = cont_every();
 		if (!g->last_save_ns)
 			g->last_save_ns = now;
 		if (now - g->last_save_ns >= (uint64_t)every * 1000000000ULL) {
@@ -900,6 +917,9 @@ static void read_settings(obs_data_t *s)
 	g->notify_detect = obs_data_get_bool(s, "notify_detect");
 	g->notify_ready = obs_data_get_bool(s, "notify_ready");
 	g->min_score = (int)obs_data_get_int(s, "min_score");
+	g->cont_every_s = (int)obs_data_get_int(s, "cont_every_s");
+	g->clip_min_s = (int)obs_data_get_int(s, "clip_min_s");
+	g->clip_max_s = (int)obs_data_get_int(s, "clip_max_s");
 	strncpy(g->detect_source, obs_data_get_string(s, "detect_source"), sizeof(g->detect_source) - 1);
 	g->sensitivity_db = obs_data_get_double(s, "sensitivity_db");
 	g->cooldown_s = (int)obs_data_get_int(s, "cooldown_s");
@@ -946,6 +966,9 @@ static void control_defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "notify_detect", true);
 	obs_data_set_default_bool(s, "notify_ready", true);
 	obs_data_set_default_int(s, "min_score", 65);
+	obs_data_set_default_int(s, "cont_every_s", 90);
+	obs_data_set_default_int(s, "clip_min_s", 20);
+	obs_data_set_default_int(s, "clip_max_s", 75);
 	obs_data_set_default_int(s, "buffer_seconds", 300);
 	obs_data_set_default_string(s, "clip_dir", dir);
 	obs_data_set_default_bool(s, "auto_detect", true);
@@ -1145,6 +1168,9 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_bool(det, "notify_ready", T("NotifyReady"));
 	obs_properties_add_bool(det, "continuous", T("Continuous"));
 	obs_properties_add_int_slider(det, "min_score", T("MinScore"), 0, 90, 5);
+	obs_properties_add_int_slider(det, "cont_every_s", T("ContEvery"), 45, 270, 15);
+	obs_properties_add_int_slider(det, "clip_min_s", T("ClipMin"), 10, 60, 5);
+	obs_properties_add_int_slider(det, "clip_max_s", T("ClipMax"), 30, 180, 5);
 	obs_properties_add_bool(det, "auto_detect", T("AutoDetect"));
 	obs_properties_add_bool(det, "det_mic", T("DetMic"));
 	obs_properties_add_bool(det, "det_desktop", T("DetDesktop"));

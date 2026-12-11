@@ -1,0 +1,34 @@
+AI Viral Clips 0.9.0 para OBS Studio (Windows 10/11, 64 bits)
+=============================================================
+
+Qué instala
+-----------
+- El plugin de OBS en C:\ProgramData\obs-studio\plugins\ai-viral-clips
+  (formato de OBS 33 o posterior y, para OBS 30–32, también bin\64bit).
+- El motor, el Panel del Creador, la visión (gestos) y JARVIS AI en
+  %LOCALAPPDATA%\AIViralClips\engine (con FFmpeg, whisper.cpp, el modelo de voz
+  «base», los modelos de manos y expresiones, fuentes y efectos de sonido).
+- Nada de esto modifica tus escenas, tus perfiles ni tus grabaciones.
+
+Primeros pasos
+--------------
+1. Abre OBS Studio. En «Herramientas» aparece AI Viral Clips y se abre el
+   Panel del Creador (http://127.0.0.1:17860).
+2. Los clips se guardan en Vídeos\AIViralClips\clips (se puede cambiar en los ajustes).
+3. Gestos con la cámara: en el panel, Hand Control → Cámara y fuentes → elige tu
+   cámara → Preparar, y activa los gestos.
+4. JARVIS AI (opcional): pega en JARVIS AI → Ajustes una clave de Gemini (gratis,
+   aistudio.google.com/apikey) o de OpenAI (de pago). Se guarda cifrada en tu equipo.
+
+OBS portátil
+------------
+OBS en modo portátil no lee C:\ProgramData. Copia la carpeta
+C:\ProgramData\obs-studio\plugins\ai-viral-clips dentro de la carpeta «plugins»
+de tu OBS portátil.
+
+Desinstalar
+-----------
+Configuración de Windows → Aplicaciones → AI Viral Clips → Desinstalar.
+Se conservan tus clips, tu biblioteca y tus ajustes.
+
+Licencias de terceros: carpeta engine\LICENSES y TERCEROS.txt.
