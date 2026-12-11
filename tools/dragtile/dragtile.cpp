@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips — Etapa 0: prototipo de ficha nativa de arrastre y de «Copiar vídeo».
 // Usa el mismo objeto de datos que el Explorador de Windows (IShellFolder::GetUIObjectOf), así el destino
 // recibe el archivo real (CF_HDROP y formatos del shell) como si se arrastrara desde una carpeta.

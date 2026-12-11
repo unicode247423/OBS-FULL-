@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 /* AI Viral Clips — JARVIS AI dentro de OBS: fuente de audio nativa con la voz pública y escucha del micrófono.
  * Se incluye desde aivc-reaction.c después de aivc-jarvis.inc.c.
  *

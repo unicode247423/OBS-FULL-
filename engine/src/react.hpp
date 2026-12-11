@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips — AI Reaction Studio, edición posterior: une la grabación de la cámara con el vídeo original.
 //   1. Sincroniza las dos fuentes por el audio (correlación de envolventes de ataque con FFT).
 //   2. Analiza la cámara con aivc-vision (rostro y expresiones) y el audio de la voz (risas, habla).

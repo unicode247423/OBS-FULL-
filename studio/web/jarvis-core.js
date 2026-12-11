@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips — JARVIS Visual Core: núcleo neural de partículas, átomos, órbitas, conexiones y ondas.
 // Canvas 2D con mezcla aditiva (acelerado por la GPU del navegador). Sin dependencias.
 // El movimiento sale de datos reales del agente: nivel del micrófono, nivel de la voz que suena,

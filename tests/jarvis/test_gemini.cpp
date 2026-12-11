@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // Pruebas del adaptador Gemini Live ↔ eventos de OpenAI Realtime (sin red: servidor de Gemini simulado).
 #include "jarvis_gemini.hpp"
 #include "../../engine/src/json.hpp"

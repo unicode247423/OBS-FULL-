@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips Studio — Panel del Creador (servidor local en 127.0.0.1).
 // Sirve la interfaz web (carpeta web/ junto al ejecutable), la biblioteca de clips, los vídeos,
 // lanza el motor para importar y volver a producir, conecta cuentas (OAuth oficial) y publica.

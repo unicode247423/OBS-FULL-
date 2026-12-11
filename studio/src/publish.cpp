@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips Studio — publicación con APIs oficiales.
 // Referencias (comprobadas el 2026-12-05):
 //   YouTube:  OAuth 2.0 para apps de escritorio (loopback) + videos.insert con subida reanudable.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later OR LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 /* AI Viral Clips — protocolo de memoria compartida entre el plugin de OBS, el motor de visión
  * (aivc-vision) y el Panel del Creador. C puro: lo incluyen el plugin (C) y los ejecutables (C++).
  *

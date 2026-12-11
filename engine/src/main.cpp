@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips — motor de producción (v0.1)
 // Ejecutable independiente de OBS. Recibe un clip del búfer y produce:
 //   - transcripción con marcas de tiempo por palabra (whisper.cpp, local)

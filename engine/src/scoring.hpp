@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips — puntuación v2 (etapa 1)
 //
 // Cada clip recibe 7 factores de 0 a 100, cada uno con su explicación:

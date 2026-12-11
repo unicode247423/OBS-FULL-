@@ -1,0 +1,161 @@
+LICENCIA DE USO NO COMERCIAL DE AI VIRAL CLIPS — versión 1.0
+Identificador: LicenseRef-AIVC-NC-1.0
+
+Copyright © 2026 Nathanael Diaz. Todos los derechos reservados salvo los que
+esta licencia concede expresamente.
+
+AI Viral Clips (el «Software») es obra de Nathanael Diaz (el «Autor»). El Autor
+conserva siempre los derechos de autor del Software original y de su nombre,
+aunque se hagan copias o versiones modificadas.
+
+Esta licencia cubre todo el repositorio EXCEPTO:
+  • la carpeta plugin/, que se distribuye bajo la GNU General Public License
+    versión 2 o posterior (ver plugin/LICENSE), porque se enlaza con libobs de
+    OBS Studio, que exige esa licencia;
+  • la carpeta shared/, que tiene doble licencia: GPL-2.0-or-later cuando se
+    compila dentro del plugin, y esta licencia en todos los demás casos;
+  • los componentes de terceros listados en NOTICE.md, que conservan sus
+    propias licencias.
+
+1. LO QUE PUEDES HACER (GRATIS)
+   Siempre que cumplas esta licencia, el Autor te concede un permiso gratuito,
+   mundial y no exclusivo para:
+   a) usar el Software, en tu equipo o en el de tu organización;
+   b) copiarlo y compartirlo con otras personas, gratis;
+   c) estudiar el código y modificarlo para mejorarlo o adaptarlo;
+   d) distribuir tus versiones modificadas («Versiones Derivadas»), gratis,
+      en las condiciones del punto 3.
+
+2. LO QUE NO PUEDES HACER: USO COMERCIAL
+   Queda prohibido, sin permiso escrito del Autor:
+   a) vender el Software o una Versión Derivada, o cobrar por descargarlo,
+      instalarlo, activarlo o desbloquear funciones;
+   b) sublicenciarlo o incluirlo, total o parcialmente, en un producto,
+      paquete o servicio de pago;
+   c) ofrecerlo como servicio en línea, alojado o «SaaS» a cambio de pago,
+      suscripción o publicidad;
+   d) distribuirlo rodeado de publicidad, acortadores de enlaces de pago,
+      instaladores con ofertas de terceros u otros medios de monetización;
+   e) usar el nombre «AI Viral Clips», el nombre del Autor o sus logotipos
+      para promocionar productos o servicios comerciales.
+
+   ACLARACIÓN IMPORTANTE: los vídeos, clips, grabaciones y transmisiones que
+   TÚ produces con el Software son tuyos. Puedes publicarlos y monetizarlos
+   (YouTube, TikTok, Twitch, patrocinios, etc.) sin restricción. La
+   prohibición se refiere al Software, no a tu contenido.
+
+3. VERSIONES DERIVADAS
+   Puedes publicar versiones mejoradas, siempre que:
+   a) se distribuyan bajo esta misma licencia, sin añadir restricciones ni
+      permisos comerciales;
+   b) conserven este archivo LICENSE, el aviso de copyright, NOTICE.md y los
+      enlaces de donación del Autor;
+   c) indiquen de forma visible que están basadas en «AI Viral Clips, de
+      Nathanael Diaz», con enlace al repositorio original, y señalen qué se ha
+      cambiado;
+   d) no se presenten como la versión oficial ni usen el nombre «AI Viral
+      Clips» como nombre principal sin permiso del Autor (por ejemplo, «MiFork,
+      basado en AI Viral Clips» sí está permitido);
+   e) publiquen su código fuente junto con cada distribución.
+   Todas las Versiones Derivadas quedan sujetas a esta licencia y al Software
+   original: los derechos del Autor sobre el código original no se pierden
+   aunque el código se copie o se modifique.
+
+4. CONTRIBUCIONES AL PROYECTO ORIGINAL
+   Si envías una contribución (pull request, parche, traducción, etc.) al
+   repositorio original, aceptas que el Autor pueda usarla, modificarla y
+   licenciarla bajo esta licencia o bajo cualquier otra, incluidas licencias
+   comerciales. Conservas el reconocimiento de tu autoría. Ver CONTRIBUTING.md.
+
+5. DONACIONES
+   El Software es gratuito. Quien lo desee puede hacer una donación voluntaria
+   al Autor (ver README.md). Una donación no concede derechos comerciales ni
+   ningún otro derecho adicional. Las Versiones Derivadas no pueden pedir pagos
+   por el Software ni sustituir los enlaces de donación del Autor por otros;
+   pueden añadir los suyos junto a los del Autor.
+
+6. LICENCIAS COMERCIALES
+   Para cualquier uso comercial, contacta con el Autor a través del
+   repositorio original para obtener una licencia comercial aparte.
+
+7. TERMINACIÓN
+   Si incumples esta licencia, tus permisos terminan automáticamente. Se
+   restablecen si corriges el incumplimiento en un plazo de 30 días desde que
+   tengas conocimiento de él, salvo que el Autor te comunique lo contrario.
+
+8. SIN GARANTÍA
+   EL SOFTWARE SE ENTREGA «TAL CUAL», SIN GARANTÍA DE NINGÚN TIPO, EXPRESA O
+   IMPLÍCITA, INCLUIDAS LAS DE COMERCIABILIDAD, IDONEIDAD PARA UN FIN
+   PARTICULAR Y NO INFRACCIÓN. EN NINGÚN CASO EL AUTOR SERÁ RESPONSABLE DE
+   DAÑOS, PÉRDIDAS DE DATOS, DE VÍDEOS O DE INGRESOS, NI DE NINGUNA OTRA
+   RECLAMACIÓN DERIVADA DEL USO DEL SOFTWARE.
+
+9. IDIOMA
+   Se incluye una traducción al inglés para facilitar su lectura. Si hay
+   diferencias, prevalece el texto en español.
+
+Nota: esta licencia permite ver, usar y mejorar el código, pero no es una
+licencia «open source» según la definición de la OSI, porque prohíbe el uso
+comercial del Software.
+
+--------------------------------------------------------------------------------
+
+AI VIRAL CLIPS NON-COMMERCIAL LICENSE — version 1.0 (English translation)
+Identifier: LicenseRef-AIVC-NC-1.0
+
+Copyright © 2026 Nathanael Diaz. All rights reserved except those expressly
+granted by this license.
+
+AI Viral Clips (the "Software") is the work of Nathanael Diaz (the "Author").
+The Author always keeps the copyright of the original Software and its name,
+even when copies or modified versions are made.
+
+This license covers the whole repository EXCEPT the plugin/ folder (GNU GPL
+version 2 or later, see plugin/LICENSE, because it links against OBS Studio's
+libobs), the shared/ folder (dual-licensed: GPL-2.0-or-later when compiled
+into the plugin, this license otherwise) and the third-party components listed
+in NOTICE.md, which keep their own licenses.
+
+1. You may, free of charge, worldwide and non-exclusively: use the Software;
+   copy and share it for free; study and modify it to improve or adapt it; and
+   distribute modified versions ("Derivative Versions") for free under the
+   conditions of section 3.
+
+2. Commercial use is prohibited without the Author's written permission:
+   selling the Software or a Derivative Version or charging to download,
+   install, activate or unlock it; sublicensing it or including it in a paid
+   product, bundle or service; offering it as a paid, subscription or
+   ad-supported hosted service; distributing it with ads, paid link shorteners
+   or bundled third-party offers; and using the names "AI Viral Clips", the
+   Author's name or logos to promote commercial products or services.
+   The videos, clips, recordings and streams YOU produce with the Software are
+   yours and you may publish and monetize them without restriction.
+
+3. Derivative Versions must: be distributed under this same license; keep this
+   LICENSE file, the copyright notice, NOTICE.md and the Author's donation
+   links; state visibly that they are based on "AI Viral Clips, by Nathanael
+   Diaz", linking to the original repository and describing the changes; not
+   present themselves as the official version nor use "AI Viral Clips" as
+   their main name without permission; and publish their source code with
+   every distribution. All Derivative Versions remain subject to this license
+   and to the original Software.
+
+4. By submitting a contribution to the original repository you allow the
+   Author to use, modify and license it under this or any other license,
+   including commercial licenses; you keep attribution. See CONTRIBUTING.md.
+
+5. The Software is free. Voluntary donations to the Author are welcome and do
+   not grant any commercial or additional rights. Derivative Versions may not
+   charge for the Software nor replace the Author's donation links.
+
+6. For commercial use, contact the Author through the original repository.
+
+7. Your rights terminate automatically if you breach this license and are
+   reinstated if you cure the breach within 30 days of becoming aware of it,
+   unless the Author notifies you otherwise.
+
+8. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO EVENT
+   SHALL THE AUTHOR BE LIABLE FOR ANY DAMAGES, LOSS OF DATA, VIDEOS OR REVENUE,
+   OR ANY OTHER CLAIM ARISING FROM THE USE OF THE SOFTWARE.
+
+9. If the Spanish and English texts differ, the Spanish text prevails.

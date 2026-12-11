@@ -47,7 +47,7 @@ ${UnStrStr}
 
 !define MUI_WELCOMEPAGE_TEXT "$(TXT_WELCOME)"
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "root/TERCEROS.txt"
+!insertmacro MUI_PAGE_LICENSE "root/LICENCIA.txt"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "$(TXT_RUN_OBS)"
@@ -136,12 +136,14 @@ Section "AI Viral Clips" SecMain
   File /r "root/engine/*.*"
   File "root/LEEME.txt"
   File "root/TERCEROS.txt"
+  File "root/LICENCIA.txt"
 
   ; --- plugin de OBS (ProgramData, para todos los usuarios) ---
   SetShellVarContext all
   ; formato nuevo (OBS 33 o posterior)
   SetOutPath "$APPDATA\obs-studio\plugins\${PLUGIN}"
   File "root/plugin/ai-viral-clips.dll"
+  File "root/plugin/LICENSE"
   ; formato bin\64bit (OBS 30–32; OBS 33 lo omite si ya cargó el de arriba)
   SetOutPath "$APPDATA\obs-studio\plugins\${PLUGIN}\bin\64bit"
   File "root/plugin/ai-viral-clips.dll"

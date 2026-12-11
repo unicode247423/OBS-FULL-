@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips — nombres de archivo a partir del título de la IA y archivos complementarios.
 // Compartido por el motor (aivc-engine) y el Panel del Creador (aivc-studio).
 #pragma once

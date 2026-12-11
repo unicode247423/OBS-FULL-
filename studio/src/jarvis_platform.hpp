@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips — JARVIS AI: capa de plataforma (Windows nativo, sin dependencias externas).
 // En Linux hay sustitutos mínimos para compilar y probar la lógica del Core.
 #pragma once

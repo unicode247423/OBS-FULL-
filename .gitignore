@@ -1,11 +1,23 @@
+# compilación
 /build*/
+/dist/
 /.deps/
 .vs/
 *.user
 *.pdb
 *.ilk
+*.o
+*.obj
 CMakeUserPresets.json
+# python
 __pycache__/
 .venv/
+# registros y datos locales
 *.log
-build/
+docs/environment.md
+# claves y secretos (nunca al repositorio)
+.env
+*.key
+*_key.bin
+jarvis_key*.bin
+accounts.json

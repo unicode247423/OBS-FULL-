@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips Studio — publicación con APIs oficiales (YouTube Data API v3, TikTok Content Posting API,
 // Facebook Pages Reels API, Instagram Content Publishing API). Sin automatización de navegador.
 #pragma once

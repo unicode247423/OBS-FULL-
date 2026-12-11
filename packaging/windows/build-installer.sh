@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips
 # Monta el árbol del instalador y genera AIViralClips-<versión>-Instalador.exe con NSIS (makensis).
 # Necesita: build/win64 (scripts/build-cross.sh), FFmpeg + whisper-cli (TOOLS), modelos (MODELS), ONNX Runtime DirectML (ORT).
 set -euo pipefail
@@ -16,6 +17,9 @@ cp "$REPO"/engine/fonts/* $R/engine/fonts/; cp "$REPO"/build/win64/web/* $R/engi
 g++ -std=c++17 -O2 -I "$REPO/engine/src" "$REPO/packaging/windows/gen-sfx.cpp" -o $W/gen-sfx && $W/gen-sfx $R/engine/sfx
 cp "$REPO"/build/win64/ai-viral-clips.dll $R/plugin/; cp -r "$REPO"/plugin/data/* $R/plugin/data/
 cp "$REPO"/packaging/windows/{LEEME.txt,TERCEROS.txt} $R/
+# página de licencia del instalador: licencia del proyecto + aviso del plugin (GPL) + terceros
+{ cat "$REPO"/LICENSE; printf '\n\n================================================================================\n\n'; head -8 "$REPO"/plugin/LICENSE; printf '(Texto completo de la GPL-2.0: carpeta del plugin, archivo LICENSE.)\n\n================================================================================\n\n'; cat "$REPO"/packaging/windows/TERCEROS.txt; } | sed 's/$/\r/' > $R/LICENCIA.txt
+cp "$REPO"/plugin/LICENSE $R/plugin/LICENSE
 cp "$REPO"/packaging/windows/{aivc-installer.nsi,aivc.ico,wizard.bmp,header.bmp} $W/
 mkdir -p $W/out && (cd $W && makensis -V2 -DVERSION=$VERSION aivc-installer.nsi)
 mkdir -p "$REPO/dist" && cp $W/out/*.exe "$REPO/dist/" && ls -la "$REPO/dist"

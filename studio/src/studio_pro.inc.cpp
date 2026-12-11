@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // Incluido por studio.cpp — Render PRO bajo demanda y Control de espacio (limpieza de vídeos).
 //
 // Render PRO: el creador elige una grabación o un clip, un preajuste y la carpeta de salida. Nunca es automático.

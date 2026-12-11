@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // Biblioteca de efectos de sonido sintetizados (sin muestras de terceros ni descargas).
 // Se generan una vez en <exe>/sfx y se eligen según el momento: transiciones, gancho, impactos,
 // subidas de tensión y un acento propio para cada tipo (risas, pelea, épico, baile, consejo).

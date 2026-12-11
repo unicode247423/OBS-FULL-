@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips — motor de visión (manos, gestos, rostro y expresiones), fuera del proceso de OBS.
 //
 //   aivc-vision --live [--parent PID] [--config reaction_studio.json] [--gpu auto|dml|cpu]

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 :root{--bg:#0e1014;--panel:#13161c;--card:#191d25;--card2:#1f2430;--line:#272d39;--txt:#eceef3;--mut:#8f97a8;
 --acc:#ff7a1a;--acc2:#ffae42;--accbg:rgba(255,122,26,.12);--ok:#3ddc97;--warn:#ffb020;--bad:#ff5d6c}
 *{box-sizing:border-box}

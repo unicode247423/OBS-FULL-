@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 /*
  * AI Viral Clips — plugin de OBS Studio (v0.1)
  * Copyright (C) 2026 AI Viral Clips

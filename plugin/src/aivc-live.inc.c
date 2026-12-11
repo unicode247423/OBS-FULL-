@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 /*
  * Producción en vivo — Director en Vivo (v0.10)
  *

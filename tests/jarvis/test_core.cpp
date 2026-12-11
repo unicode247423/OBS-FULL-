@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // Prueba del JARVIS AI Core sin red ni OBS: un servidor Realtime simulado (protocolo GA de OpenAI)
 // y un plugin simulado que ejecuta las acciones y devuelve el resultado marcado IA#<petición>.
 //   g++ -std=c++17 -O1 -I studio/src tests/jarvis/test_core.cpp studio/src/jarvis_ai.cpp studio/src/jarvis_platform.cpp studio/src/net.cpp -lpthread

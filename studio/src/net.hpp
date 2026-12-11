@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // AI Viral Clips Studio — cliente HTTPS mínimo (WinHTTP en Windows, sin dependencias)
 #pragma once
 #include <cstdint>

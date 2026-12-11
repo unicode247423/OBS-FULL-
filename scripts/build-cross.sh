@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips
 # Compilación cruzada (Linux -> Windows x64) usada para v0.1.0 y v0.2.0.
 # Requisitos: mingw-w64, python3 + pefile, git; cabeceras de OBS 32.0.0; obs.dll y obs-frontend-api.dll de OBS 32.2.2
 # (solo para generar las bibliotecas de importación). El plugin se compila contra libobs 32.0.0.

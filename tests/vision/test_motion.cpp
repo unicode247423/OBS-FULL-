@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
 // Prueba del detector de movimientos discretos (Jarvis Hand Control) con manos sintéticas.
 #include <cstdio>
 #include <cmath>
