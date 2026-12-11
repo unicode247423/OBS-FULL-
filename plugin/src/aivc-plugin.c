@@ -39,7 +39,7 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.9.0"
+#define PLUGIN_VERSION "0.10.0"
 #define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)
@@ -1398,4 +1398,15 @@ void aivc_mic_levels(float *short_db, float *base_db)
 	}
 	*short_db = (float)g->det[0].short_db;
 	*base_db = (float)g->det[0].baseline_db;
+}
+/* audio del escritorio/juego (detector 1) para el Director en Vivo */
+void aivc_desk_levels(float *short_db, float *base_db)
+{
+	if (!g) {
+		*short_db = -90.0f;
+		*base_db = -60.0f;
+		return;
+	}
+	*short_db = (float)g->det[1].short_db;
+	*base_db = (float)g->det[1].baseline_db;
 }

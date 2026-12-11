@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Viral Clips</title>
-<link rel="stylesheet" href="/web/style.css?v=0.8.2">
+<link rel="stylesheet" href="/web/style.css?v=0.10.0">
 </head>
 <body>
 <aside class="rail">
@@ -12,6 +12,7 @@
   <nav>
     <a href="#inicio" data-view="inicio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg></i><span>Inicio</span></a>
     <a href="#clips" data-view="clips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h4l-3 4M10 7l3-4h4l-3 4"/><path d="M10.5 11v5l4-2.5z"/></svg></i><span>Vídeos terminados</span></a>
+    <a href="#produccion" data-view="produccion"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="13" height="14" rx="2"/><path d="m15.5 10 6-3.5v11l-6-3.5"/><circle cx="9" cy="12" r="2.2"/></svg></i><span>Producción en vivo</span><em id="navLv"></em></a>
     <a href="#studio" data-view="studio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12"/><path d="M11 11.5V4a1.5 1.5 0 0 1 3 0v7.5"/><path d="M14 11.5V5.5a1.5 1.5 0 0 1 3 0V13"/><path d="M17 9.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-5-2.7L4.6 14a1.6 1.6 0 0 1 2.6-1.8L8 13.5"/></svg></i><span>Reaction Studio</span></a>
     <a href="#ia" data-view="ia"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6"/><ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(30 12 12)"/><ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(-30 12 12)"/></svg></i><span>JARVIS AI</span><em id="navIa"></em></a>
     <a href="#jarvis" data-view="jarvis"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></i><span>Jarvis Hand Control</span></a>
@@ -71,6 +72,60 @@
   <div class="vmd-toast hidden" id="vmdToast" onclick="location.hash='#studio'"><b>Momento viral detectado</b><span id="vmdToastTxt">Dirige los efectos con tus gestos</span></div>
 
   <!-- AI REACTION STUDIO -->
+  <section id="v-produccion" class="view">
+    <header class="top">
+      <div><h1>Producción en vivo</h1><p class="muted">El Director en Vivo realiza tu grabación o tu directo: cambia escenas y transiciones, lanza memes, sonidos y zooms de reacción, y monta escenas verticales. Independiente de la captura de clips.</p></div>
+      <span class="live off" id="lvPill">● Apagado</span>
+    </header>
+    <div class="lv-grid">
+      <div class="card lv-main">
+        <div class="lv-ctl">
+          <label class="tg"><input type="checkbox" id="lvOn"><span></span><div><b>Director en Vivo</b><small>Solo actúa mientras grabas o transmites</small></div></label>
+          <label>Modo<select id="lvMode"><option value="ensayo">Ensayo (solo registra)</option><option value="activo">Activo (cambia OBS)</option></select></label>
+          <label>Tipo de contenido<select id="lvProfile"><option value="videojuegos">Videojuegos</option><option value="podcast">Podcast</option><option value="noticias">Noticias</option><option value="charla">Charla</option></select></label>
+        </div>
+        <div class="lv-now">
+          <div><small>Plano</small><b id="lvRole">—</b><span class="muted small" id="lvScene"></span></div>
+          <div><small>Señales</small><span id="lvSig" class="small"></span></div>
+          <div><small>Estado</small><span id="lvState" class="small"></span></div>
+        </div>
+        <h4>Planos</h4>
+        <div class="lv-roles" id="lvRoles"></div>
+        <div class="row lv-acts">
+          <button class="btn primary" id="lvPrepare" title="Crea las escenas que falten con tu cámara, tu contenido y la capa en vivo">Preparar escenas</button>
+          <button class="btn" id="lvVert" title="Lienzo 1080×1920 y escenas verticales (sin grabar ni transmitir)">Pasar a vertical 9:16</button>
+          <span class="small muted" id="lvActMsg"></span>
+        </div>
+        <h4>Registro del Director</h4>
+        <div class="lv-log" id="lvLog"></div>
+      </div>
+      <div class="lv-side">
+        <div class="card">
+          <h4>Botonera</h4>
+          <p class="small muted">Memes y sonidos de tu biblioteca. Suenan en la grabación y en el directo (capa en vivo).</p>
+          <div class="lv-board" id="lvBoard"></div>
+          <div class="row"><button class="btn" id="lvOpenLib">Abrir biblioteca</button><span class="small muted" id="lvLibInfo"></span></div>
+        </div>
+        <div class="card">
+          <h4>Ajustes</h4>
+          <div class="lv-set">
+            <label class="tg"><input type="checkbox" id="lvMemes"><span></span><div><b>Memes automáticos</b></div></label>
+            <label class="tg"><input type="checkbox" id="lvSounds"><span></span><div><b>Sonidos automáticos</b></div></label>
+            <label class="tg"><input type="checkbox" id="lvReact"><span></span><div><b>Reacciones</b><small>Zoom y corte a tu cámara en los picos</small></div></label>
+            <label>Plano mínimo (s)<input type="number" id="lvMinShot" min="2" max="60" step="1"></label>
+            <label>Se aparta tras un cambio manual (s)<input type="number" id="lvManual" min="5" max="600" step="5"></label>
+            <label>Hablar para pasar a cámara (s)<input type="number" id="lvTalk" min="2" max="60" step="1"></label>
+            <label>Pausa sin nadie (s)<input type="number" id="lvIdle" min="10" max="900" step="5"></label>
+            <label>Entre memes (s)<input type="number" id="lvMemeCd" min="5" max="600" step="5"></label>
+            <label>Entre sonidos (s)<input type="number" id="lvSoundCd" min="3" max="600" step="1"></label>
+            <label>Esquina de los memes<select id="lvCorner"><option value="tr">Arriba derecha</option><option value="tl">Arriba izquierda</option><option value="br">Abajo derecha</option><option value="bl">Abajo izquierda</option><option value="mid">Centro</option></select></label>
+            <label>Volumen de la capa<input type="range" id="lvVol" min="0" max="1" step="0.05"></label>
+          </div>
+          <button class="btn primary" id="lvSave">Guardar ajustes</button>
+        </div>
+      </div>
+    </div>
+  </section>
   <section id="v-studio" class="view">
     <header class="top">
       <div><h1>AI Reaction Studio</h1><p class="muted">Tu cámara sobre el contenido, controlada con las manos y dirigida por la IA</p></div>
@@ -607,7 +662,7 @@
   <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
 <div id="gxCursor" class="gx-cursor hidden"><i></i></div>
-<script src="/web/jarvis-core.js?v=0.8.2"></script>
-<script src="/web/app.js?v=0.8.2"></script>
+<script src="/web/jarvis-core.js?v=0.10.0"></script>
+<script src="/web/app.js?v=0.10.0"></script>
 </body>
 </html>

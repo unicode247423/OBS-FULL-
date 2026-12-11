@@ -1513,3 +1513,97 @@ async function stTick() {
   } catch (e) { }
 }
 $$('#iaTabs button').forEach((b) => b.addEventListener('click', () => { if (b.dataset.t === 'estudio') { stLoad(); if (!ST.timer) stTick(); } }));
+
+// ======================================================================
+// Producción en vivo: Director en Vivo, botonera de memes/sonidos y modo vertical
+// ======================================================================
+const LV = { cfg: {}, lib: null, timer: null, st: {} };
+const LV_ROLES = [['juego', 'Juego/Contenido'], ['camara', 'Cámara'], ['charla', 'Charla'], ['pausa', 'Pausa']];
+const lvAction = (text) => api('/api/studio/cmd', { method: 'POST', body: { type: 'jarvis_action', text } });
+async function lvSaveCfg(part, msg) {
+  try { const r = await api('/api/live/config', { method: 'POST', body: part }); LV.cfg = r.config; if (msg) toast(msg); } catch (e) { toast(e.message); }
+}
+function lvFill() {
+  const c = LV.cfg;
+  $('#lvOn').checked = !!c.enabled;
+  $('#lvMode').value = c.mode || 'ensayo';
+  $('#lvProfile').value = c.profile || 'videojuegos';
+  $('#lvMemes').checked = c.memes !== false; $('#lvSounds').checked = c.sounds !== false; $('#lvReact').checked = c.reactions !== false;
+  $('#lvMinShot').value = c.min_shot_s ?? 5; $('#lvManual').value = c.manual_pause_s ?? 30; $('#lvTalk').value = c.talk_to_cam_s ?? 6;
+  $('#lvIdle').value = c.idle_pause_s ?? 45; $('#lvMemeCd').value = c.meme_cooldown_s ?? 45; $('#lvSoundCd').value = c.sound_cooldown_s ?? 20;
+  $('#lvCorner').value = c.meme_corner || 'tr'; $('#lvVol').value = c.volume ?? 0.8;
+}
+function lvBoard() {
+  const L = LV.lib; if (!L) return;
+  const tags = [...new Set([...Object.keys(L.memes || {}), ...Object.keys(L.sonidos || {})])].sort();
+  $('#lvBoard').innerHTML = tags.map((t) => {
+    const m = (L.memes[t] || []).length, s = (L.sonidos[t] || []).length;
+    return `<div class="lv-tag"><span>${esc(t)}</span><button class="btn" data-k="meme" data-t="${esc(t)}" ${m ? '' : 'disabled'} title="${m} meme(s)">🖼 ${m}</button><button class="btn" data-k="sound" data-t="${esc(t)}" ${s ? '' : 'disabled'} title="${s} sonido(s)">🔊 ${s}</button></div>`;
+  }).join('');
+  const nm = Object.values(L.memes || {}).reduce((a, x) => a + x.length, 0), ns = Object.values(L.sonidos || {}).reduce((a, x) => a + x.length, 0);
+  $('#lvLibInfo').textContent = `${nm} meme(s) · ${ns} sonido(s) en ${L.root}`;
+  $$('#lvBoard button').forEach((b) => (b.onclick = async () => {
+    try { const it = await api('/api/live/fire', { method: 'POST', body: { kind: b.dataset.k, tag: b.dataset.t } }); toast(it.url ? `${b.dataset.k === 'meme' ? 'Meme' : 'Sonido'}: ${it.file}` : it.note); } catch (e) { toast(e.message); }
+  }));
+}
+async function lvLoad() {
+  try { LV.cfg = await api('/api/live/config'); } catch (e) { LV.cfg = {}; }
+  lvFill();
+  try { LV.lib = await api('/api/live/library'); lvBoard(); } catch (e) {}
+}
+function lvUpdate(s) {
+  LV.st = s;
+  const on = !!s.enabled, online = !!s.online;
+  const pill = $('#lvPill');
+  pill.className = 'live ' + (on && online && s.live ? 'on' : 'off');
+  pill.textContent = !online ? '● OBS sin conexión' : !on ? '● Apagado' : s.live ? (s.mode === 'activo' ? '● Dirigiendo en directo' : '● Ensayo en directo') : (s.mode === 'activo' ? '● Listo: espera a que grabes o transmitas' : '● Ensayo: espera a que grabes o transmitas');
+  $('#navLv').textContent = on && s.live ? '●' : '';
+  const roleName = (LV_ROLES.find((r) => r[0] === s.role) || [0, 'Sin rol'])[1];
+  $('#lvRole').textContent = online ? roleName : '—';
+  $('#lvScene').textContent = s.scene ? '«' + s.scene + '»' : '';
+  const g = s.signals || {};
+  $('#lvSig').innerHTML = online ? [
+    g.talking ? '🎙 hablas' : '🎙 callado',
+    `🎮 contenido ${Math.round((g.content || 0) * 100)} %`,
+    g.vision ? (g.face ? `🙂 cara${g.smile > 0.5 ? ' · sonríes' : ''}${g.surprise > 0.45 ? ' · sorpresa' : ''}` : '🙂 sin cara') : '📷 sin visión (solo audio)',
+  ].join(' · ') : '';
+  const m = s.metrics || {};
+  $('#lvState').textContent = online ? `${s.vertical ? 'Vertical 9:16' : 'Horizontal'}${s.manual_left > 0 ? ` · cedido ${Math.ceil(s.manual_left)} s` : ''} · ${m.switches || 0} cambios · ${m.memes || 0} memes · ${m.sounds || 0} sonidos` : '';
+  const roles = s.roles || {};
+  $('#lvRoles').innerHTML = LV_ROLES.map(([k, n]) => {
+    const r = roles[k] || {};
+    return `<div class="lv-role ${s.role === k ? 'on' : ''}"><b>${n}</b><span class="small ${r.exists ? 'muted' : 'miss'}" title="${esc(r.scene || '')}">${r.exists ? esc(r.scene) : 'Falta la escena'}</span><button class="btn" data-r="${k}" ${r.exists ? '' : 'disabled'}>Poner</button></div>`;
+  }).join('');
+  $$('#lvRoles button').forEach((b) => (b.onclick = async () => { try { await lvAction('live_role:' + b.dataset.r); } catch (e) { toast(e.message); } }));
+  $('#lvVert').textContent = s.vertical ? 'Volver a horizontal 16:9' : 'Pasar a vertical 9:16';
+  const log = s.log || [], now = s.now || 0;
+  $('#lvLog').innerHTML = log.length ? log.map((e) => {
+    const ago = Math.max(0, Math.round(now - e.t));
+    return `<div><time>${ago < 60 ? ago + ' s' : Math.round(ago / 60) + ' min'}</time>${esc(e.text)}</div>`;
+  }).join('') : '<div class="muted">Sin decisiones todavía. Activa el Director y empieza a grabar o transmitir.</div>';
+}
+async function lvTick() {
+  if (location.hash !== '#produccion') { LV.timer = null; return; }
+  try { lvUpdate(await api('/api/live/state')); } catch (e) { lvUpdate({ online: false }); }
+  LV.timer = setTimeout(lvTick, 600);
+}
+$('#lvOn').onchange = () => lvSaveCfg({ enabled: $('#lvOn').checked }, $('#lvOn').checked ? 'Director en Vivo activado' : 'Director en Vivo desactivado');
+$('#lvMode').onchange = () => lvSaveCfg({ mode: $('#lvMode').value }, $('#lvMode').value === 'activo' ? 'Modo activo: cambiará OBS mientras grabas o transmites' : 'Modo ensayo: solo registra');
+$('#lvProfile').onchange = () => lvSaveCfg({ profile: $('#lvProfile').value }, 'Tipo de contenido guardado');
+$('#lvSave').onclick = () => lvSaveCfg({
+  memes: $('#lvMemes').checked, sounds: $('#lvSounds').checked, reactions: $('#lvReact').checked,
+  min_shot_s: +$('#lvMinShot').value, manual_pause_s: +$('#lvManual').value, talk_to_cam_s: +$('#lvTalk').value,
+  idle_pause_s: +$('#lvIdle').value, meme_cooldown_s: +$('#lvMemeCd').value, sound_cooldown_s: +$('#lvSoundCd').value,
+  meme_corner: $('#lvCorner').value, volume: +$('#lvVol').value,
+}, 'Ajustes guardados');
+$('#lvPrepare').onclick = async () => {
+  try { await lvAction(LV.st.vertical ? 'live_prepare_vertical' : 'live_prepare'); $('#lvActMsg').textContent = 'Preparando escenas… (resultado en el registro)'; } catch (e) { toast(e.message); }
+};
+$('#lvVert').onclick = async () => {
+  const toV = !LV.st.vertical;
+  if (!confirm(toV ? 'OBS pasará a lienzo vertical 1080×1920 y a las escenas verticales. Se guarda tu lienzo horizontal para volver. ¿Seguir?' : 'OBS volverá a tu lienzo horizontal guardado. ¿Seguir?')) return;
+  try { await lvAction(toV ? 'vertical_on' : 'vertical_off'); $('#lvActMsg').textContent = toV ? 'Pasando a vertical…' : 'Volviendo a horizontal…'; } catch (e) { toast(e.message); }
+};
+$('#lvOpenLib').onclick = () => api('/api/live/open', { method: 'POST', body: {} }).catch((e) => toast(e.message));
+window.addEventListener('hashchange', () => { if (location.hash === '#produccion') { lvLoad(); if (!LV.timer) lvTick(); } });
+if (location.hash === '#produccion') { lvLoad(); lvTick(); }

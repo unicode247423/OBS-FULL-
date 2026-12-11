@@ -1387,6 +1387,8 @@ static void jv_run(const struct jv_cmd *c)
 			jv_toggle_source(id, name);
 	} else if (jv_run_studio(id, a, lat, c->ts_ns)) {
 		/* estudio virtual */
+	} else if (live_run_action(id, a, lat)) {
+		/* producción en vivo: escenas por rol, modo vertical, plano pedido */
 	} else if (jv_run_extra(id, a, lat)) {
 		/* acciones ampliadas para JARVIS AI (audio, filtros, salidas, composición) */
 	} else if (strcmp(a, "status") == 0) {

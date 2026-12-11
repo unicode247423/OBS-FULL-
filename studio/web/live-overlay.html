@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>AIVC Capa en vivo</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  .meme { position: absolute; max-width: 34vw; max-height: 42vh; border-radius: 18px; box-shadow: 0 12px 40px rgba(0, 0, 0, .45);
+    opacity: 0; transform: scale(.55) rotate(-6deg); transition: opacity .18s ease-out, transform .32s cubic-bezier(.2, 1.6, .4, 1); }
+  .meme.in { opacity: 1; transform: scale(1) rotate(-2deg); }
+  .meme.out { opacity: 0; transform: scale(.85) rotate(4deg); transition: opacity .35s ease-in, transform .35s ease-in; }
+  .tr { top: 4vh; right: 3vw; } .tl { top: 4vh; left: 3vw; } .br { bottom: 6vh; right: 3vw; } .bl { bottom: 6vh; left: 3vw; }
+  .mid { left: 50%; top: 40%; translate: -50% -50%; }
+</style>
+</head>
+<body>
+<script>
+// Capa en vivo de AI Viral Clips: muestra los memes y reproduce los sonidos que piden el Director en Vivo o el panel.
+// Va dentro de OBS como fuente de navegador con el audio enrutado a OBS (entra en la grabación y la transmisión).
+const vertical = new URLSearchParams(location.search).has('v');
+let since = null, busy = false, queue = [], cfg = { corner: 'tr', meme_size: 0.34, volume: 0.8 };
+
+function playSound(it) {
+  const a = new Audio(it.url);
+  a.volume = cfg.volume;
+  a.play().catch(() => {});
+}
+
+function showMeme(it) {
+  busy = true;
+  const isVideo = /^video\//.test(it.mime || '') || /\.(webm|mp4)$/i.test(it.file || '');
+  const el = document.createElement(isVideo ? 'video' : 'img');
+  el.className = 'meme ' + (vertical ? 'mid' : cfg.corner || 'tr');
+  el.style.maxWidth = (cfg.meme_size * 100) + 'vw';
+  if (vertical) el.style.maxWidth = '70vw';
+  let shownFor = 4200;
+  const done = () => {
+    el.classList.remove('in'); el.classList.add('out');
+    setTimeout(() => { el.remove(); busy = false; next(); }, 380);
+  };
+  if (isVideo) {
+    el.autoplay = true; el.playsInline = true; el.volume = cfg.volume;
+    el.onended = done;
+    shownFor = 9000; // tope si el vídeo es largo
+  }
+  el.onerror = () => { el.remove(); busy = false; next(); };
+  el.src = it.url;
+  document.body.appendChild(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+  setTimeout(() => { if (el.isConnected && !el.classList.contains('out')) done(); }, shownFor);
+}
+
+function next() {
+  if (busy || !queue.length) return;
+  showMeme(queue.shift());
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/live/overlay' + (since === null ? '' : '?since=' + since), { cache: 'no-store' });
+    const j = await r.json();
+    cfg = { corner: j.corner || 'tr', meme_size: j.meme_size || 0.34, volume: j.volume ?? 0.8 };
+    if (since === null) since = j.seq; // al abrir no se repite nada antiguo
+    for (const it of j.items || []) {
+      since = Math.max(since, it.id);
+      if (it.kind === 'sound') playSound(it);
+      else { queue.push(it); if (queue.length > 3) queue.shift(); next(); }
+    }
+  } catch (e) {}
+  setTimeout(poll, 150);
+}
+poll();
+</script>
+</body>
+</html>

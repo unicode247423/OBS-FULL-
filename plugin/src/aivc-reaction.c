@@ -22,6 +22,7 @@
 #include <util/threading.h>
 #include <util/config-file.h>
 #include <math.h>
+#include <stdarg.h>
 #include <string.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -128,8 +129,15 @@ static void note_action(const char *fmt, const char *a);
 static void canvas_size(float *w, float *h);
 #include "aivc-moments.inc.c"
 static void voice_exit(void);
+static bool live_run_action(uint32_t id, const char *a, float lat);
 #include "aivc-jarvis.inc.c"
 #include "aivc-voice.inc.c"
+static obs_sceneitem_t *scene_item(const char *name);
+static struct rectf item_rect(obs_sceneitem_t *it);
+static void set_item_rect(obs_sceneitem_t *it, struct rectf r);
+static bool find_capture_device(void *param, obs_source_t *src);
+static void cam_name(char *out, size_t n);
+#include "aivc-live.inc.c"
 
 /* ------------------------------------------------------------------ */
 /* Memoria compartida                                                   */
@@ -335,6 +343,7 @@ static void config_load(void)
 	vmd_config_load(d);
 	jv_config_load(d);
 	voice_config_load(d);
+	live_config_load(d); /* Producción en vivo */
 	V.mode_moments = J.profile == JV_DIRECTOR; /* perfiles independientes: un gesto va a un solo sistema */
 	obs_data_release(d);
 }
@@ -1298,6 +1307,7 @@ void aivc_reaction_tick(void *param, float seconds)
 		return;
 	uint64_t t = now_ns();
 	voice_tick(t); /* JARVIS AI: escucha del micrófono a petición del Core */
+	live_tick(t);  /* Producción en vivo: Director (cada 250 ms; barato) */
 	jarvis_tick(t); /* Jarvis Hand Control: plazos y estado real de OBS (siempre, es barato) */
 	R.cfg_check += seconds;
 	if (R.cfg_check > 2.0f) { /* el panel cambió la configuración */
@@ -1354,6 +1364,8 @@ void aivc_reaction_tick(void *param, float seconds)
 		want |= AIVC_WANT_HANDS; /* perfil desactivado: ningún reconocimiento */
 	if (R.director_on)
 		want |= AIVC_WANT_FACE | AIVC_WANT_EXPRESSION | AIVC_WANT_CONTENT;
+	if (LV.enabled) /* Director en Vivo: cara y expresión para reacciones y planos */
+		want |= AIVC_WANT_FACE | AIVC_WANT_EXPRESSION;
 	if (V.open && V.mode_moments && R.gestures_on)
 		want |= AIVC_WANT_FACE | AIVC_WANT_EXPRESSION; /* reacción del momento para el registro */
 	if (!has_feed)
@@ -1698,6 +1710,7 @@ void aivc_reaction_register(void)
 	config_load();
 	obs_register_source(&feed_info);
 	voice_register(); /* JARVIS AI: fuente de voz nativa y escucha */
+	live_vertical_load(); /* Producción en vivo: ¿quedó el lienzo en vertical? */
 	R.ready = true;
 	/* el panel siempre puede hablar con el plugin (órdenes y estado) */
 	shm_init();

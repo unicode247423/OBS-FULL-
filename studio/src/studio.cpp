@@ -17,6 +17,7 @@
 #include <iomanip>
 #include <sys/stat.h>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -44,7 +45,7 @@
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.9.0";
+static const char *STUDIO_VERSION = "0.10.0";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -554,6 +555,166 @@ static bool launch_drag_tile(const fs::path &video, std::string &err)
 #endif
 }
 
+
+// ======================================================================
+// Producción en vivo: biblioteca de memes y sonidos, cola de la capa en vivo
+// (el Director vive en el plugin y escribe live_state.json / live_events.json)
+// ======================================================================
+static std::string mime_for(const fs::path &p);
+static std::mutex g_live_mx;
+static std::deque<json> g_live_items;   // memes y sonidos ya resueltos a un archivo
+static uint64_t g_live_seq = 0;
+static int64_t g_live_plugin_seen = -1; // último evento del plugin atendido (-1 = aún no leído)
+static std::map<std::string, std::deque<std::string>> g_live_recent;
+static const char *const LIVE_TAGS[] = {"risa", "sorpresa", "epico", "fail", "enojo", "saludo", "despedida", "aplausos", "suspenso", "triste"};
+
+static fs::path live_root() { return g_clips_root.parent_path() / "biblioteca"; }
+
+static bool live_ext_ok(const std::string &kind, const fs::path &p)
+{
+	std::string e = u8(p.extension());
+	std::transform(e.begin(), e.end(), e.begin(), ::tolower);
+	if (kind == "memes")
+		return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".gif" || e == ".webp" || e == ".webm" || e == ".mp4";
+	return e == ".mp3" || e == ".wav" || e == ".ogg";
+}
+
+// crea las carpetas y siembra sonidos propios (sintetizados) solo en carpetas vacías; nunca toca lo del creador
+static void live_ensure_library()
+{
+	static bool done = false;
+	if (done)
+		return;
+	done = true;
+	std::error_code ec;
+	fs::path root = live_root();
+	for (const char *k : {"memes", "sonidos"})
+		for (const char *t : LIVE_TAGS)
+			fs::create_directories(root / k / t, ec);
+	static const std::map<std::string, std::vector<std::string>> seed = {
+		{"risa", {"ac_boing", "ac_rimshot", "ac_scratch"}}, {"sorpresa", {"hk_ding", "tr_zap", "hk_bloop"}},
+		{"epico", {"ac_bassdrop", "im_hit", "im_boom"}},   {"fail", {"tr_glitch", "ac_scratch"}},
+		{"enojo", {"ac_sting", "im_clang"}},               {"saludo", {"hk_chime", "hk_pop"}},
+		{"despedida", {"tr_whoosh_down", "hk_chime"}},     {"suspenso", {"ri_reverse", "ri_noise", "ri_tone"}},
+		{"triste", {"ac_bell"}}};
+	fs::path sfx = exe_dir() / "sfx";
+	for (auto &[tag, names] : seed) {
+		fs::path dir = root / "sonidos" / tag;
+		bool empty = true;
+		for (auto &e : fs::directory_iterator(dir, ec))
+			if (e.is_regular_file())
+				empty = false;
+		if (!empty)
+			continue;
+		for (auto &n : names)
+			fs::copy_file(sfx / (n + ".wav"), dir / ("aivc-" + n + ".wav"), fs::copy_options::skip_existing, ec);
+	}
+	fs::path leeme = root / "LEEME.txt";
+	if (!fs::exists(leeme, ec))
+		write_file_atomic(leeme, "Biblioteca de Producción en vivo de AI Viral Clips\r\n\r\n"
+					 "memes\\<emoción>: imágenes (PNG, JPG, GIF, WEBP) o vídeos cortos (WEBM, MP4).\r\n"
+					 "sonidos\\<emoción>: MP3, WAV u OGG.\r\n"
+					 "Una carpeta nueva es una etiqueta nueva con su botón en el panel.\r\n"
+					 "Los archivos aivc-*.wav son sonidos propios del programa; puedes borrarlos o añadir los tuyos.\r\n");
+}
+
+static json live_library()
+{
+	live_ensure_library();
+	json out = {{"root", u8(live_root())}, {"memes", json::object()}, {"sonidos", json::object()}};
+	std::error_code ec;
+	for (const char *k : {"memes", "sonidos"})
+		for (auto &d : fs::directory_iterator(live_root() / k, ec)) {
+			if (!d.is_directory())
+				continue;
+			json files = json::array();
+			for (auto &f : fs::directory_iterator(d.path(), ec))
+				if (f.is_regular_file() && live_ext_ok(k, f.path()))
+					files.push_back(u8(f.path().filename()));
+			out[k][u8(d.path().filename())] = files;
+		}
+	return out;
+}
+
+static std::string live_url(const std::string &rel)
+{
+	std::string o = "/biblioteca/";
+	for (unsigned char c : rel) {
+		if (isalnum(c) || c == '/' || c == '-' || c == '_' || c == '.')
+			o += (char)c;
+		else {
+			char b[4];
+			snprintf(b, sizeof(b), "%%%02X", c);
+			o += b;
+		}
+	}
+	return o;
+}
+
+// elige un archivo de la carpeta sin repetir los últimos; con g_live_mx tomado
+static json live_resolve(const std::string &kind, const std::string &tag, const std::string &reason, const std::string &src)
+{
+	std::string folder = kind == "meme" ? "memes" : "sonidos";
+	std::vector<std::string> files;
+	std::error_code ec;
+	fs::path dir = live_root() / folder / fs::u8path(tag);
+	for (auto &f : fs::directory_iterator(dir, ec))
+		if (f.is_regular_file() && live_ext_ok(folder, f.path()))
+			files.push_back(u8(f.path().filename()));
+	std::sort(files.begin(), files.end());
+	json it = {{"id", ++g_live_seq}, {"kind", kind}, {"tag", tag}, {"reason", reason}, {"src", src}, {"t", (double)time(nullptr)}};
+	if (files.empty()) {
+		it["url"] = "";
+		it["note"] = "la carpeta " + folder + "\\" + tag + " está vacía";
+	} else {
+		auto &recent = g_live_recent[folder + "/" + tag];
+		std::vector<std::string> pool;
+		for (auto &f : files)
+			if (std::find(recent.begin(), recent.end(), f) == recent.end())
+				pool.push_back(f);
+		if (pool.empty())
+			pool = files;
+		static std::mt19937 rng((unsigned)time(nullptr));
+		std::string pick = pool[rng() % pool.size()];
+		recent.push_back(pick);
+		while (recent.size() > std::min<size_t>(5, files.size() > 1 ? files.size() - 1 : 0))
+			recent.pop_front();
+		std::string rel = folder + "/" + tag + "/" + pick;
+		it["file"] = pick;
+		it["url"] = live_url(rel);
+		it["mime"] = mime_for(fs::u8path(pick));
+	}
+	g_live_items.push_back(it);
+	while (g_live_items.size() > 60)
+		g_live_items.pop_front();
+	return it;
+}
+
+// eventos nuevos del Director (plugin); con g_live_mx tomado
+static void live_poll_plugin()
+{
+	try {
+		std::error_code ec;
+		fs::path f = g_data_dir / "live_events.json";
+		if (!fs::exists(f, ec))
+			return;
+		json j = json::parse(read_file(f));
+		int64_t seq = j.value("seq", (int64_t)0);
+		if (g_live_plugin_seen < 0 || seq < g_live_plugin_seen) { // primera lectura u OBS reiniciado: no repetir lo antiguo
+			g_live_plugin_seen = seq;
+			return;
+		}
+		for (auto &e : j.value("events", json::array())) {
+			int64_t id = e.value("id", (int64_t)0);
+			if (id <= g_live_plugin_seen)
+				continue;
+			g_live_plugin_seen = id;
+			live_resolve(e.value("kind", "sound"), e.value("tag", "sorpresa"), e.value("reason", ""), "director");
+		}
+	} catch (...) {
+	}
+}
+
 static void open_in_shell(const fs::path &p0, bool select)
 {
 #ifdef _WIN32
@@ -635,6 +796,16 @@ static std::string mime_for(const fs::path &p)
 		return "video/quicktime";
 	if (e == ".jpg" || e == ".jpeg")
 		return "image/jpeg";
+	if (e == ".gif")
+		return "image/gif";
+	if (e == ".webp")
+		return "image/webp";
+	if (e == ".mp3")
+		return "audio/mpeg";
+	if (e == ".wav")
+		return "audio/wav";
+	if (e == ".ogg")
+		return "audio/ogg";
 	if (e == ".png")
 		return "image/png";
 	if (e == ".json")
@@ -2512,6 +2683,130 @@ int studio_main(int argc, char **argv)
 		} catch (...) {
 			json_reply(res, json::array());
 		}
+	});
+
+
+	// ---------------- Producción en vivo ----------------
+	srv.Get("/api/live/state", [](const httplib::Request &, httplib::Response &res) {
+		json st = json::object();
+		try {
+			std::error_code ec;
+			fs::path f = g_data_dir / "live_state.json";
+			if (fs::exists(f, ec)) {
+				st = json::parse(read_file(f));
+				auto age = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - fs::last_write_time(f, ec)).count();
+				st["online"] = age <= 4;
+			}
+		} catch (...) {
+		}
+		std::lock_guard<std::mutex> lk(g_live_mx);
+		live_poll_plugin();
+		json recent = json::array();
+		for (auto it = g_live_items.rbegin(); it != g_live_items.rend() && recent.size() < 12; ++it)
+			recent.push_back(*it);
+		st["recent"] = recent;
+		json_reply(res, st);
+	});
+	srv.Get("/api/live/overlay", [](const httplib::Request &req, httplib::Response &res) {
+		uint64_t since = req.has_param("since") ? std::strtoull(req.get_param_value("since").c_str(), nullptr, 10) : 0;
+		std::lock_guard<std::mutex> lk(g_live_mx);
+		live_poll_plugin();
+		json items = json::array();
+		if (req.has_param("since"))
+			for (auto &it : g_live_items)
+				if (it.value("id", (uint64_t)0) > since && !it.value("url", "").empty())
+					items.push_back(it);
+		json cfg = json::object();
+		try {
+			cfg = json::parse(read_file(g_data_dir / "reaction_studio.json")).value("live", json::object());
+		} catch (...) {
+		}
+		json_reply(res, {{"seq", g_live_seq},
+				 {"items", items},
+				 {"corner", cfg.value("meme_corner", "tr")},
+				 {"meme_size", cfg.value("meme_size", 0.34)},
+				 {"volume", cfg.value("volume", 0.8)}});
+	});
+	srv.Get("/api/live/library", [](const httplib::Request &, httplib::Response &res) { json_reply(res, live_library()); });
+	srv.Post("/api/live/fire", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req);
+		std::string kind = b.value("kind", "sound"), tag = b.value("tag", "");
+		if ((kind != "meme" && kind != "sound") || !safe_name(tag))
+			return json_reply(res, {{"error", "petición no válida"}}, 400);
+		live_ensure_library();
+		std::lock_guard<std::mutex> lk(g_live_mx);
+		json it = live_resolve(kind, tag, "lanzado desde el panel", "panel");
+		json_reply(res, it);
+	});
+	srv.Post("/api/live/open", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req);
+		std::string kind = b.value("kind", ""), tag = b.value("tag", "");
+		live_ensure_library();
+		fs::path p = live_root();
+		if ((kind == "memes" || kind == "sonidos"))
+			p /= kind;
+		if (!tag.empty() && safe_name(tag))
+			p /= fs::u8path(tag);
+		open_in_shell(p, false);
+		json_reply(res, {{"ok", true}, {"path", u8(p)}});
+	});
+	srv.Get("/api/live/config", [](const httplib::Request &, httplib::Response &res) {
+		json c = json::object();
+		try {
+			c = json::parse(read_file(g_data_dir / "reaction_studio.json")).value("live", json::object());
+		} catch (...) {
+		}
+		json_reply(res, c);
+	});
+	srv.Post("/api/live/config", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req), cur = json::object();
+		try {
+			cur = json::parse(read_file(g_data_dir / "reaction_studio.json"));
+		} catch (...) {
+		}
+		if (!cur.is_object())
+			cur = json::object();
+		json lv = cur.value("live", json::object());
+		for (auto &[k, v] : b.items()) {
+			if ((k == "roles" || k == "vroles") && v.is_object() && lv.contains(k) && lv[k].is_object())
+				for (auto &[k2, v2] : v.items())
+					lv[k][k2] = v2;
+			else
+				lv[k] = v;
+		}
+		std::string mode = lv.value("mode", "ensayo");
+		if (mode != "ensayo" && mode != "activo")
+			lv["mode"] = "ensayo";
+		auto clampv = [&](const char *k, double lo, double hi, double def) { lv[k] = std::max(lo, std::min(hi, lv.value(k, def))); };
+		clampv("min_shot_s", 2, 60, 5);
+		clampv("manual_pause_s", 5, 600, 30);
+		clampv("talk_to_cam_s", 2, 60, 6);
+		clampv("idle_pause_s", 10, 900, 45);
+		clampv("meme_cooldown_s", 5, 600, 45);
+		clampv("sound_cooldown_s", 3, 600, 20);
+		clampv("volume", 0, 1, 0.8);
+		clampv("meme_size", 0.15, 0.6, 0.34);
+		cur["live"] = lv;
+		write_file_atomic(g_data_dir / "reaction_studio.json", cur.dump(2));
+		std::string err;
+		studio_cmd({{"type", "reload"}, {"a", 1}}, err);
+		json_reply(res, {{"ok", true}, {"config", lv}});
+	});
+	srv.Get(R"(/biblioteca/(.+))", [](const httplib::Request &req, httplib::Response &res) {
+		std::string rel = req.matches[1];
+		std::string dec;
+		for (size_t i = 0; i < rel.size(); i++) {
+			if (rel[i] == '%' && i + 2 < rel.size()) {
+				dec += (char)std::strtol(rel.substr(i + 1, 2).c_str(), nullptr, 16);
+				i += 2;
+			} else
+				dec += rel[i];
+		}
+		if (dec.find("..") != std::string::npos || dec.find(':') != std::string::npos || dec.find('\\') != std::string::npos) {
+			res.status = 400;
+			return;
+		}
+		serve_file(live_root() / fs::u8path(dec), res);
 	});
 
 	// ---------------- JARVIS AI (agente con voz, visión, memoria y control de OBS) ----------------

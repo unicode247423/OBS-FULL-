@@ -1,4 +1,10 @@
 # Registro de cambios
+## 0.10.0 · Producción en vivo: Director en Vivo, memes y sonidos, modo vertical — 2026-12-11 (en laboratorio)
+- **Director en Vivo** (`plugin/src/aivc-live.inc.c`, lógica en `shared/live/aivc_live_logic.h`): mientras se graba o se transmite elige el plano (Juego/Contenido, Cámara, Charla, Pausa) según la voz, el audio del juego, la cara y la expresión; transición con corte o fundido según el momento; plano mínimo; se aparta 30 s si el creador cambia de escena a mano; modo ensayo que solo registra; perfiles videojuegos, podcast, noticias y charla; reacciones (zoom y corte a cámara) en los picos de emoción. Independiente de la captura de clips. Pruebas: `tests/live/test_live.c` (26 comprobaciones).
+- **Capa en vivo y biblioteca**: `Vídeos\AIViralClips\biblioteca\memes|sonidos\<emoción>`; fuente de navegador «AIVC Capa en vivo» con audio enrutado a OBS; elección sin repetir; sonidos propios sembrados solo en carpetas vacías. Panel: sección «Producción en vivo» con estado, planos, registro, botonera y ajustes.
+- **Modo vertical 9:16**: guarda el lienzo horizontal, pasa a 1080×1920, crea las escenas «AIVC Vertical · …» y vuelve a horizontal; solo sin grabar ni transmitir.
+- Prompt maestro: documento «Prompt maestro — AI Viral Clips Producción en Vivo».
+
 ## 0.9.0 · Clips más largos, más rápidos y con más sonidos; gestos con la cámara real; instalador — 2026-12-11
 - **Duración de los clips:** mínimos nuevos por tipo (risas 20 s, pelea 30 s, consejo 18 s, baile 18 s, épico 20 s) con más contexto antes del pico; «pelea» ya no pasa de 90 s. Antes salían clips de 6–17 s y de hasta 4 min (medido en la biblioteca del 8 de diciembre: 28 clips). Nuevos ajustes del plugin: duración mínima (20 s) y máxima (75 s). Quitar silencios ya no puede dejar el clip por debajo del mínimo.
 - **Clips antes:** la captura continua revisa cada 90 s (antes cada 270 s) y el motor analiza solo la parte nueva del búfer más 45 s de contexto (`--window`), en vez de los 5 minutos completos.
