@@ -50,6 +50,58 @@ static json mst_loud_json(const std::string &log)
 	}
 }
 
+// filtros disponibles en el ffmpeg instalado (se comprueba una vez)
+static bool mst_has_filter(const Tools &t, const fs::path &work, const std::string &name)
+{
+	static std::string list;
+	if (list.empty()) {
+		fs::path f = work / "filters.txt";
+		run(t.ffmpeg, {"-hide_banner", "-filters"}, {}, f);
+		list = read_file(f);
+		if (list.empty())
+			list = " ";
+	}
+	return list.find(" " + name + " ") != std::string::npos;
+}
+
+// Análisis rápido de la imagen (8 fotogramas repartidos): brillo medio, rango de tonos y saturación.
+// Con esto se decide cuánto corregir — como «Ajuste automático / Re-iluminar» de CapCut, pero sin pasarse.
+struct MstLook {
+	double yavg = 0, ylow = 0, yhigh = 0, sat = 0;
+	int n = 0;
+};
+static MstLook mst_analyze(const Tools &t, const fs::path &in, const fs::path &work, double start, double len)
+{
+	MstLook L;
+	for (int i = 1; i <= 8; i++) {
+		double ts = start + len * i / 9.0;
+		fs::path f = work / ("look" + std::to_string(i) + ".txt");
+		run(t.ffmpeg, {"-hide_banner", "-loglevel", "error", "-ss", mst_fmt(ts), "-i", path_utf8(in), "-frames:v", "1", "-vf",
+			       "scale=320:-2,signalstats,metadata=print:file=" + path_utf8(f).substr(path_utf8(f).find_last_of("/\\") + 1), "-f", "null", "-"},
+		    work, work / "look.log");
+		std::string s = read_file(f);
+		auto val = [&](const char *k) {
+			size_t p = s.find(std::string("lavfi.signalstats.") + k + "=");
+			return p == std::string::npos ? -1.0 : std::atof(s.c_str() + p + strlen(k) + 19);
+		};
+		double ya = val("YAVG"), yl = val("YLOW"), yh = val("YHIGH"), sa = val("SATAVG");
+		if (ya < 0)
+			continue;
+		L.yavg += ya;
+		L.ylow += yl;
+		L.yhigh += yh;
+		L.sat += sa;
+		L.n++;
+	}
+	if (L.n) {
+		L.yavg /= L.n;
+		L.ylow /= L.n;
+		L.yhigh /= L.n;
+		L.sat /= L.n;
+	}
+	return L;
+}
+
 static int master_main(const fs::path &in0, const fs::path &outdir0, const json &p, const fs::path &status)
 {
 #ifdef _WIN32
@@ -72,13 +124,15 @@ static int master_main(const fs::path &in0, const fs::path &outdir0, const json 
 	// ---- preajustes
 	std::string quality = p.value("quality", "maximo");       // maximo | alto | rapido
 	std::string codec = p.value("codec", "hevc");             // hevc | h264
-	std::string res = p.value("resolution", "original");      // original | 1080p | 1440p | 4k
-	std::string color = p.value("color", "natural");          // natural | vivo | cine | ninguno
+	std::string res = p.value("resolution", "auto");          // auto | original | 1080p | 1440p | 4k
+	std::string color = p.value("color", "auto");             // auto | natural | vivo | cine | ninguno
 	double fps_out = p.value("fps", 0.0);                     // 0 = el del original
 	bool clean_audio = p.value("clean_audio", true);
 	bool loud = p.value("loudnorm", true);
 	bool vdenoise = p.value("video_denoise", true);
 	double sharpen = std::clamp(p.value("sharpen", 0.5), 0.0, 1.5);
+	bool deflicker = p.value("deflicker", false);
+	bool enhance_voice = p.value("enhance_voice", true);
 	double t_start = std::max(0.0, p.value("start", 0.0)), t_end = p.value("end", 0.0);
 
 	int w = 0, h = 0;
@@ -106,7 +160,7 @@ static int master_main(const fs::path &in0, const fs::path &outdir0, const json 
 	// tamaño de salida: el lado corto manda (vale para horizontal y vertical)
 	bool portrait = h > w;
 	int short_in = portrait ? w : h;
-	int short_out = res == "4k" ? 2160 : res == "1440p" ? 1440 : res == "1080p" ? 1080 : short_in;
+	int short_out = res == "4k" ? 2160 : res == "1440p" ? 1440 : res == "1080p" ? 1080 : res == "auto" ? std::max(short_in, 1080) : short_in;
 	int ow, oh;
 	if (portrait) {
 		ow = short_out;
@@ -129,8 +183,17 @@ static int master_main(const fs::path &in0, const fs::path &outdir0, const json 
 	      std::to_string(ow) + "x" + std::to_string(oh) + " " + codec + " " + quality);
 
 	// ---- audio: limpieza + medición de sonoridad (1.ª pasada)
-	std::string aclean = clean_audio ? "highpass=f=70,afftdn=nf=-28:tn=1,acompressor=threshold=-20dB:ratio=2.5:attack=15:release=180:makeup=2"
-					 : "anull";
+	// «Mejorar voz»: quita graves de mesa/ventilador, ruido de fondo, sibilancias; presencia y menos «barro»; compresión suave
+	std::string aclean = "anull";
+	if (clean_audio) {
+		aclean = "highpass=f=75,afftdn=nf=-27:tn=1";
+		if (enhance_voice) {
+			if (mst_has_filter(t, work, "deesser"))
+				aclean += ",deesser=i=0.35:m=0.5:f=0.5";
+			aclean += ",equalizer=f=250:t=q:w=1.0:g=-1.5,equalizer=f=3500:t=q:w=1.2:g=2";
+		}
+		aclean += ",acompressor=threshold=-20dB:ratio=2.5:attack=15:release=180:makeup=2";
+	}
 	std::string achain = aclean;
 	if (has_audio && loud) {
 		std::vector<std::string> a1 = {"-hide_banner", "-nostats"};
@@ -156,19 +219,63 @@ static int master_main(const fs::path &in0, const fs::path &outdir0, const json 
 	// ---- vídeo
 	std::string vf;
 	auto add = [&](const std::string &f) { vf += (vf.empty() ? "" : ",") + f; };
-	if (vdenoise)
-		add(short_in >= 1440 ? "hqdn3d=1.2:1.0:4:4" : "hqdn3d=1.6:1.3:5:5");
+	json decisions = json::array();
+	MstLook L;
+	if (color == "auto" || vdenoise) {
+		mst_status(status, {{"phase", "analisis"}, {"duration", len}});
+		L = mst_analyze(t, in, work, t_start, len);
+		logln("Análisis: brillo " + mst_fmt(L.yavg) + ", tonos " + mst_fmt(L.ylow) + "–" + mst_fmt(L.yhigh) + ", saturación " + mst_fmt(L.sat) +
+		      " (" + std::to_string(L.n) + " fotogramas)");
+	}
+	bool dark = L.n && L.yavg < 80;
+	if (deflicker && mst_has_filter(t, work, "deflicker")) {
+		add("deflicker=size=5:mode=pm");
+		decisions.push_back("quitar parpadeo");
+	}
+	if (vdenoise) { // «Reducir ruido de imagen»: más fuerte solo con poca luz o resoluciones bajas
+		if (dark || short_in < 720) {
+			add("hqdn3d=2.4:2.0:6:6");
+			decisions.push_back("ruido de imagen: medio (poca luz)");
+		} else {
+			add(short_in >= 1440 ? "hqdn3d=1.0:0.8:3:3" : "hqdn3d=1.4:1.1:4:4");
+			decisions.push_back("ruido de imagen: suave");
+		}
+	}
 	if (ow != w || oh != h)
 		add("scale=" + std::to_string(ow) + ":" + std::to_string(oh) + ":flags=lanczos+accurate_rnd+full_chroma_int");
-	if (color == "vivo")
+	if (color == "auto" && L.n) {
+		// «Re-iluminar»: escenas oscuras suben medios tonos; muy claras bajan un poco
+		double g = 1.0;
+		if (L.yavg < 85)
+			g = 1.0 + std::min(0.22, (85 - L.yavg) / 180.0);
+		else if (L.yavg > 175)
+			g = 0.95;
+		// «Ajuste automático»: si los tonos no usan todo el rango, se estiran un poco (con suavizado temporal, sin saltos)
+		double range = L.yhigh - L.ylow;
+		std::string eqs = "eq=gamma=" + mst_fmt(g) + ":contrast=1.03";
+		if (range < 200 && mst_has_filter(t, work, "normalize")) {
+			add("normalize=blackpt=black:whitept=white:smoothing=30:independence=0:strength=" + mst_fmt(range < 160 ? 0.35 : 0.2));
+			decisions.push_back("niveles automáticos");
+		}
+		add(eqs);
+		if (g != 1.0)
+			decisions.push_back(g > 1 ? "re-iluminar escenas oscuras" : "bajar sobreexposición");
+		// «Hacer que resalte»: saturación inteligente (protege pieles) más fuerte si la imagen está apagada
+		if (mst_has_filter(t, work, "vibrance"))
+			add("vibrance=intensity=" + mst_fmt(L.sat < 25 ? 0.22 : 0.10));
+		decisions.push_back(L.sat < 25 ? "color: realzar (imagen apagada)" : "color: realce suave");
+	} else if (color == "vivo")
 		add("eq=contrast=1.05:saturation=1.10:gamma=1.01,vibrance=intensity=0.18");
 	else if (color == "cine")
 		add("eq=contrast=1.08:saturation=0.94:gamma=0.98,colorbalance=rs=0.03:gs=0.0:bs=-0.04:rh=-0.02:bh=0.03");
 	else if (color == "natural")
 		add("eq=contrast=1.02:saturation=1.04");
-	if (sharpen > 0.01) {
-		double s = sharpen * (upscale ? 0.9 : 0.6);
-		add("unsharp=5:5:" + mst_fmt(s) + ":3:3:0.0");
+	if (sharpen > 0.01) { // «Mejorar calidad»: nitidez adaptativa (CAS) que no crea halos
+		if (mst_has_filter(t, work, "cas"))
+			add("cas=strength=" + mst_fmt(std::min(1.0, sharpen * (upscale ? 0.8 : 0.6))));
+		else
+			add("unsharp=5:5:" + mst_fmt(sharpen * (upscale ? 0.9 : 0.6)) + ":3:3:0.0");
+		decisions.push_back(upscale ? "reescalado a " + std::to_string(short_out) + "p con detalle" : "nitidez adaptativa");
 	}
 	if (upscale || color != "ninguno")
 		add("deband=1thr=0.015:2thr=0.015:3thr=0.015:range=12:blur=1");
@@ -218,7 +325,7 @@ static int master_main(const fs::path &in0, const fs::path &outdir0, const json 
 	std::string used;
 	auto t0 = std::chrono::steady_clock::now();
 	for (auto &enc : encs) {
-		mst_status(status, {{"phase", "video"}, {"duration", len}, {"encoder", enc[1]}, {"width", ow}, {"height", oh}, {"input", path_utf8(in)}});
+		mst_status(status, {{"phase", "video"}, {"duration", len}, {"encoder", enc[1]}, {"decisions", decisions}, {"width", ow}, {"height", oh}, {"input", path_utf8(in)}});
 		std::vector<std::string> args = {"-y", "-hide_banner", "-loglevel", "error"};
 		if (!prog.empty())
 			args.insert(args.end(), {"-progress", path_utf8(prog), "-stats_period", "1"});
@@ -257,6 +364,7 @@ static int master_main(const fs::path &in0, const fs::path &outdir0, const json 
 	info["speed"] = secs > 0 ? std::round(len / secs * 100) / 100 : 0;
 	info["phase"] = "listo";
 	info["duration_in"] = len;
+	info["decisions"] = decisions;
 	mst_status(status, info);
 	logln("Render PRO listo con " + used + " en " + mst_fmt(secs) + " s (" + mst_fmt(len / std::max(0.01, secs)) + "x): " + path_utf8(target));
 	std::cout << path_utf8(target) << "\n";

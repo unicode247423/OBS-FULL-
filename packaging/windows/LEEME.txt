@@ -1,4 +1,4 @@
-AI Viral Clips 0.9.0 para OBS Studio (Windows 10/11, 64 bits)
+AI Viral Clips 0.11.0 para OBS Studio (Windows 10/11, 64 bits)
 =============================================================
 
 Qué instala
@@ -19,6 +19,19 @@ Primeros pasos
    cámara → Preparar, y activa los gestos.
 4. JARVIS AI (opcional): pega en JARVIS AI → Ajustes una clave de Gemini (gratis,
    aistudio.google.com/apikey) o de OpenAI (de pago). Se guarda cifrada en tu equipo.
+5. Producción en vivo: en el panel, «Efectos en todas mis escenas» pone la capa
+   transparente de efectos. Al grabar o transmitir salen la intro, las transiciones,
+   los memes y los sonidos dentro del vídeo. «Marco vertical 9:16» abre una colección
+   de escenas vertical vacía para TikTok y Shorts; «Volver a horizontal» la deshace.
+   Tus memes y sonidos: Vídeos\AIViralClips\biblioteca.
+6. Render PRO: al terminar de grabar aparece «¿Quieres renderizar este vídeo?».
+   Si dices que sí, se crea una copia mejorada (voz limpia, volumen estándar,
+   luz, color y nitidez) sin tocar el original. También desde el panel → Render PRO.
+7. Espacio: el panel muestra cuánto ocupan tus vídeos y permite borrarlos (a la
+   Papelera o definitivamente) o activar una limpieza automática. Nada se borra
+   sin tu confirmación o sin una regla que tú actives.
+8. OBS no se graba a sí mismo: al capturar el monitor, la ventana de OBS no sale
+   (Windows 10 2004 o posterior). Se desactiva en Producción en vivo → Captura de pantalla.
 
 OBS portátil
 ------------

@@ -62,8 +62,8 @@ ${UnStrStr}
 !insertmacro MUI_LANGUAGE "Spanish"
 !insertmacro MUI_LANGUAGE "English"
 
-LangString TXT_WELCOME ${LANG_SPANISH} "Este asistente instala ${PRODUCT} ${VERSION} en tu OBS Studio:$\r$\n$\r$\n• Clips virales automáticos con IA (subtítulos, cortes, efectos y sonidos).$\r$\n• Panel del Creador, gestos con la cámara y JARVIS AI.$\r$\n$\r$\nNo cambia tus escenas, perfiles ni grabaciones. Cierra OBS Studio antes de continuar."
-LangString TXT_WELCOME ${LANG_ENGLISH} "This wizard installs ${PRODUCT} ${VERSION} into OBS Studio:$\r$\n$\r$\n• Automatic AI viral clips (captions, cuts, effects and sounds).$\r$\n• Creator Panel, camera gestures and JARVIS AI.$\r$\n$\r$\nYour scenes, profiles and recordings are not changed. Close OBS Studio before continuing."
+LangString TXT_WELCOME ${LANG_SPANISH} "Este asistente instala ${PRODUCT} ${VERSION} en tu OBS Studio:$\r$\n$\r$\n• Clips virales automáticos con IA (subtítulos, cortes, efectos y sonidos).$\r$\n• Producción en vivo: intro, transiciones, memes y sonidos dentro de la grabación; marco vertical 9:16.$\r$\n• Render PRO, control de espacio y OBS invisible en sus propias capturas.$\r$\n• Panel del Creador, gestos con la cámara y JARVIS AI.$\r$\n$\r$\nNo cambia tus escenas, perfiles ni grabaciones. Cierra OBS Studio antes de continuar."
+LangString TXT_WELCOME ${LANG_ENGLISH} "This wizard installs ${PRODUCT} ${VERSION} into OBS Studio:$\r$\n$\r$\n• Automatic AI viral clips (captions, cuts, effects and sounds).$\r$\n• Live production: intro, transitions, memes and sounds inside the recording; 9:16 vertical frame.$\r$\n• Render PRO, disk space control and OBS hidden from its own captures.$\r$\n• Creator Panel, camera gestures and JARVIS AI.$\r$\n$\r$\nYour scenes, profiles and recordings are not changed. Close OBS Studio before continuing."
 LangString TXT_RUN_OBS ${LANG_SPANISH} "Abrir OBS Studio"
 LangString TXT_RUN_OBS ${LANG_ENGLISH} "Open OBS Studio"
 LangString TXT_README ${LANG_SPANISH} "Ver primeros pasos (LEEME)"

@@ -328,7 +328,9 @@ static void pro_watch(const std::string &job, const fs::path &status, std::atomi
 			json st = json::parse(read_file(status));
 			std::string ph = st.value("phase", "");
 			double dur = st.value("duration", 0.0);
-			if (ph == "audio")
+			if (ph == "analisis")
+				set_job(job, "analizando la imagen", 0.01, "luz, color y ruido (8 fotogramas)");
+			else if (ph == "audio")
 				set_job(job, "midiendo el audio", 0.03, "limpieza de voz y sonoridad a -14 LUFS (2 pasadas)");
 			else if (ph == "video") {
 				std::string pr = read_file(fs::path(status.string() + ".ffprog"));
@@ -346,12 +348,128 @@ static void pro_watch(const std::string &job, const fs::path &status, std::atomi
 	}
 }
 
+static std::string pro_start_render(const std::string &in, const fs::path &od, const json &preset)
+{
+	std::string job = add_job("render", "Render PRO · " + u8(fs::u8path(in).filename()));
+	fs::path status = g_data_dir / ("render_" + job + ".json");
+	fs::path pf = g_data_dir / ("render_" + job + "_preset.json");
+	write_file_atomic(pf, preset.dump());
+	std::thread([=]() {
+		std::error_code e2;
+		fs::remove(status, e2);
+		std::atomic<bool> stop{false};
+		std::thread w(pro_watch, job, status, &stop);
+		int rc = run_engine({"--master", in, "--out", u8(od), "--preset", u8(pf), "--status", u8(status)}, g_data_dir / ("render_" + job + ".log"));
+		stop = true;
+		w.join();
+		json st;
+		try {
+			st = json::parse(read_file(status));
+		} catch (...) {
+		}
+		if (rc == 0 && st.value("phase", "") == "listo") {
+			char d[600];
+			snprintf(d, sizeof(d), "%s · %.0f MB · %.1f min de render (%.2fx) · %s", st.value("encoder", "").c_str(),
+				 st.value("bytes", 0.0) / 1048576.0, st.value("seconds", 0.0) / 60.0, st.value("speed", 0.0),
+				 st.value("path", "").c_str());
+			std::string ds;
+			for (auto &x : st.value("decisions", json::array()))
+				if (x.is_string())
+					ds += (ds.empty() ? "" : ", ") + x.get<std::string>();
+			set_job(job, "listo", 1, ds.empty() ? std::string(d) : ds + " · " + d);
+		} else
+			set_job(job, "error", 1, st.value("error", "ver " + u8(g_data_dir / ("render_" + job + ".log"))));
+		fs::remove(pf, e2);
+		fs::remove(fs::path(status.string() + ".ffprog"), e2);
+	}).detach();
+	return job;
+}
+
+
+// ---------------------------------------------------------------- aviso al terminar de grabar
+static json pro_render_settings()
+{
+	json r = load_settings().value("render", json::object());
+	if (!r.contains("ask_after_record"))
+		r["ask_after_record"] = true;
+	return r;
+}
+
+static void pro_ask_render(std::string file)
+{
+#ifdef _WIN32
+	std::error_code ec;
+	fs::path fp = fs::u8path(file);
+	double mb = (double)fs::file_size(fp, ec) / 1048576.0;
+	fs::path od = pro_render_dir();
+	char size[64];
+	snprintf(size, sizeof(size), "%.0f MB", mb);
+	std::string msg = "Terminaste de grabar «" + u8(fp.filename()) + "» (" + size + ").\n\n¿Quieres renderizarlo con Render PRO?\n" +
+			  "Voz limpia, volumen estándar de redes, luz, color y nitidez ajustados solo lo necesario. El original no se toca.\n\n" +
+			  "Se guardará en: " + u8(od) + "\n\n(Puedes desactivar este aviso en el panel, en Render PRO.)";
+	int r = MessageBoxW(nullptr, fs::u8path(msg).wstring().c_str(), L"AI Viral Clips — Render PRO",
+			    MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
+	if (r != IDYES) {
+		logln("Render PRO: el creador dijo que no a «" + u8(fp.filename()) + "»");
+		return;
+	}
+	json preset = pro_render_settings().value("preset", json::object());
+	fs::create_directories(od, ec);
+	pro_start_render(file, od, preset);
+	std::string url = "http://127.0.0.1:" + std::to_string(g_port) + "/#render";
+	std::wstring w(url.begin(), url.end());
+	ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#else
+	logln("Render PRO: grabación nueva " + file + " (el aviso solo existe en Windows)");
+#endif
+}
+
+static void pro_record_watch()
+{
+	std::string last;
+	bool init = false;
+	for (;;) {
+		std::this_thread::sleep_for(std::chrono::seconds(2));
+		json o = obs_status();
+		std::string cur = o.value("last_recording", "");
+		if (!init) {
+			last = cur; // no preguntar por grabaciones de antes de abrir el panel
+			init = !o.empty();
+			continue;
+		}
+		if (cur.empty() || cur == last)
+			continue;
+		last = cur;
+		std::error_code ec;
+		if (!fs::exists(fs::u8path(cur), ec) || fs::file_size(fs::u8path(cur), ec) < 1024 * 1024)
+			continue;
+		if (pro_render_settings().value("ask_after_record", true))
+			std::thread(pro_ask_render, cur).detach();
+	}
+}
+
 static void pro_routes(httplib::Server &srv)
 {
 	static std::once_flag once;
-	std::call_once(once, [] { std::thread(pro_cleanup_auto_loop).detach(); });
+	std::call_once(once, [] {
+		std::thread(pro_cleanup_auto_loop).detach();
+		std::thread(pro_record_watch).detach();
+	});
 
-	srv.Get("/api/render/sources", [](const httplib::Request &, httplib::Response &res) { json_reply(res, pro_sources()); });
+	srv.Get("/api/render/sources", [](const httplib::Request &, httplib::Response &res) {
+		json j = pro_sources();
+		j["settings"] = pro_render_settings();
+		json_reply(res, j);
+	});
+	srv.Post("/api/render/settings", [](const httplib::Request &req, httplib::Response &res) {
+		json b = body_json(req), st = load_settings();
+		if (b.contains("ask_after_record"))
+			st["render"]["ask_after_record"] = b.value("ask_after_record", true);
+		if (b.contains("preset") && b["preset"].is_object())
+			st["render"]["preset"] = b["preset"];
+		save_settings(st);
+		json_reply(res, {{"ok", true}, {"settings", pro_render_settings()}});
+	});
 	srv.Post("/api/render/pick-file", [](const httplib::Request &, httplib::Response &res) { json_reply(res, {{"path", pick_video_file()}}); });
 	srv.Post("/api/render/pick-folder", [](const httplib::Request &, httplib::Response &res) {
 		fs::path p = pick_folder_dialog(L"AI Viral Clips — ¿Dónde guardar el Render PRO?");
@@ -373,34 +491,12 @@ static void pro_routes(httplib::Server &srv)
 		if (!fs::is_directory(od, ec))
 			return json_reply(res, {{"error", "no se puede usar la carpeta de salida"}}, 400);
 		json preset = b.value("preset", json::object());
-		std::string job = add_job("render", "Render PRO · " + u8(fs::u8path(in).filename()));
-		fs::path status = g_data_dir / ("render_" + job + ".json");
-		fs::path pf = g_data_dir / ("render_" + job + "_preset.json");
-		write_file_atomic(pf, preset.dump());
-		std::thread([=]() {
-			std::error_code e2;
-			fs::remove(status, e2);
-			std::atomic<bool> stop{false};
-			std::thread w(pro_watch, job, status, &stop);
-			int rc = run_engine({"--master", in, "--out", u8(od), "--preset", u8(pf), "--status", u8(status)}, g_data_dir / ("render_" + job + ".log"));
-			stop = true;
-			w.join();
-			json st;
-			try {
-				st = json::parse(read_file(status));
-			} catch (...) {
-			}
-			if (rc == 0 && st.value("phase", "") == "listo") {
-				char d[200];
-				snprintf(d, sizeof(d), "%s · %.0f MB · %.1f min de render (%.2fx) · %s", st.value("encoder", "").c_str(),
-					 st.value("bytes", 0.0) / 1048576.0, st.value("seconds", 0.0) / 60.0, st.value("speed", 0.0),
-					 st.value("path", "").c_str());
-				set_job(job, "listo", 1, d);
-			} else
-				set_job(job, "error", 1, st.value("error", "ver " + u8(g_data_dir / ("render_" + job + ".log"))));
-			fs::remove(pf, e2);
-			fs::remove(fs::path(status.string() + ".ffprog"), e2);
-		}).detach();
+		{
+			json st = load_settings();
+			st["render"]["preset"] = preset; // el último preajuste se usa también en el aviso al terminar de grabar
+			save_settings(st);
+		}
+		std::string job = pro_start_render(in, od, preset);
 		json_reply(res, {{"ok", true}, {"job", job}, {"outdir", u8(od)}});
 	});
 	srv.Post("/api/render/reveal", [](const httplib::Request &req, httplib::Response &res) {

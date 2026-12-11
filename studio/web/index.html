@@ -111,6 +111,10 @@
           <div class="row"><button class="btn" id="lvOpenLib">Abrir biblioteca</button><span class="small muted" id="lvLibInfo"></span></div>
         </div>
         <div class="card">
+          <h4>Captura de pantalla</h4>
+          <label class="tg"><input type="checkbox" id="lvHideSelf"><span></span><div><b>OBS invisible en sus propias capturas</b><small>Al capturar el monitor donde está OBS, su ventana no sale grabada (sin «efecto espejo»). Desactívalo si quieres mostrar OBS en pantalla. Windows 10 2004 o posterior.</small></div></label>
+        </div>
+        <div class="card">
           <h4>Efectos de producción</h4>
           <p class="small muted">Salen dentro de la grabación y del directo, sin editar después. Funcionan aunque el Director esté apagado (necesitan la capa de efectos en la escena).</p>
           <div class="lv-set">
@@ -158,19 +162,24 @@
         <div class="lv-set">
           <label>Calidad<select id="rpQ"><option value="maximo">Máxima (más lento)</option><option value="alto" selected>Alta</option><option value="rapido">Rápida</option></select></label>
           <label>Códec<select id="rpCodec"><option value="hevc">HEVC/H.265 (mejor calidad por MB)</option><option value="h264">H.264 (máxima compatibilidad)</option></select></label>
-          <label>Resolución<select id="rpRes"><option value="original">Original</option><option value="1080p">1080p</option><option value="1440p">1440p (YouTube da más calidad)</option><option value="4k">4K</option></select></label>
-          <label>Color<select id="rpColor"><option value="natural">Natural</option><option value="vivo">Vivo</option><option value="cine">Cine</option><option value="ninguno">Sin cambios</option></select></label>
+          <label>Resolución<select id="rpRes"><option value="auto" selected>Automática (mín. 1080p)</option><option value="original">Original</option><option value="1080p">1080p</option><option value="1440p">1440p (YouTube da más calidad)</option><option value="4k">4K</option></select></label>
+          <label>Luz y color<select id="rpColor"><option value="auto" selected>Automático (analiza el vídeo)</option><option value="natural">Natural</option><option value="vivo">Vivo</option><option value="cine">Cine</option><option value="ninguno">Sin cambios</option></select></label>
           <label>Nitidez<input type="range" id="rpSharp" min="0" max="1.5" step="0.1" value="0.5"></label>
           <label>FPS<select id="rpFps"><option value="0">Original</option><option value="30">30</option><option value="60">60</option></select></label>
           <label class="tg"><input type="checkbox" id="rpCleanA" checked><span></span><div><b>Limpiar la voz</b><small>Quita zumbido y ruido de fondo, compresión suave</small></div></label>
           <label class="tg"><input type="checkbox" id="rpLoud" checked><span></span><div><b>Volumen estándar</b><small>−14 LUFS, pico −1 dB (YouTube, TikTok, Instagram)</small></div></label>
-          <label class="tg"><input type="checkbox" id="rpDen" checked><span></span><div><b>Reducir ruido de imagen</b><small>Útil con webcams y poca luz</small></div></label>
+          <label class="tg"><input type="checkbox" id="rpDen" checked><span></span><div><b>Reducir ruido de imagen</b><small>Más fuerte solo si hay poca luz</small></div></label>
+          <label class="tg"><input type="checkbox" id="rpFlick"><span></span><div><b>Quitar parpadeo</b><small>Luces LED o pantallas que parpadean en cámara</small></div></label>
         </div>
         <h4>3 · Dónde guardarlo</h4>
         <div class="row wrap"><span class="small" id="rpOut"></span><button class="btn" id="rpOutPick">Cambiar carpeta…</button></div>
         <div class="row"><button class="btn primary" id="rpGo" disabled>Renderizar</button><span class="small muted" id="rpSel">Ningún vídeo elegido</span></div>
       </div>
       <div class="lv-side">
+        <div class="card">
+          <h4>Al terminar de grabar</h4>
+          <label class="tg"><input type="checkbox" id="rpAsk"><span></span><div><b>Preguntar si quiero renderizar</b><small>Aparece un aviso «¿Quieres renderizar este vídeo?». Si dices que sí, usa el último preajuste y la carpeta elegida.</small></div></label>
+        </div>
         <div class="card">
           <h4>Renders</h4>
           <div id="rpJobs" class="rp-jobs"><p class="muted small">Todavía no hay renders en esta sesión.</p></div>

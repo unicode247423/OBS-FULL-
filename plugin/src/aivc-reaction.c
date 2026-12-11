@@ -260,8 +260,12 @@ static void config_load(void)
 			R.cfg_mtime = stt.st_mtime;
 	}
 	bfree(p);
-	if (!d)
+	if (!d) {
+		obs_data_t *e = obs_data_create(); /* sin archivo todavía: valores por defecto (p. ej. OBS invisible en sus capturas) */
+		live_config_load(e);
+		obs_data_release(e);
 		return;
+	}
 	R.gestures_on = obs_data_get_bool(d, "gestures_enabled");
 	R.director_on = obs_data_get_bool(d, "director_enabled");
 	obs_data_set_default_bool(d, "require_activation", true);

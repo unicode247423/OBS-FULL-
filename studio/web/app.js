@@ -1532,6 +1532,7 @@ function lvFill() {
   $('#lvMinShot').value = c.min_shot_s ?? 5; $('#lvManual').value = c.manual_pause_s ?? 30; $('#lvTalk').value = c.talk_to_cam_s ?? 6;
   $('#lvIdle').value = c.idle_pause_s ?? 45; $('#lvMemeCd').value = c.meme_cooldown_s ?? 45; $('#lvSoundCd').value = c.sound_cooldown_s ?? 20;
   $('#lvCorner').value = c.meme_corner || 'tr'; $('#lvVol').value = c.volume ?? 0.8;
+  $('#lvHideSelf').checked = c.hide_self !== false;
   $('#fxIntro').checked = c.fx_intro !== false; $('#fxTrans').checked = c.fx_trans !== false;
   $('#fxIntroText').value = c.fx_intro_text || ''; $('#fxIntroSub').value = c.fx_intro_sub || ''; $('#fxOutro').value = c.fx_outro_text || '';
   $('#fxStyle').value = c.fx_trans_style || 'auto'; $('#fxMs').value = c.fx_trans_ms ?? 800;
@@ -1619,6 +1620,7 @@ const fxRead = () => ({
   fx_outro_text: $('#fxOutro').value.trim(), fx_trans_style: $('#fxStyle').value, fx_trans_ms: +$('#fxMs').value, fx_color: $('#fxC1').value, fx_color2: $('#fxC2').value,
 });
 $('#fxSave').onclick = () => lvSaveCfg(fxRead(), 'Efectos guardados');
+$('#lvHideSelf').onchange = () => lvSaveCfg({ hide_self: $('#lvHideSelf').checked }, $('#lvHideSelf').checked ? 'OBS ya no sale en sus propias capturas' : 'OBS vuelve a verse en las capturas');
 $$('[data-fx]').forEach((b) => (b.onclick = async () => {
   await lvSaveCfg(fxRead());
   const k = b.dataset.fx, st = k === 'sel' ? ($('#fxStyle').value === 'auto' ? 'barrido' : $('#fxStyle').value) : k;
@@ -1641,6 +1643,14 @@ async function rpLoad() {
   const S = RP.src;
   $('#rpRecDir').textContent = S.rec_dir ? 'Grabaciones de OBS: ' + S.rec_dir : 'Abre OBS para ver tus grabaciones aquí';
   $('#rpOut').textContent = S.outdir;
+  const set = S.settings || {}, pr = set.preset || {};
+  $('#rpAsk').checked = set.ask_after_record !== false;
+  if (!RP.filled && pr.quality) {
+    RP.filled = true;
+    $('#rpQ').value = pr.quality; $('#rpCodec').value = pr.codec || 'hevc'; $('#rpRes').value = pr.resolution || 'auto'; $('#rpColor').value = pr.color || 'auto';
+    $('#rpSharp').value = pr.sharpen ?? 0.5; $('#rpFps').value = pr.fps ?? 0; $('#rpCleanA').checked = pr.clean_audio !== false; $('#rpLoud').checked = pr.loudnorm !== false;
+    $('#rpDen').checked = pr.video_denoise !== false; $('#rpFlick').checked = !!pr.deflicker;
+  }
   const it = (x, k) => `<div class="rp-it" data-p="${esc(x.path)}"><b>${k}</b><span>${esc(x.name)}</span><small>${fmtMB(x.bytes)} · ${fmtDate(x.mtime)}</small></div>`;
   const rows = [...(S.recordings || []).map((x) => it(x, '🎬')), ...(S.clips || []).slice(0, 15).map((x) => it(x, '✂'))];
   $('#rpList').innerHTML = rows.length ? rows.join('') : '<p class="muted small">No hay grabaciones ni clips todavía. Usa «Elegir archivo…».</p>';
@@ -1668,9 +1678,11 @@ $('#rpOutPick').onclick = async () => { const r = await api('/api/render/pick-fo
 $('#rpGo').onclick = async () => {
   if (!RP.sel) return;
   const preset = { quality: $('#rpQ').value, codec: $('#rpCodec').value, resolution: $('#rpRes').value, color: $('#rpColor').value, sharpen: +$('#rpSharp').value,
-    fps: +$('#rpFps').value, clean_audio: $('#rpCleanA').checked, loudnorm: $('#rpLoud').checked, video_denoise: $('#rpDen').checked };
+    fps: +$('#rpFps').value, clean_audio: $('#rpCleanA').checked, loudnorm: $('#rpLoud').checked, video_denoise: $('#rpDen').checked, deflicker: $('#rpFlick').checked };
   try { await api('/api/render/start', { method: 'POST', body: { input: RP.sel, outdir: $('#rpOut').textContent, preset } }); toast('Render PRO en marcha: puedes seguir grabando'); } catch (e) { toast(e.message); }
 };
+$('#rpAsk').onchange = () => api('/api/render/settings', { method: 'POST', body: { ask_after_record: $('#rpAsk').checked } })
+  .then(() => toast($('#rpAsk').checked ? 'Te preguntaré al terminar cada grabación' : 'Ya no preguntaré al terminar de grabar')).catch((e) => toast(e.message));
 window.addEventListener('hashchange', () => { if (location.hash === '#render') { rpLoad(); if (!RP.timer) rpTick(); } });
 if (location.hash === '#render') { rpLoad(); rpTick(); }
 

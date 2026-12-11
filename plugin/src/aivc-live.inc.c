@@ -66,6 +66,8 @@ static struct {
 	bool floor_ok, talk_hold;
 	/* efectos de producción (independientes del Director): intro, transiciones propias, cierre */
 	bool fx_intro, fx_trans, was_air;
+	bool hide_self; /* OBS invisible en sus propias capturas (sin «efecto espejo») */
+	uint64_t hide_last_ns;
 	char fx_style[16], fx_scene[128], fx_skip[128];
 	uint64_t fx_skip_until, apply_at_ns, finish_at_ns;
 	uint32_t steps, switches, memes, sounds, zooms;
@@ -139,6 +141,7 @@ static void live_config_load(obs_data_t *d)
 	obs_data_set_default_bool(l, "sounds", true);
 	obs_data_set_default_bool(l, "reactions", true);
 	obs_data_set_default_bool(l, "fx_intro", true);
+	obs_data_set_default_bool(l, "hide_self", true);
 	obs_data_set_default_bool(l, "fx_trans", true);
 	obs_data_set_default_string(l, "fx_trans_style", "auto");
 	bool was = LV.enabled;
@@ -157,6 +160,8 @@ static void live_config_load(obs_data_t *d)
 	LV.cfg.sounds = obs_data_get_bool(l, "sounds");
 	LV.cfg.reactions = obs_data_get_bool(l, "reactions");
 	LV.fx_intro = obs_data_get_bool(l, "fx_intro");
+	LV.hide_self = obs_data_get_bool(l, "hide_self");
+	LV.hide_last_ns = 0; /* aplicar ya */
 	LV.fx_trans = obs_data_get_bool(l, "fx_trans");
 	snprintf(LV.fx_style, sizeof(LV.fx_style), "%s", obs_data_get_string(l, "fx_trans_style"));
 	obs_data_t *ro = obs_data_get_obj(l, "roles"), *vo = obs_data_get_obj(l, "vroles");
@@ -311,6 +316,7 @@ static void live_write_state(void)
 	obs_data_set_bool(d, "vertical", LV.vertical);
 	obs_data_set_bool(d, "aitum", live_aitum());
 	obs_data_set_bool(d, "fx_intro", LV.fx_intro);
+	obs_data_set_bool(d, "hide_self", LV.hide_self);
 	obs_data_set_bool(d, "fx_trans", LV.fx_trans);
 	obs_data_set_bool(d, "live", LV.sig.live);
 	obs_data_set_string(d, "scene", J.scene);
@@ -386,8 +392,46 @@ static void live_ui_finish(void *p)
 }
 
 /* ---------------------------------------------------------------- bucle (hilo de vídeo; barato) */
+
+/*
+ * «OBS no se graba a sí mismo»: marca las ventanas de OBS (principal, proyectores, paneles sueltos y diálogos) con
+ * WDA_EXCLUDEFROMCAPTURE. La captura de pantalla de OBS, la de Windows y las de otros programas las ven como si no
+ * estuvieran, así desaparece el efecto espejo al capturar el monitor donde está OBS. Windows 10 2004 o posterior.
+ * Se puede desactivar desde el panel (WDA_NONE).
+ */
+#ifndef WDA_EXCLUDEFROMCAPTURE
+#define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+static int g_hide_changed;
+static BOOL CALLBACK live_hide_enum(HWND h, LPARAM on)
+{
+	DWORD pid = 0;
+	GetWindowThreadProcessId(h, &pid);
+	if (pid != GetCurrentProcessId() || !IsWindowVisible(h))
+		return TRUE;
+	DWORD cur = 0;
+	GetWindowDisplayAffinity(h, &cur);
+	DWORD want = on ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
+	if (cur != want && SetWindowDisplayAffinity(h, want))
+		g_hide_changed++;
+	return TRUE;
+}
+static void live_ui_hide(void *p)
+{
+	bool on = p != NULL;
+	g_hide_changed = 0;
+	EnumWindows(live_hide_enum, (LPARAM)on);
+	if (g_hide_changed)
+		blog(LOG_INFO, "[ai-viral-clips] OBS %s sus propias capturas (%d ventana/s)", on ? "invisible en" : "visible otra vez en",
+		     g_hide_changed);
+}
+
 static void live_tick(uint64_t t)
 {
+	if (t - LV.hide_last_ns > 2000000000ULL) { /* ventanas nuevas (proyectores, diálogos) cada 2 s */
+		LV.hide_last_ns = t;
+		obs_queue_task(OBS_TASK_UI, live_ui_hide, LV.hide_self ? (void *)1 : NULL, false);
+	}
 	if (!LV.mx_ok)
 		return;
 	obs_sceneitem_t *cam = NULL;
