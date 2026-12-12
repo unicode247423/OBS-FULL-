@@ -1204,6 +1204,11 @@ static bool vc_state_item_cb(obs_scene_t *scene, obs_sceneitem_t *it, void *p)
 	obs_data_set_bool(d, "visible", obs_sceneitem_visible(it));
 	obs_data_set_bool(d, "locked", obs_sceneitem_locked(it));
 	obs_data_set_bool(d, "overlay", strcmp(obs_source_get_name(src), VC_OVERLAY) == 0);
+	obs_data_set_bool(d, "src_showing", obs_source_showing(src));
+	obs_data_set_bool(d, "src_active", obs_source_active(src));
+	obs_data_set_int(d, "src_w", obs_source_get_width(src));
+	obs_data_set_int(d, "src_h", obs_source_get_height(src));
+	obs_data_set_bool(d, "src_enabled", obs_source_enabled(src));
 	/* caja en píxeles del lienzo: esquinas del cuadrado unidad transformadas */
 	struct matrix4 m;
 	obs_sceneitem_get_box_transform(it, &m);
