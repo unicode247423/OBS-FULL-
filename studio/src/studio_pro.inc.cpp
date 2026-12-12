@@ -560,6 +560,38 @@ static void pro_routes(httplib::Server &srv)
 		res.set_header("Cache-Control", "no-store");
 		res.set_content(img, "image/jpeg");
 	});
+	// vídeo continuo (MJPEG) para el panel acoplado: el plugin escribe ~15 fps mientras alguien lo mira
+	srv.Get("/api/vcanvas/stream.mjpg", [](const httplib::Request &, httplib::Response &res) {
+		res.set_header("Cache-Control", "no-store");
+		auto last = std::make_shared<int64_t>(0);
+		auto ping = std::make_shared<int64_t>(0);
+		auto t0 = std::make_shared<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+		res.set_chunked_content_provider("multipart/x-mixed-replace; boundary=aivcframe", [last, ping, t0](size_t, httplib::DataSink &sink) {
+			int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			if (now - *t0 > 30 * 60 * 1000) // 30 min por conexión; el panel se reconecta solo
+				return false;
+			if (now - *ping > 2500) { // pedirle al plugin que siga generando la vista previa
+				*ping = now;
+				std::string err;
+				studio_cmd({{"type", "vcanvas"}, {"text", "vc_preview"}}, err);
+			}
+			fs::path f = g_data_dir / "vcanvas_preview.jpg";
+			std::error_code ec;
+			auto ft = fs::last_write_time(f, ec);
+			int64_t stamp = ec ? 0 : (int64_t)ft.time_since_epoch().count();
+			if (stamp && stamp != *last) {
+				std::string img = read_file(f);
+				if (img.size() > 100 && img[0] == (char)0xFF && img[1] == (char)0xD8) {
+					*last = stamp;
+					std::string head = "--aivcframe\r\nContent-Type: image/jpeg\r\nContent-Length: " + std::to_string(img.size()) + "\r\n\r\n";
+					if (!sink.write(head.data(), head.size()) || !sink.write(img.data(), img.size()) || !sink.write("\r\n", 2))
+						return false;
+				}
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(40));
+			return sink.is_writable();
+		});
+	});
 	srv.Post("/api/vcanvas/cmd", [](const httplib::Request &req, httplib::Response &res) {
 		std::string text = body_json(req).value("text", ""), err;
 		if (text.rfind("vc_", 0) != 0 || text.size() > 1000)

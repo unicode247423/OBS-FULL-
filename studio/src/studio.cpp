@@ -1897,7 +1897,7 @@ int studio_main(int argc, char **argv)
 
 	httplib::Server srv;
 	srv.set_payload_max_length(4 * 1024 * 1024);
-	srv.new_task_queue = [] { return new httplib::ThreadPool(8); };
+	srv.new_task_queue = [] { return new httplib::ThreadPool(12); }; // + vistas previas verticales en directo (MJPEG)
 
 	// interfaz
 	srv.Get("/", [](const httplib::Request &, httplib::Response &res) { serve_file(g_web / "index.html", res); });

@@ -28,6 +28,8 @@
 
 #define DOCK_UUID "aiviralclipscreatorpanel00000001"
 #define DOCK_TITLE "PRO para OBS Studio"
+#define VDOCK_UUID "aiviralclipsverticalcanvas000001"
+#define VDOCK_TITLE "Vertical 9:16"
 
 static void json_str(struct dstr *out, const char *s)
 {
@@ -505,6 +507,9 @@ void aivc_dock_register(void)
 		return;
 	}
 
+	struct dstr vurl = {0}; /* panel del lienzo vertical: el mismo cargador abre la vista vertical */
+	dstr_printf(&vurl, "%s?v=vertical", url);
+	bool vours = false;
 	obs_data_t *st = dock_state_load();
 	bool installed = obs_data_get_bool(st, "installed");
 	bool restore = obs_data_get_bool(st, "restore");
@@ -531,6 +536,21 @@ void aivc_dock_register(void)
 		const char *u = obs_data_get_string(it, "url");
 		const char *id = obs_data_get_string(it, "uuid");
 		bool mine = strcmp(id, DOCK_UUID) == 0;
+		if (strcmp(id, VDOCK_UUID) == 0) { /* panel vertical: se conserva (con la ruta del cargador al día) */
+			vours = true;
+			if (strcmp(u, vurl.array) != 0)
+				changed = true;
+			if (!first)
+				dstr_cat(&out, ", ");
+			first = false;
+			dstr_cat(&out, "{\"title\": ");
+			json_str(&out, title);
+			dstr_cat(&out, ", \"url\": ");
+			json_str(&out, vurl.array);
+			dstr_cat(&out, ", \"uuid\": \"" VDOCK_UUID "\"}");
+			obs_data_release(it);
+			continue;
+		}
 		if (!mine && is_panel_url(u)) {
 			/* panel añadido a mano con la misma dirección: se sustituye por el nativo para no duplicarlo */
 			blog_dock(LOG_INFO, "Panel acoplable: se retira el panel duplicado «%s» (%s)", title, u);
@@ -542,6 +562,11 @@ void aivc_dock_register(void)
 			changed = true;
 			obs_data_release(it);
 			continue;
+		}
+		if (mine && strcmp(title, "AI Viral Clips") == 0) { /* nombre antiguo: pasa a «PRO para OBS Studio» y se recoloca */
+			title = DOCK_TITLE;
+			placed = false;
+			changed = true;
 		}
 		if (mine) {
 			ours = true;
@@ -572,6 +597,19 @@ void aivc_dock_register(void)
 		json_str(&out, url);
 		dstr_cat(&out, ", \"uuid\": \"" DOCK_UUID "\"}");
 		changed = true;
+	}
+	if (!vours && !obs_data_get_bool(st, "v_installed")) { /* una sola vez: si el creador lo cierra, no vuelve solo */
+		if (!first)
+			dstr_cat(&out, ", ");
+		first = false;
+		dstr_cat(&out, "{\"title\": ");
+		json_str(&out, VDOCK_TITLE);
+		dstr_cat(&out, ", \"url\": ");
+		json_str(&out, vurl.array);
+		dstr_cat(&out, ", \"uuid\": \"" VDOCK_UUID "\"}");
+		obs_data_set_bool(st, "v_installed", true);
+		changed = true;
+		blog_dock(LOG_INFO, "Panel acoplable «%s» registrado", VDOCK_TITLE);
 	}
 	dstr_cat(&out, "]");
 
@@ -609,6 +647,9 @@ void aivc_dock_register(void)
 		dock_state_save(st);
 	}
 
+	if (obs_data_get_bool(st, "v_installed"))
+		dock_state_save(st);
+	dstr_free(&vurl);
 	dstr_free(&out);
 	obs_data_array_release(arr);
 	obs_data_release(root);

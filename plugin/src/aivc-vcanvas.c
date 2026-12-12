@@ -148,6 +148,7 @@ static void vc_msg(bool ok, const char *fmt, ...)
 
 /* ------------------------------------------------------------------ ajustes (vcanvas.json en la config del plugin) */
 static void vc_settings_save(obs_data_t *scenes_backup);
+static int vc_import_into(obs_scene_t *dst);
 
 static obs_data_t *vc_settings_file(void)
 {
@@ -175,7 +176,7 @@ static obs_data_t *vc_settings_load(void)
 	VC.rec_with_main = obs_data_get_bool(d, "rec_with_main");
 	VC.str_with_main = obs_data_get_bool(d, "str_with_main");
 	snprintf(VC.server, sizeof(VC.server), "%s", obs_data_get_string(d, "server"));
-	obs_data_set_default_bool(d, "win_open", true);
+	obs_data_set_default_bool(d, "win_open", false);
 	VC.win_open = obs_data_get_bool(d, "win_open");
 	VC.win_x = (int)obs_data_get_int(d, "win_x");
 	VC.win_y = (int)obs_data_get_int(d, "win_y");
@@ -678,7 +679,7 @@ static bool vc_attach(void)
 		if (!f.count) {
 			obs_scene_t *sc = CA.scene_create(VC.canvas, "Vertical 1");
 			if (sc) {
-				vc_overlay_in(sc);
+				vc_import_into(sc); /* no empieza vacía: cámara arriba y contenido abajo, desde la escena horizontal */
 				obs_scene_release(sc);
 			}
 			f = (struct vc_find){0};
@@ -938,7 +939,7 @@ static void vc_preview_frame(void *param, struct video_data *frame)
 {
 	(void)param;
 	uint64_t now = os_gettime_ns();
-	if (now - VC.pv_last < 180000000ULL) /* ~5 fotogramas por segundo bastan para colocar cosas */
+	if (now - VC.pv_last < 66000000ULL) /* ~15 fotogramas por segundo: vista previa fluida en el panel */
 		return;
 	VC.pv_last = now;
 	int w = VC.pv_w, h = VC.pv_h;
@@ -958,7 +959,7 @@ static void vc_preview_frame(void *param, struct video_data *frame)
 				memcpy(tight + (size_t)y * w * 4, rgba + (size_t)y * ls, (size_t)w * 4);
 			rgba = tight;
 		}
-		stbi_write_jpg_to_func(vc_jpg_write, f, w, h, 4, rgba, 72);
+		stbi_write_jpg_to_func(vc_jpg_write, f, w, h, 4, rgba, 78);
 		bfree(tight);
 		fclose(f);
 		os_rename(p, dst);
@@ -977,8 +978,8 @@ static void vc_preview_start(void)
 		return;
 	struct video_scale_info conv = {0};
 	conv.format = VIDEO_FORMAT_RGBA;
-	conv.width = 270;
-	conv.height = (uint32_t)((double)vi->height * 270.0 / (double)(vi->width ? vi->width : 1));
+	conv.width = 360;
+	conv.height = (uint32_t)((double)vi->height * 360.0 / (double)(vi->width ? vi->width : 1));
 	conv.range = VIDEO_RANGE_FULL;
 	conv.colorspace = VIDEO_CS_709;
 	VC.pv_video = v;
@@ -1068,6 +1069,29 @@ static bool vc_state_source_cb(void *p, obs_source_t *src)
 	return true;
 }
 
+static void vc_types(obs_data_t *d)
+{
+	obs_data_array_t *arr = obs_data_array_create();
+	const char *id;
+	for (size_t i = 0; obs_enum_input_types(i, &id); i++) {
+		uint32_t fl = obs_get_source_output_flags(id);
+		if (fl & (OBS_SOURCE_DEPRECATED | OBS_SOURCE_CAP_DISABLED))
+			continue;
+		if (strncmp(id, "aivc_", 5) == 0 && strcmp(id, "aivc_jarvis_voice") != 0)
+			continue; /* filtros/fuentes internas del propio plugin */
+		const char *nm = obs_source_get_display_name(id);
+		if (!nm || !*nm)
+			continue;
+		obs_data_t *t = obs_data_create();
+		obs_data_set_string(t, "id", id);
+		obs_data_set_string(t, "name", nm);
+		obs_data_array_push_back(arr, t);
+		obs_data_release(t);
+	}
+	obs_data_set_array(d, "types", arr);
+	obs_data_array_release(arr);
+}
+
 static void vc_write_state(void)
 {
 	obs_data_t *d = obs_data_create();
@@ -1093,6 +1117,7 @@ static void vc_write_state(void)
 	obs_enum_sources(vc_state_source_cb, srcs);
 	obs_data_set_array(d, "sources", srcs);
 	obs_data_array_release(srcs);
+	vc_types(d);
 	uint64_t now = os_gettime_ns();
 	bool rec = VC.rec && obs_output_active(VC.rec), str = VC.str && obs_output_active(VC.str);
 	obs_data_set_bool(d, "rec", rec);
@@ -1231,10 +1256,82 @@ static obs_sceneitem_t *vc_item(const char *scene, const char *id, obs_scene_t *
 	return sc && id ? obs_scene_find_sceneitem_by_id(sc, (int64_t)strtoll(id, NULL, 10)) : NULL;
 }
 
+
+/* Importa la escena horizontal en el aire a una escena vertical: la cámara arriba (⅓) y el contenido principal
+   (juego, pantalla, ventana, navegador o multimedia) abajo (⅔). Las fuentes se comparten, no se duplican. */
+struct vc_imp {
+	obs_source_t *cam, *content;
+	int n;
+	obs_source_t *others[16];
+};
+static bool vc_imp_cb(obs_scene_t *scene, obs_sceneitem_t *it, void *p)
+{
+	(void)scene;
+	struct vc_imp *c = p;
+	obs_source_t *s = obs_sceneitem_get_source(it);
+	if (!s || !obs_sceneitem_visible(it) || strncmp(obs_source_get_name(s), "AIVC ", 5) == 0)
+		return true;
+	const char *id = obs_source_get_unversioned_id(s);
+	uint32_t fl = obs_source_get_output_flags(s);
+	if (!(fl & OBS_SOURCE_VIDEO))
+		return true;
+	if (!c->cam && (strcmp(id, "dshow_input") == 0 || strcmp(id, "av_capture_input") == 0))
+		c->cam = s;
+	else if (!c->content && (strcmp(id, "game_capture") == 0 || strcmp(id, "monitor_capture") == 0 ||
+				 strcmp(id, "window_capture") == 0 || strcmp(id, "browser_source") == 0 ||
+				 strcmp(id, "ffmpeg_source") == 0 || strcmp(id, "vlc_source") == 0 || strcmp(id, "scene") == 0))
+		c->content = s;
+	else if (c->n < 16)
+		c->others[c->n++] = s;
+	return true;
+}
+static int vc_import_into(obs_scene_t *dst)
+{
+	obs_source_t *cur = obs_frontend_get_current_scene();
+	obs_scene_t *sc = cur ? obs_scene_from_source(cur) : NULL;
+	struct vc_imp c = {0};
+	if (sc)
+		obs_scene_enum_items(sc, vc_imp_cb, &c);
+	int added = 0;
+	if (c.content) {
+		obs_sceneitem_t *it = obs_scene_add(dst, c.content);
+		if (it) {
+			vc_layout(it, c.cam ? "bottom23" : "fill");
+			added++;
+		}
+	}
+	if (c.cam) {
+		obs_sceneitem_t *it = obs_scene_add(dst, c.cam);
+		if (it) {
+			vc_layout(it, c.content ? "top3" : "fill");
+			added++;
+		}
+	}
+	if (!added && c.n) { /* escena sin cámara ni captura reconocible: la primera fuente de vídeo, llenando */
+		obs_sceneitem_t *it = obs_scene_add(dst, c.others[0]);
+		if (it) {
+			vc_layout(it, "fill");
+			added++;
+		}
+	}
+	vc_overlay_in(dst);
+	obs_source_release(cur);
+	return added;
+}
+
 static bool vc_overlay_scene_cb(void *p, obs_source_t *src)
 {
 	(void)p;
 	vc_overlay_in(obs_scene_from_source(src));
+	return true;
+}
+
+static bool vc_count_cb(obs_scene_t *sc, obs_sceneitem_t *it, void *p)
+{
+	(void)sc;
+	obs_source_t *s = obs_sceneitem_get_source(it);
+	if (s && strcmp(obs_source_get_name(s), VC_OVERLAY) != 0)
+		(*(int *)p)++;
 	return true;
 }
 
@@ -1246,9 +1343,15 @@ static void vc_command(char *text)
 		return;
 	if (strcmp(cmd, "vc_enable") == 0) {
 		VC.enabled = true;
-		VC.win_open = true; /* como Aitum: al activar aparece la vista previa flotante */
-		if (vc_attach())
+		if (vc_attach()) {
+			obs_scene_t *sc = vc_scene(VC.cur);
+			int n = 0;
+			if (sc)
+				obs_scene_enum_items(sc, vc_count_cb, &n);
+			if (sc && n == 0) /* escena vacía (solo la capa de efectos): traer cámara y contenido */
+				vc_import_into(sc);
 			vc_msg(true, "lienzo vertical %dx%d activo junto al horizontal", VC.w, VC.h);
+		}
 		else
 			VC.enabled = false;
 		vc_save_now();
@@ -1420,12 +1523,14 @@ static void vc_command(char *text)
 		char *sn = vc_next(&s), *kind = vc_next(&s), *nm = vc_next(&s);
 		obs_scene_t *sc = sn ? vc_scene(sn) : NULL;
 		const char *id = kind ? vc_kind_id(kind) : NULL;
+		if (!id && kind && obs_source_get_display_name(kind))
+			id = kind; /* cualquier tipo de fuente de OBS por su id */
 		if (!sc || !id) {
 			vc_msg(false, "tipo de fuente no válido");
 			return;
 		}
 		char name[128];
-		vc_unique_name(nm && *nm ? nm : kind, name, sizeof(name), false);
+		vc_unique_name(nm && *nm ? nm : (vc_kind_id(kind) ? kind : obs_source_get_display_name(id)), name, sizeof(name), false);
 		obs_source_t *so = obs_source_create(id, name, NULL, NULL);
 		if (!so) {
 			vc_msg(false, "este OBS no tiene el tipo de fuente «%s»", kind);
@@ -1433,7 +1538,7 @@ static void vc_command(char *text)
 		}
 		obs_sceneitem_t *it = obs_scene_add(sc, so);
 		if (it)
-			vc_layout(it, strcmp(kind, "camara") == 0 ? "top3" : "fill");
+			vc_layout(it, (strcmp(id, "dshow_input") == 0 || strcmp(id, "av_capture_input") == 0) ? "top3" : "fill");
 		vc_overlay_in(sc);
 		obs_frontend_open_source_properties(so); /* el creador la configura con la ventana normal de OBS */
 		obs_source_release(so);
@@ -1487,6 +1592,17 @@ static void vc_command(char *text)
 		else if (strcmp(act, "filters") == 0)
 			obs_frontend_open_source_filters(src);
 		VC.dirty = true;
+		return;
+	}
+	if (strcmp(cmd, "vc_import") == 0) { /* vc_import \t escena */
+		char *sn = vc_next(&s);
+		obs_scene_t *sc = sn ? vc_scene(sn) : NULL;
+		if (sc) {
+			int n = vc_import_into(sc);
+			vc_msg(n > 0, n > 0 ? "escena horizontal importada: cámara arriba y contenido abajo (muévelos a tu gusto)"
+					    : "la escena horizontal no tiene cámara ni captura que importar");
+			VC.dirty = true;
+		}
 		return;
 	}
 	if (strcmp(cmd, "vc_overlay") == 0) {

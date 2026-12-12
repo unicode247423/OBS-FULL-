@@ -6,6 +6,10 @@ let clips = [], status = {}, accounts = {}, storage = null, cur = null, curFmt =
 // abierto como panel acoplado de OBS (el cargador añade ?dock=1)
 const DOCK = new URLSearchParams(location.search).has('dock');
 document.body.classList.toggle('dock', DOCK);
+// panel acoplado «Vertical 9:16» (como el de Aitum): solo el lienzo vertical, sin el menú lateral
+const DOCKV = new URLSearchParams(location.search).get('dock') === 'vertical';
+document.body.classList.toggle('dockv', DOCKV);
+if (DOCKV && location.hash !== '#vertical') location.hash = '#vertical';
 
 const api = async (path, opts = {}) => {
   const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
@@ -1780,6 +1784,14 @@ function vcRender() {
   const prev = $('#vcExisting').value;
   $('#vcExisting').innerHTML = (S.sources || []).map((x) => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('') || '<option value="">(no hay fuentes)</option>';
   if (prev) $('#vcExisting').value = prev;
+  // tipos de fuente: los de este OBS (como su botón «+»), los habituales primero
+  const types = S.types || [];
+  if (types.length && $('#vcKind').dataset.n != types.length) {
+    const top = ['dshow_input', 'game_capture', 'monitor_capture', 'window_capture', 'browser_source', 'image_source', 'ffmpeg_source', 'text_gdiplus', 'color_source'];
+    const sorted = [...types].sort((a, b) => ((top.indexOf(a.id) + 1 || 99) - (top.indexOf(b.id) + 1 || 99)) || a.name.localeCompare(b.name, 'es'));
+    $('#vcKind').innerHTML = sorted.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+    $('#vcKind').dataset.n = types.length;
+  }
   // cajas sobre la vista previa
   vcBoxes();
   // salidas
@@ -1857,17 +1869,18 @@ async function vcTick() {
     vcRender();
   } catch (e) {}
   // vista previa: el plugin solo la genera mientras se pide
-  if (VC.st?.attached && Date.now() - VC.pvPing > 2500) { VC.pvPing = Date.now(); vcCmd('vc_preview'); }
   VC.timer = setTimeout(vcTick, 700);
 }
 function vcPreviewLoop() {
-  if (location.hash !== '#vertical') { VC.pvTimer = null; return; }
-  if (VC.st?.attached) {
-    const img = new Image();
-    img.onload = () => { $('#vcImg').src = img.src; };
-    img.src = '/api/vcanvas/preview.jpg?t=' + Date.now();
+  if (location.hash !== '#vertical') { VC.pvTimer = null; $('#vcImg').removeAttribute('src'); VC.streaming = false; return; }
+  const img = $('#vcImg');
+  if (VC.st?.attached && !VC.streaming) {
+    VC.streaming = true;
+    img.onerror = () => { VC.streaming = false; }; // se reintenta en la siguiente vuelta
+    img.src = '/api/vcanvas/stream.mjpg?t=' + Date.now();
   }
-  VC.pvTimer = setTimeout(vcPreviewLoop, 220);
+  if (!VC.st?.attached && VC.streaming) { VC.streaming = false; img.removeAttribute('src'); }
+  VC.pvTimer = setTimeout(vcPreviewLoop, 2000);
 }
 function vcStart() { if (!VC.timer) vcTick(); if (!VC.pvTimer) vcPreviewLoop(); }
 
@@ -1879,6 +1892,7 @@ $('#vcDelScene').onclick = () => { const sc = vcScene(); if (sc && confirm(`¿Bo
 $('#vcAddExisting').onclick = () => { const sc = vcScene(), n = $('#vcExisting').value; if (sc && n) vcCmd('vc_add', sc.name, n); };
 $('#vcAddNew').onclick = () => { const sc = vcScene(); if (sc) { vcCmd('vc_new', sc.name, $('#vcKind').value, $('#vcKindName').value.trim()); $('#vcKindName').value = ''; toast('Configúrala en la ventana de OBS que se abre'); } };
 $('#vcOverlay').onclick = () => vcCmd('vc_overlay');
+$('#vcImport').onclick = () => { const sc = vcScene(); if (sc) vcCmd('vc_import', sc.name); };
 $('#vcWin').onclick = () => vcCmd('vc_window', VC.st?.window ? 0 : 1);
 $$('#vcSel [data-lay]').forEach((b) => (b.onclick = () => { const sc = vcScene(); if (sc && VC.sel) vcCmd('vc_item', sc.name, VC.sel, 'layout', b.dataset.lay); }));
 $$('#vcSel [data-ia]').forEach((b) => (b.onclick = () => {

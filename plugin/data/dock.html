@@ -24,7 +24,8 @@ const BASE = 'http://127.0.0.1:17860/';
 let tries = 0;
 function probe() {
   const img = new Image();
-  img.onload = () => location.replace(BASE + '?dock=1');
+  const v = new URLSearchParams(location.search).get('v'); // ?v=vertical → panel del lienzo vertical
+  img.onload = () => location.replace(BASE + (v === 'vertical' ? '?dock=vertical#vertical' : '?dock=1'));
   img.onerror = () => {
     tries++;
     if (tries === 20) document.getElementById('msg').textContent = 'Esperando al Panel del Creador… (se inicia con OBS)';
