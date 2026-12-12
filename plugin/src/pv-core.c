@@ -669,7 +669,16 @@ static void pv_attach(void)
 	pv_finish_attach();
 }
 
+static void pv_detach_ex(bool removing_for_exit);
 static void pv_detach(void)
+{
+	pv_detach_ex(false);
+}
+
+/* Al salir de OBS, como Aitum (CanvasDock::~CanvasDock): parar salidas, vaciar el canal, retirar el lienzo del render
+ * con obs_canvas_remove y soltarlo. Si solo se suelta, OBS lo destruye más tarde mientras su hilo de gráficos todavía
+ * convierte su vídeo (fallo visto el 2026-12-12 17:37 en render_convert_plane). OBS ya guardó la colección antes. */
+static void pv_detach_ex(bool removing_for_exit)
 {
 	if (!PV.canvas && !PV.trans)
 		return;
@@ -679,6 +688,8 @@ static void pv_detach(void)
 	pv_trans_show(false);
 	obs_source_release(PV.trans);
 	PV.trans = NULL;
+	if (removing_for_exit && PV.canvas)
+		obs_canvas_remove(PV.canvas);
 	obs_canvas_release(PV.canvas);
 	PV.canvas = NULL;
 	PV.cur[0] = 0;
@@ -733,7 +744,7 @@ void pv_core_event(enum obs_frontend_event event)
 			pv_attach(); /* el vídeo quedó pendiente porque había salidas activas */
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
-		pv_detach();
+		pv_detach_ex(true);
 		PV.exited = true;
 		break;
 	default:
