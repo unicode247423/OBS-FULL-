@@ -1365,7 +1365,6 @@ bool obs_module_load(void)
 	aivc_capture_register();
 	aivc_reaction_register(); /* AI Reaction Studio (gestos y director; la IA corre en aivc-vision) */
 	aivc_keep_awake();
-	aivc_capture_set_hide(true); /* desde el arranque: la ventana de OBS nunca llega a salir en su propia captura (luego manda el ajuste) */
 	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
 	obs_frontend_add_tools_menu_item("AI Viral Clips", tools_menu_cb, NULL);
 	obs_frontend_add_tools_menu_item(T("Menu.Studio"), studio_menu_cb, NULL);

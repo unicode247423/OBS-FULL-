@@ -46,16 +46,21 @@ static bool hide_applied = false;
 static float hide_timer = 0.0f;
 static float hide_refresh = 0.0f; /* >0: reiniciar las capturas de pantalla dentro de N s */
 
+/*
+ * Solo se oculta la VENTANA PRINCIPAL de OBS (la que provoca el efecto espejo al capturar el monitor).
+ * Los proyectores, el lienzo vertical (Aitum Vertical) y los paneles flotantes NO se tocan: suelen capturarse a
+ * propósito (TikTok LIVE Studio, otra app) y marcarlos los dejaba en negro. Si alguno quedó marcado por una versión
+ * anterior, se le quita la marca.
+ */
 #ifdef _WIN32
-static BOOL CALLBACK hide_enum_cb(HWND hwnd, LPARAM lp)
+static BOOL CALLBACK unhide_others_cb(HWND hwnd, LPARAM main)
 {
-	DWORD pid = 0;
+	DWORD pid = 0, cur = 0;
 	GetWindowThreadProcessId(hwnd, &pid);
-	if (pid != GetCurrentProcessId() || !IsWindowVisible(hwnd))
+	if (pid != GetCurrentProcessId() || hwnd == (HWND)main)
 		return TRUE;
-	DWORD want = (DWORD)lp, cur = 0;
-	if (GetWindowDisplayAffinity(hwnd, &cur) && cur != want)
-		SetWindowDisplayAffinity(hwnd, want);
+	if (GetWindowDisplayAffinity(hwnd, &cur) && cur != WDA_NONE)
+		SetWindowDisplayAffinity(hwnd, WDA_NONE);
 	return TRUE;
 }
 #endif
@@ -63,12 +68,11 @@ static BOOL CALLBACK hide_enum_cb(HWND hwnd, LPARAM lp)
 static void hide_apply(bool on)
 {
 #ifdef _WIN32
-	/* la ventana principal se marca aunque aún no sea visible: así OBS nunca llega a salir en su propia captura */
 	HWND main = (HWND)obs_frontend_get_main_window_handle();
 	DWORD cur = 0, want = on ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
-	if (main && GetWindowDisplayAffinity(main, &cur) && cur != want)
+	if (main && IsWindowVisible(main) && GetWindowDisplayAffinity(main, &cur) && cur != want)
 		SetWindowDisplayAffinity(main, want);
-	EnumWindows(hide_enum_cb, (LPARAM)want);
+	EnumWindows(unhide_others_cb, (LPARAM)main);
 #endif
 	if (on != hide_applied)
 		hide_refresh = 0.6f; /* la captura de pantalla puede conservar la última imagen con OBS dentro: se reinicia */
@@ -120,7 +124,7 @@ void aivc_capture_set_hide(bool on)
 
 void aivc_capture_tick(float seconds)
 {
-	/* ventanas nuevas (diálogos, paneles flotantes, proyectores) cada 1,5 s */
+	/* cada 1,5 s: la ventana principal marcada y las demás sin marcar */
 	if (hide_refresh > 0.0f) {
 		hide_refresh -= seconds;
 		if (hide_refresh <= 0.0f) {
