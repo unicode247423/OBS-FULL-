@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later — PRO para OBS Studio (Nathanael Diaz)
 # Etapa 0: compilar el plugin actual (sin cambios en su código) con Visual Studio contra OBS 32.2.2 y su Qt6.
 # Solo se ejecuta en la rama etapa0-msvc. No publica nada: deja un artefacto con el .dll y los registros.
-name: Etapa 0 · MSVC + Qt6 (OBS 32.2.2)
+name: MSVC + Qt6 (OBS 32.2.2) · etapa0 / pro-vertical
 on:
   push:
-    branches: [etapa0-msvc]
+    branches: [etapa0-msvc, pro-vertical]
   workflow_dispatch:
 permissions:
   contents: read
@@ -88,7 +88,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: etapa0-msvc
+          name: ${{ github.ref_name }}-msvc
           path: |
             out/
             logs/
