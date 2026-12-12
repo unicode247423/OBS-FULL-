@@ -139,6 +139,7 @@ static struct {
 	bool win_open;
 	int win_x, win_y, win_w, win_h;
 	bool exited;
+	bool trans_shown; /* inc_showing/inc_active hechos sobre la transición (como Aitum) */
 } VC = {.w = 1080, .h = 1920, .trans_ms = 300, .rec_kbps = 12000, .str_kbps = 6000};
 
 static void vc_msg(bool ok, const char *fmt, ...)
@@ -622,6 +623,23 @@ static void vc_window_hide(bool r) { (void)r; }
 static void vc_window_destroy(void) {}
 #endif
 
+
+/* como Aitum (SwapTransition): marcar la transición del lienzo como visible y activa; sin esto OBS no
+ * enciende las fuentes de las escenas verticales (pantalla y cámara quedan en 0x0 y no se dibuja nada) */
+static void vc_trans_show(bool on)
+{
+	if (!VC.trans || VC.trans_shown == on)
+		return;
+	if (on) {
+		obs_source_inc_showing(VC.trans);
+		obs_source_inc_active(VC.trans);
+	} else {
+		obs_source_dec_showing(VC.trans);
+		obs_source_dec_active(VC.trans);
+	}
+	VC.trans_shown = on;
+}
+
 /* ------------------------------------------------------------------ activar / desactivar */
 static bool vc_set_program(const char *name, bool animate)
 {
@@ -700,6 +718,7 @@ static bool vc_attach(void)
 	if (VC.trans) {
 		obs_transition_set_size(VC.trans, (uint32_t)VC.w, (uint32_t)VC.h);
 		CA.set_channel(VC.canvas, 0, VC.trans);
+		vc_trans_show(true);
 	}
 	pthread_mutex_unlock(&VC.mx);
 	/* escenas: las del lienzo, o la copia de esta colección, o una nueva */
@@ -755,6 +774,7 @@ static void vc_detach(bool remove)
 	VC.canvas = NULL;
 	pthread_mutex_unlock(&VC.mx);
 	CA.set_channel(c, 0, NULL);
+	vc_trans_show(false);
 	if (remove)
 		CA.remove(c);
 	CA.release(c);
@@ -1843,6 +1863,7 @@ void aivc_vcanvas_event(enum obs_frontend_event e)
 			CA.set_channel(c, 0, NULL);
 			CA.release(c);
 		}
+		vc_trans_show(false);
 		obs_source_release(VC.trans);
 		VC.trans = NULL;
 		obs_frontend_remove_save_callback(vc_frontend_save, NULL);
@@ -1902,6 +1923,7 @@ void aivc_vcanvas_unload(void)
 			CA.release(VC.canvas);
 			VC.canvas = NULL;
 		}
+		vc_trans_show(false);
 		obs_source_release(VC.trans);
 		VC.trans = NULL;
 	}
