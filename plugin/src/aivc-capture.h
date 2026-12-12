@@ -9,6 +9,7 @@ void aivc_capture_register(void);
 void aivc_capture_unload(void);
 void aivc_capture_tick(float seconds);
 void aivc_capture_set_hide(bool on);
+bool aivc_capture_get_hide(void);
 bool aivc_add_youtube(const char *url);
 void aivc_optimize_cameras(char *report, size_t len);
 void aivc_enhance_mic(char *report, size_t len);

@@ -806,6 +806,8 @@ static void detect_attach(void)
 	}
 }
 
+void aivc_live_hide_reapply(void); /* aivc-live.inc.c */
+
 /* carpeta de grabaciones de OBS y última grabación (se leen en el hilo de la interfaz; el panel las usa para el
    Render PRO y para el control de espacio) */
 static char g_rec_dir[512], g_last_rec[512];
@@ -929,6 +931,7 @@ static void read_settings(obs_data_t *s)
 		default_clip_dir(g->clip_dir, sizeof(g->clip_dir));
 	storage_save_root(g->clip_dir); /* la carpeta elegida se recuerda para el motor y el panel */
 	aivc_capture_set_hide(obs_data_get_bool(s, "hide_obs"));
+	aivc_live_hide_reapply(); /* si el creador usó el interruptor del panel, ese valor manda */
 	g->auto_detect = obs_data_get_bool(s, "auto_detect");
 	g->det_mic = obs_data_get_bool(s, "det_mic");
 	g->det_desktop = obs_data_get_bool(s, "det_desktop");
@@ -1362,6 +1365,7 @@ bool obs_module_load(void)
 	aivc_capture_register();
 	aivc_reaction_register(); /* AI Reaction Studio (gestos y director; la IA corre en aivc-vision) */
 	aivc_keep_awake();
+	aivc_capture_set_hide(true); /* desde el arranque: la ventana de OBS nunca llega a salir en su propia captura (luego manda el ajuste) */
 	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
 	obs_frontend_add_tools_menu_item("AI Viral Clips", tools_menu_cb, NULL);
 	obs_frontend_add_tools_menu_item(T("Menu.Studio"), studio_menu_cb, NULL);

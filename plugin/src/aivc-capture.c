@@ -44,6 +44,7 @@
 static bool hide_enabled = true;
 static bool hide_applied = false;
 static float hide_timer = 0.0f;
+static float hide_refresh = 0.0f; /* >0: reiniciar las capturas de pantalla dentro de N s */
 
 #ifdef _WIN32
 static BOOL CALLBACK hide_enum_cb(HWND hwnd, LPARAM lp)
@@ -62,9 +63,29 @@ static BOOL CALLBACK hide_enum_cb(HWND hwnd, LPARAM lp)
 static void hide_apply(bool on)
 {
 #ifdef _WIN32
-	EnumWindows(hide_enum_cb, (LPARAM)(on ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE));
+	/* la ventana principal se marca aunque aún no sea visible: así OBS nunca llega a salir en su propia captura */
+	HWND main = (HWND)obs_frontend_get_main_window_handle();
+	DWORD cur = 0, want = on ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
+	if (main && GetWindowDisplayAffinity(main, &cur) && cur != want)
+		SetWindowDisplayAffinity(main, want);
+	EnumWindows(hide_enum_cb, (LPARAM)want);
 #endif
+	if (on != hide_applied)
+		hide_refresh = 0.6f; /* la captura de pantalla puede conservar la última imagen con OBS dentro: se reinicia */
 	hide_applied = on;
+}
+
+/* Reinicia las «Captura de pantalla» (monitor_capture) para que no quede el «reflejo» de OBS de antes de ocultarlo */
+static bool refresh_monitor_cb(void *param, obs_source_t *src)
+{
+	(void)param;
+	const char *id = obs_source_get_unversioned_id(src);
+	if (id && strcmp(id, "monitor_capture") == 0) {
+		obs_data_t *st = obs_source_get_settings(src);
+		obs_source_update(src, st);
+		obs_data_release(st);
+	}
+	return true;
 }
 
 /* Windows 11 frena (EcoQoS) los programas minimizados o en segundo plano: OBS debe seguir capturando igual */
@@ -83,6 +104,11 @@ void aivc_keep_awake(void)
 #endif
 }
 
+bool aivc_capture_get_hide(void)
+{
+	return hide_enabled;
+}
+
 void aivc_capture_set_hide(bool on)
 {
 	if (hide_enabled != on || hide_applied != on) {
@@ -95,6 +121,13 @@ void aivc_capture_set_hide(bool on)
 void aivc_capture_tick(float seconds)
 {
 	/* ventanas nuevas (diálogos, paneles flotantes, proyectores) cada 1,5 s */
+	if (hide_refresh > 0.0f) {
+		hide_refresh -= seconds;
+		if (hide_refresh <= 0.0f) {
+			obs_enum_sources(refresh_monitor_cb, NULL);
+			blog(LOG_INFO, "[ai-viral-clips] Captura de pantalla reiniciada tras %s OBS", hide_applied ? "ocultar" : "mostrar");
+		}
+	}
 	hide_timer += seconds;
 	if (hide_timer < 1.5f)
 		return;
