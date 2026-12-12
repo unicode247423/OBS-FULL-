@@ -152,6 +152,18 @@ static void vc_msg(bool ok, const char *fmt, ...)
 	blog(ok ? LOG_INFO : LOG_WARNING, "[ai-viral-clips] Lienzo vertical: %s", VC.last_msg);
 }
 
+
+/* abrir con el CRT de este plugin: os_fopen devuelve un FILE* del CRT de libobs y mezclarlos corrompe el montón */
+static FILE *vc_fopen(const char *path, const wchar_t *mode)
+{
+	wchar_t *w = NULL;
+	if (!path || !os_utf8_to_wcs_ptr(path, 0, &w) || !w)
+		return NULL;
+	FILE *f = _wfopen(w, mode);
+	bfree(w);
+	return f;
+}
+
 /* ------------------------------------------------------------------ ajustes (vcanvas.json en la config del plugin) */
 static void vc_settings_save(obs_data_t *scenes_backup);
 static int vc_import_into(obs_scene_t *dst);
@@ -852,7 +864,7 @@ static bool vc_stream_key(char *out, size_t sz)
 	char *p = aivc_shared_path("vcanvas_stream.bin");
 	size_t n = 0;
 	uint8_t *buf = NULL;
-	FILE *f = p ? os_fopen(p, "rb") : NULL;
+	FILE *f = p ? vc_fopen(p, L"rb") : NULL;
 	bfree(p);
 	if (!f)
 		return false;
@@ -1000,7 +1012,7 @@ static void *vc_pv_thread(void *p)
 		pthread_mutex_unlock(&PV.mx);
 		char *tmp = aivc_shared_path("vcanvas_preview.jpg.tmp");
 		char *dst = aivc_shared_path("vcanvas_preview.jpg");
-		FILE *f = tmp ? os_fopen(tmp, "wb") : NULL;
+		FILE *f = tmp ? vc_fopen(tmp, L"wb") : NULL;
 		if (f) {
 			for (size_t i = 3; i < (size_t)w * h * 4; i += 4)
 				copy[i] = 255;
