@@ -29,6 +29,8 @@ extern "C" {
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QWheelEvent>
+#include <QContextMenuEvent>
 #include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
@@ -176,6 +178,13 @@ protected:
 	// ---- edición con el ratón: seleccionar, mover, cambiar tamaño (esquina) con ajuste a bordes y centro
 	void mousePressEvent(QMouseEvent *e) override
 	{
+		if (e->button() == Qt::MiddleButton) { // arrastrar con la rueda pulsada = mover la vista
+			mode = Pan;
+			panStart = e->position();
+			panX0 = panX;
+			panY0 = panY;
+			return;
+		}
 		if (e->button() != Qt::LeftButton || !pv_ready())
 			return;
 		float cx, cy;
@@ -185,10 +194,17 @@ protected:
 			return;
 		ItemRef s = selected();
 		obs_sceneitem_t *it = s.id ? obs_scene_find_sceneitem_by_id(sc, s.id) : nullptr;
-		if (it && !obs_sceneitem_locked(it) && nearCorner(it, e->position())) {
+		int corner = it && !obs_sceneitem_locked(it) ? cornerAt(it, e->position()) : -1;
+		if (corner >= 0) {
 			mode = Resize;
+			grabCorner = corner;
 		} else {
-			it = hitTest(sc, cx, cy);
+			// primero la ya seleccionada si el clic cae dentro (aunque otra esté encima), luego la de encima
+			float x0, y0, x1, y1;
+			if (it)
+				itemAabb(it, x0, y0, x1, y1);
+			if (!(it && cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1))
+				it = hitTest(sc, cx, cy);
 			select(it ? obs_sceneitem_get_id(it) : 0);
 			if (onSelect)
 				onSelect(it ? obs_sceneitem_get_id(it) : 0);
@@ -205,16 +221,20 @@ protected:
 	}
 	void mouseMoveEvent(QMouseEvent *e) override
 	{
-		if (mode == None) {
-			obs_scene_t *sc = curScene();
-			ItemRef s = selected();
-			obs_sceneitem_t *it = sc && s.id ? obs_scene_find_sceneitem_by_id(sc, s.id) : nullptr;
-			setCursor(it && nearCorner(it, e->position()) ? Qt::SizeFDiagCursor : Qt::ArrowCursor);
+		if (mode == Pan) {
+			qreal r = devicePixelRatioF();
+			panX = panX0 + (float)((e->position().x() - panStart.x()) * r);
+			panY = panY0 + (float)((e->position().y() - panStart.y()) * r);
 			return;
 		}
 		obs_scene_t *sc = curScene();
 		ItemRef s = selected();
 		obs_sceneitem_t *it = sc && s.id ? obs_scene_find_sceneitem_by_id(sc, s.id) : nullptr;
+		if (mode == None) {
+			int c = it && !obs_sceneitem_locked(it) ? cornerAt(it, e->position()) : -1;
+			setCursor(c == 0 || c == 2 ? Qt::SizeFDiagCursor : c == 1 || c == 3 ? Qt::SizeBDiagCursor : Qt::ArrowCursor);
+			return;
+		}
 		if (!it)
 			return;
 		float cx, cy;
@@ -224,7 +244,6 @@ protected:
 		pv_canvas_size(&W, &H);
 		const float snap = 7.0f / std::max(scaleK.load(), 0.01f);
 		if (mode == Move) {
-			// ajuste: bordes del elemento a bordes y centro del lienzo
 			float nx0 = bx0 + dx, nx1 = bx1 + dx, ny0 = by0 + dy, ny1 = by1 + dy;
 			auto snapAxis = [&](float a0, float a1, float lim) -> float {
 				float c = (a0 + a1) / 2;
@@ -247,15 +266,19 @@ protected:
 			vec2_set(&p, startPos.x + dx, startPos.y + dy);
 			obs_sceneitem_set_pos(it, &p);
 		} else if (mode == Resize) {
+			// esquina agarrada: 0 ↖ 1 ↗ 2 ↘ 3 ↙ ; la opuesta queda fija
 			float w0 = bx1 - bx0, h0 = by1 - by0;
 			if (w0 < 1 || h0 < 1)
 				return;
-			float nw = std::max(8.0f, w0 + dx), nh = std::max(8.0f, h0 + dy);
+			bool left = grabCorner == 0 || grabCorner == 3, top = grabCorner == 0 || grabCorner == 1;
+			float ax = left ? bx1 : bx0, ay = top ? by1 : by0; // ancla
+			float nw = std::max(8.0f, left ? ax - cx : cx - ax), nh = std::max(8.0f, top ? ay - cy : cy - ay);
 			if (!(e->modifiers() & Qt::ShiftModifier)) { // proporcional salvo con Mayús
 				float k = std::max(nw / w0, nh / h0);
 				nw = w0 * k;
 				nh = h0 * k;
 			}
+			obs_sceneitem_defer_update_begin(it);
 			if (obs_sceneitem_get_bounds_type(it) != OBS_BOUNDS_NONE) {
 				vec2 b;
 				vec2_set(&b, startBounds.x * nw / w0, startBounds.y * nh / h0);
@@ -265,13 +288,69 @@ protected:
 				vec2_set(&sc2, startScale.x * nw / w0, startScale.y * nh / h0);
 				obs_sceneitem_set_scale(it, &sc2);
 			}
+			obs_sceneitem_defer_update_end(it);
+			obs_sceneitem_force_update_transform(it);
+			// recolocar para que la esquina opuesta no se mueva
+			float x0, y0, x1, y1;
+			itemAabb(it, x0, y0, x1, y1);
+			float curAx = left ? x1 : x0, curAy = top ? y1 : y0;
+			vec2 p;
+			obs_sceneitem_get_pos(it, &p);
+			vec2_set(&p, p.x + (ax - curAx), p.y + (ay - curAy));
+			obs_sceneitem_set_pos(it, &p);
 		}
 		pv_touch();
 	}
 	void mouseReleaseEvent(QMouseEvent *) override { mode = None; }
+	void mouseDoubleClickEvent(QMouseEvent *e) override
+	{
+		if (e->button() == Qt::LeftButton && selected().id == 0)
+			resetView(); // doble clic en vacío: volver a ver todo el lienzo
+	}
+	void wheelEvent(QWheelEvent *e) override
+	{
+		float f = e->angleDelta().y() > 0 ? 1.12f : 1.0f / 1.12f;
+		zoom = std::clamp(zoom * f, 0.2f, 5.0f);
+		e->accept();
+	}
+	void contextMenuEvent(QContextMenuEvent *e) override
+	{
+		QMenu m(this);
+		ItemRef s = selected();
+		obs_scene_t *sc = curScene();
+		obs_sceneitem_t *it = sc && s.id ? obs_scene_find_sceneitem_by_id(sc, s.id) : nullptr;
+		if (it) {
+			const char *lays[][2] = {{"fit", "Ajustar al lienzo"}, {"fill", "Llenar 9:16"}, {"top3", "Arriba ⅓"},
+						 {"bottom23", "Abajo ⅔"}, {"center", "Franja 16:9 centrada"}, {"reset", "Tamaño original"}};
+			for (auto &l : lays) {
+				int64_t id = s.id;
+				std::string how = l[0];
+				m.addAction(qs(l[1]), [id, how] {
+					obs_scene_t *sc2 = curScene();
+					if (obs_sceneitem_t *i2 = sc2 ? obs_scene_find_sceneitem_by_id(sc2, id) : nullptr)
+						pv_layout(i2, how.c_str());
+				});
+			}
+			m.addSeparator();
+		}
+		m.addAction(QStringLiteral("Ver todo el lienzo"), [this] { resetView(); });
+		m.addAction(QStringLiteral("Acercar"), [this] { zoom = std::min(5.0f, zoom * 1.25f); });
+		m.addAction(QStringLiteral("Alejar"), [this] { zoom = std::max(0.2f, zoom / 1.25f); });
+		m.exec(e->globalPos());
+	}
 
 private:
-	enum Mode { None, Move, Resize } mode = None;
+	enum Mode { None, Move, Resize, Pan } mode = None;
+	int grabCorner = 2;
+	std::atomic<float> zoom{1.0f}, panX{0}, panY{0};
+	float panX0 = 0, panY0 = 0;
+	QPointF panStart;
+	void resetView()
+	{
+		zoom = 1.0f;
+		panX = 0;
+		panY = 0;
+	}
 	obs_display_t *disp = nullptr;
 	std::mutex selMx;
 	ItemRef sel;
@@ -312,14 +391,19 @@ private:
 		cy = (float)((p.y() * r - offY.load()) / k);
 	}
 
-	bool nearCorner(obs_sceneitem_t *it, QPointF p) const
+	int cornerAt(obs_sceneitem_t *it, QPointF p) const
 	{
 		float x0, y0, x1, y1;
 		itemAabb(it, x0, y0, x1, y1);
 		qreal r = devicePixelRatioF();
-		float k = scaleK.load();
-		float sx = (x1 * k + offX.load()) / (float)r, sy = (y1 * k + offY.load()) / (float)r;
-		return std::fabs((float)p.x() - sx) < 10 && std::fabs((float)p.y() - sy) < 10;
+		float k = scaleK.load(), ox = offX.load(), oy = offY.load();
+		const float cxs[4] = {x0, x1, x1, x0}, cys[4] = {y0, y0, y1, y1};
+		for (int i = 0; i < 4; i++) {
+			float sx = (cxs[i] * k + ox) / (float)r, sy = (cys[i] * k + oy) / (float)r;
+			if (std::fabs((float)p.x() - sx) < 10 && std::fabs((float)p.y() - sy) < 10)
+				return i;
+		}
+		return -1;
 	}
 
 	static obs_sceneitem_t *hitTest(obs_scene_t *sc, float x, float y)
@@ -379,36 +463,50 @@ private:
 		if (!obs_canvas_get_video_info(c, &ovi) || !ovi.base_width || !ovi.base_height)
 			return;
 		float W = (float)ovi.base_width, H = (float)ovi.base_height;
-		float k = std::min((float)cx / W, (float)cy / H);
-		int vw = (int)(W * k), vh = (int)(H * k), x = ((int)cx - vw) / 2, y = ((int)cy - vh) / 2;
-		self->offX = (float)x;
-		self->offY = (float)y;
+		// margen alrededor del lienzo (como OBS): lo que sobresale y sus asas siguen a la vista
+		const float pad = 0.12f;
+		float k = std::min((float)cx / (W * (1 + 2 * pad)), (float)cy / (H * (1 + 2 * pad))) * self->zoom.load();
+		float x = ((float)cx - W * k) / 2 + self->panX.load(), y = ((float)cy - H * k) / 2 + self->panY.load();
+		self->offX = x;
+		self->offY = y;
 		self->scaleK = k;
 
 		gs_viewport_push();
 		gs_projection_push();
-		gs_ortho(0.0f, W, 0.0f, H, -100.0f, 100.0f);
-		gs_set_viewport(x, y, vw, vh);
+		gs_set_viewport(0, 0, (int)cx, (int)cy);
+		gs_ortho(-x / k, ((float)cx - x) / k, -y / k, ((float)cy - y) / k, -100.0f, 100.0f);
 		solid(0x000000ff, 0, 0, W, H); // fondo del lienzo
+		gs_rect clip = {(int)std::floor(x), (int)std::floor(y), (int)std::ceil(W * k), (int)std::ceil(H * k)};
+		gs_set_scissor_rect(&clip); // el contenido se ve recortado al lienzo, como saldrá en el vídeo
 		const bool prev = gs_set_linear_srgb(true);
 		obs_canvas_render(c);
 		gs_set_linear_srgb(prev);
+		gs_set_scissor_rect(nullptr);
+		float t1 = 1.0f / std::max(k, 0.01f);
+		uint32_t edge = 0x5f6368ff; // borde del lienzo
+		solid(edge, -t1, -t1, W + 2 * t1, t1);
+		solid(edge, -t1, H, W + 2 * t1, t1);
+		solid(edge, -t1, 0, t1, H);
+		solid(edge, W, 0, t1, H);
 
-		// caja de la fuente seleccionada
+		// caja de la fuente seleccionada: se dibuja aunque salga del lienzo
 		ItemRef s = self->selected();
 		obs_scene_t *sc = s.id ? curScene() : nullptr;
 		obs_sceneitem_t *it = sc ? obs_scene_find_sceneitem_by_id(sc, s.id) : nullptr;
 		if (it && obs_sceneitem_visible(it)) {
 			float x0, y0, x1, y1;
 			itemAabb(it, x0, y0, x1, y1);
-			float t = 2.0f / std::max(k, 0.01f), hs = 10.0f / std::max(k, 0.01f);
+			float t = 2.0f / std::max(k, 0.01f), hs = 12.0f / std::max(k, 0.01f);
 			uint32_t col = obs_sceneitem_locked(it) ? 0x9aa0a6ff : 0xff7a1aff; // naranja de la marca
 			solid(col, x0, y0, x1 - x0, t);
 			solid(col, x0, y1 - t, x1 - x0, t);
 			solid(col, x0, y0, t, y1 - y0);
 			solid(col, x1 - t, y0, t, y1 - y0);
-			if (!obs_sceneitem_locked(it))
-				solid(col, x1 - hs, y1 - hs, hs, hs); // asa para cambiar el tamaño
+			if (!obs_sceneitem_locked(it)) { // asas en las 4 esquinas
+				const float hx[4] = {x0, x1, x1, x0}, hy[4] = {y0, y0, y1, y1};
+				for (int i = 0; i < 4; i++)
+					solid(col, hx[i] - hs / 2, hy[i] - hs / 2, hs, hs);
+			}
 		}
 		gs_projection_pop();
 		gs_viewport_pop();
@@ -1071,14 +1169,7 @@ public:
 		auto *f = new QFormLayout(this);
 		f->setContentsMargins(6, 6, 6, 6);
 		combo = new QComboBox(this);
-		const char *id = nullptr;
-		for (size_t i = 0; obs_enum_transition_types(i, &id); i++) {
-			uint32_t caps = obs_get_source_output_flags(id);
-			if (caps & OBS_SOURCE_CAP_DISABLED || caps & OBS_SOURCE_DEPRECATED)
-				continue;
-			const char *disp = obs_source_get_display_name(id);
-			combo->addItem(qs(disp ? disp : id), qs(id));
-		}
+		fill(); /* puede estar vacía: OBS carga sus transiciones después de nuestro plugin; se rellena luego */
 		dur = new QSpinBox(this);
 		dur->setRange(0, 10000);
 		dur->setSingleStep(50);
@@ -1096,8 +1187,27 @@ public:
 					obs_frontend_open_source_properties(t);
 		});
 		auto *t = new QTimer(this);
-		connect(t, &QTimer::timeout, this, [this] { setEnabled(pv_ready()); });
+		connect(t, &QTimer::timeout, this, [this] {
+			setEnabled(pv_ready());
+			if (combo->count() == 0) {
+				fill();
+				sync();
+			}
+		});
 		t->start(1000);
+	}
+	void fill()
+	{
+		QSignalBlocker b(combo);
+		combo->clear();
+		const char *id = nullptr;
+		for (size_t i = 0; obs_enum_transition_types(i, &id); i++) {
+			uint32_t caps = obs_get_source_output_flags(id);
+			if (caps & OBS_SOURCE_CAP_DISABLED || caps & OBS_SOURCE_DEPRECATED)
+				continue;
+			const char *disp = obs_source_get_display_name(id);
+			combo->addItem(qs(disp ? disp : id), qs(id));
+		}
 	}
 
 private:
