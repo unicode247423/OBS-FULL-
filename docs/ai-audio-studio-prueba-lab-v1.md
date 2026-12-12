@@ -86,3 +86,17 @@ sin saturación.
 
 **Cierres de OBS:** la sesión de prueba v1 (18:42) y la sesión del creador (18:50–19:22, 32 min) cerraron sin
 archivo de fallo y con 0 fugas. Con los tres fallos anteriores, sigue sin ser evidencia suficiente para PRO Vertical.
+
+# v3 — el nivelador solo sube voz (2026-12-12, 19:35–19:40)
+
+* Clip real tras instalar v2 (`20261212-193156_como-le-le-conte`): Whisper marca «[Música]»; nivel continuo −20 dB
+  sin pausas. El nivelador de v2 subía música que llegaba por el canal del micrófono.
+* Comprobado en vivo: con música en «Audio del escritorio» (~−9 dB), Mic/Aux mostraba nivel continuo a la vez → el
+  micrófono recoge lo que suena en el Maonocaster (altavoces o retorno/loopback del dispositivo). Las voces de los
+  agentes, el escritorio y Mic/Aux están en «Monitorizar y salida» hacia el mismo dispositivo.
+* Corrección v3: el nivelador solo se adapta si la señal tiene la dinámica de la voz (valles entre sílabas: picos −
+  valles ≥ 12 dB, valle mantenido 400 ms). Prueba nueva: música continua a −45 dB → +1,1 dB (no se sube). 35/35 OK.
+* v3 instalada: `5d4fbe8d8a1920bc25089d379450df26f41e728450445df34604149c7b695a87` (run 49040998029, commit c915175).
+* Cierre 19:37 (sesión 19:30): «All scene data cleared», 0 fugas, sin archivo de fallo (tercer cierre limpio seguido).
+* Pendiente del creador: que la música/agentes no entren por el micrófono (auriculares o desactivar el retorno del
+  Maonocaster); con eso el nivelador sube solo la voz. Validar con un clip nuevo.
