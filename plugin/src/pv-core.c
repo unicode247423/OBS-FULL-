@@ -683,15 +683,21 @@ static void pv_detach_ex(bool removing_for_exit)
 	if (!PV.canvas && !PV.trans)
 		return;
 	pv_outputs_shutdown(); /* los codificadores usan el vídeo del lienzo: primero ellos */
-	if (PV.canvas)
-		obs_canvas_set_channel(PV.canvas, 0, NULL);
+	/* La vista previa dibuja el lienzo desde el hilo de gráficos leyendo PV.canvas. Se vacía el puntero con el
+	 * contexto de gráficos tomado: así ningún dibujo queda a medias con un lienzo que se va a destruir (fallo del
+	 * 2026-12-12 18:11 en render_convert_plane durante ClearSceneData, con la v3). */
+	obs_canvas_t *c = PV.canvas;
+	obs_enter_graphics();
+	PV.canvas = NULL;
+	obs_leave_graphics();
+	if (c)
+		obs_canvas_set_channel(c, 0, NULL);
 	pv_trans_show(false);
 	obs_source_release(PV.trans);
 	PV.trans = NULL;
-	if (removing_for_exit && PV.canvas)
-		obs_canvas_remove(PV.canvas);
-	obs_canvas_release(PV.canvas);
-	PV.canvas = NULL;
+	if (removing_for_exit && c)
+		obs_canvas_remove(c);
+	obs_canvas_release(c);
 	PV.cur[0] = 0;
 	pv_status(PV.enabled ? "Desconectado" : "Desactivado");
 	LOGP(LOG_INFO, "lienzo soltado");
@@ -742,6 +748,11 @@ void pv_core_event(enum obs_frontend_event event)
 	case OBS_FRONTEND_EVENT_VIRTUALCAM_STOPPED:
 		if (PV.enabled && PV.canvas && !obs_canvas_has_video(PV.canvas))
 			pv_attach(); /* el vídeo quedó pendiente porque había salidas activas */
+		break;
+	case OBS_FRONTEND_EVENT_CANVAS_REMOVED:
+		/* OBS retira sus lienzos (ClearCanvases) antes de CLEANUP: soltamos el nuestro en ese mismo momento */
+		if (PV.canvas && obs_canvas_removed(PV.canvas))
+			pv_detach();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		pv_detach_ex(true);
