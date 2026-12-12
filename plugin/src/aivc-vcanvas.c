@@ -138,6 +138,7 @@ static struct {
 	bool loading; /* cambiando de colección de escenas */
 	/* ventana flotante con la vista previa (como un proyector, dentro de OBS) */
 	void *win;
+	void *view, *b_rec, *b_str, *cb_sc; /* zona de imagen y barra de controles (como Aitum) */
 	obs_display_t *disp;
 	bool win_open;
 	int win_x, win_y, win_w, win_h;
@@ -485,7 +486,7 @@ static void vc_display_make(HWND h)
 	RECT r;
 	GetClientRect(h, &r);
 	struct gs_init_data gi = {0};
-	gi.window.hwnd = h;
+	gi.window.hwnd = h; /* la zona de imagen (ventana hija), no la barra de controles */
 	gi.cx = (uint32_t)(r.right > 1 ? r.right : 1);
 	gi.cy = (uint32_t)(r.bottom > 1 ? r.bottom : 1);
 	gi.format = GS_BGRA;
@@ -515,13 +516,161 @@ static void vc_win_remember(HWND h)
 	}
 }
 
+#define VC_BAR_H 40
+#define VC_ID_REC 101
+#define VC_ID_STR 102
+#define VC_ID_SC 103
+static bool vc_set_program(const char *name, bool animate);
+static void vc_rec_start(void);
+static void vc_rec_stop(void);
+static void vc_str_start(void);
+static void vc_str_stop(void);
+static void vc_settings_save(obs_data_t *scenes_backup);
+
+static void vc_win_layout(HWND h)
+{
+	RECT r;
+	GetClientRect(h, &r);
+	int w = r.right, ih = r.bottom - VC_BAR_H;
+	if (ih < 1)
+		ih = 1;
+	if (VC.view)
+		MoveWindow((HWND)VC.view, 0, 0, w, ih, TRUE);
+	if (VC.disp)
+		obs_display_resize(VC.disp, (uint32_t)(w > 0 ? w : 1), (uint32_t)ih);
+	int y = ih + 6, bh = VC_BAR_H - 12, bw = (w - 24) / 4;
+	if (bw < 40)
+		bw = 40;
+	if (VC.b_rec)
+		MoveWindow((HWND)VC.b_rec, 6, y, bw, bh, TRUE);
+	if (VC.b_str)
+		MoveWindow((HWND)VC.b_str, 12 + bw, y, bw, bh, TRUE);
+	if (VC.cb_sc)
+		MoveWindow((HWND)VC.cb_sc, 18 + 2 * bw, y, w - (24 + 2 * bw), 300, TRUE);
+}
+
+/* nombres de las escenas verticales para la lista desplegable */
+struct vc_names {
+	char names[32][128];
+	int n;
+};
+static bool vc_names_cb(void *p, obs_source_t *src)
+{
+	struct vc_names *v = p;
+	if (v->n < 32)
+		snprintf(v->names[v->n++], 128, "%s", obs_source_get_name(src));
+	return true;
+}
+
+/* hilo de la interfaz: texto de los botones y lista de escenas al día */
+static void vc_win_sync(void)
+{
+	if (!VC.win || !VC.canvas)
+		return;
+	bool rec = VC.rec && obs_output_active(VC.rec), str = VC.str && obs_output_active(VC.str);
+	SetWindowTextW((HWND)VC.b_rec, rec ? L"■ Detener" : L"● Grabar");
+	SetWindowTextW((HWND)VC.b_str, str ? L"■ Cortar" : L"▶ Directo");
+	struct vc_names v = {0};
+	CA.enum_scenes(VC.canvas, vc_names_cb, &v);
+	HWND cb = (HWND)VC.cb_sc;
+	int cnt = (int)SendMessageW(cb, CB_GETCOUNT, 0, 0), sel = -1;
+	bool same = cnt == v.n;
+	for (int i = 0; same && i < v.n; i++) {
+		wchar_t wb[128], *w = NULL;
+		SendMessageW(cb, CB_GETLBTEXT, i, (LPARAM)wb);
+		os_utf8_to_wcs_ptr(v.names[i], 0, &w);
+		same = w && wcscmp(w, wb) == 0;
+		bfree(w);
+	}
+	if (!same) {
+		SendMessageW(cb, CB_RESETCONTENT, 0, 0);
+		for (int i = 0; i < v.n; i++) {
+			wchar_t *w = NULL;
+			os_utf8_to_wcs_ptr(v.names[i], 0, &w);
+			if (w)
+				SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)w);
+			bfree(w);
+		}
+	}
+	for (int i = 0; i < v.n; i++)
+		if (strcmp(v.names[i], VC.cur) == 0)
+			sel = i;
+	if ((int)SendMessageW(cb, CB_GETCURSEL, 0, 0) != sel && !SendMessageW(cb, CB_GETDROPPEDSTATE, 0, 0))
+		SendMessageW(cb, CB_SETCURSEL, sel, 0);
+}
+static void vc_win_sync_task(void *p)
+{
+	(void)p;
+	vc_win_sync();
+}
+
+static LRESULT CALLBACK vc_view_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+	if (m == WM_ERASEBKGND)
+		return 1;
+	return DefWindowProcW(h, m, wp, lp);
+}
+
 static LRESULT CALLBACK vc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
 	switch (m) {
-	case WM_SIZING: { /* mantiene 9:16 en la zona de imagen */
+	case WM_CREATE: {
+		HINSTANCE inst = GetModuleHandleW(NULL);
+		HFONT f = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+		VC.view = CreateWindowExW(0, L"AIVCVerticalView", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, h, NULL,
+					  inst, NULL);
+		VC.b_rec = CreateWindowExW(0, L"BUTTON", L"● Grabar", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 10, 10, h,
+					   (HMENU)(INT_PTR)VC_ID_REC, inst, NULL);
+		VC.b_str = CreateWindowExW(0, L"BUTTON", L"▶ Directo", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 10, 10, h,
+					   (HMENU)(INT_PTR)VC_ID_STR, inst, NULL);
+		VC.cb_sc = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | CBS_DROPDOWNLIST, 0, 0, 10, 300,
+					   h, (HMENU)(INT_PTR)VC_ID_SC, inst, NULL);
+		SendMessageW((HWND)VC.b_rec, WM_SETFONT, (WPARAM)f, TRUE);
+		SendMessageW((HWND)VC.b_str, WM_SETFONT, (WPARAM)f, TRUE);
+		SendMessageW((HWND)VC.cb_sc, WM_SETFONT, (WPARAM)f, TRUE);
+		return 0;
+	}
+	case WM_COMMAND: {
+		int id = LOWORD(wp), code = HIWORD(wp);
+		if (id == VC_ID_REC && code == BN_CLICKED) {
+			if (VC.rec && obs_output_active(VC.rec))
+				vc_rec_stop();
+			else
+				vc_rec_start();
+			vc_win_sync();
+		} else if (id == VC_ID_STR && code == BN_CLICKED) {
+			if (VC.str && obs_output_active(VC.str))
+				vc_str_stop();
+			else
+				vc_str_start();
+			vc_win_sync();
+		} else if (id == VC_ID_SC && code == CBN_SELCHANGE) {
+			int i = (int)SendMessageW((HWND)VC.cb_sc, CB_GETCURSEL, 0, 0);
+			wchar_t wb[128];
+			if (i >= 0 && SendMessageW((HWND)VC.cb_sc, CB_GETLBTEXT, i, (LPARAM)wb) != CB_ERR) {
+				char *u = NULL;
+				os_wcs_to_utf8_ptr(wb, 0, &u);
+				if (u && vc_set_program(u, true)) {
+					VC.dirty = true;
+					vc_settings_save(NULL);
+				}
+				bfree(u);
+			}
+		}
+		return 0;
+	}
+	case WM_CTLCOLORSTATIC:
+	case WM_CTLCOLORBTN: {
+		static HBRUSH br = NULL;
+		if (!br)
+			br = CreateSolidBrush(RGB(24, 24, 30));
+		SetBkColor((HDC)wp, RGB(24, 24, 30));
+		return (LRESULT)br;
+	}
+	case WM_SIZING: { /* mantiene 9:16 en la zona de imagen (la barra de controles va aparte) */
 		RECT *r = (RECT *)lp, frame = {0, 0, 0, 0};
 		AdjustWindowRectEx(&frame, (DWORD)GetWindowLongPtrW(h, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(h, GWL_EXSTYLE));
-		int fw = frame.right - frame.left, fh = frame.bottom - frame.top;
+		int fw = frame.right - frame.left, fh = frame.bottom - frame.top + VC_BAR_H;
 		float W, H;
 		vc_canvas_size(&W, &H);
 		int cw = (r->right - r->left) - fw, ch = (r->bottom - r->top) - fh;
@@ -540,15 +689,22 @@ static LRESULT CALLBACK vc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 		return TRUE;
 	}
 	case WM_SIZE:
-		if (VC.disp && LOWORD(lp) > 0 && HIWORD(lp) > 0)
-			obs_display_resize(VC.disp, LOWORD(lp), HIWORD(lp));
+		vc_win_layout(h);
 		return 0;
 	case WM_EXITSIZEMOVE:
 		vc_win_remember(h);
 		VC.dirty = true;
 		return 0;
-	case WM_ERASEBKGND:
+	case WM_ERASEBKGND: {
+		RECT r;
+		GetClientRect(h, &r);
+		r.top = r.bottom - VC_BAR_H;
+		static HBRUSH bg = NULL;
+		if (!bg)
+			bg = CreateSolidBrush(RGB(24, 24, 30));
+		FillRect((HDC)wp, &r, bg);
 		return 1;
+	}
 	case WM_CLOSE: /* cerrar = ocultar; se vuelve a abrir desde el panel */
 		vc_win_remember(h);
 		vc_display_free();
@@ -577,11 +733,19 @@ static void vc_window_show(void)
 			wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
 			wc.lpszClassName = L"AIVCVerticalPreview";
 			reg = RegisterClassExW(&wc) != 0;
+			WNDCLASSEXW vc2 = {sizeof(vc2)};
+			vc2.style = CS_HREDRAW | CS_VREDRAW;
+			vc2.lpfnWndProc = vc_view_proc;
+			vc2.hInstance = inst;
+			vc2.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+			vc2.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+			vc2.lpszClassName = L"AIVCVerticalView";
+			RegisterClassExW(&vc2);
 		}
 		HWND owner = (HWND)obs_frontend_get_main_window_handle();
 		float W, H;
 		vc_canvas_size(&W, &H);
-		RECT r = {0, 0, 300, (LONG)(300 * H / W)};
+		RECT r = {0, 0, 300, (LONG)(300 * H / W) + VC_BAR_H};
 		DWORD st = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
 		AdjustWindowRectEx(&r, st, FALSE, 0);
 		int x = CW_USEDEFAULT, y = CW_USEDEFAULT, w = r.right - r.left, hh = r.bottom - r.top;
@@ -596,11 +760,14 @@ static void vc_window_show(void)
 		}
 		h = CreateWindowExW(0, L"AIVCVerticalPreview", L"PRO para OBS Studio · Vertical 9:16", st, x, y, w, hh, owner, NULL, inst, NULL);
 		VC.win = h;
+		if (h)
+			vc_win_layout(h);
 	}
 	if (!h)
 		return;
 	ShowWindow(h, SW_SHOWNOACTIVATE);
-	vc_display_make(h);
+	vc_display_make((HWND)VC.view);
+	vc_win_sync();
 	VC.win_open = true;
 }
 
@@ -622,12 +789,14 @@ static void vc_window_destroy(void)
 	if (VC.win) {
 		DestroyWindow((HWND)VC.win);
 		VC.win = NULL;
+		VC.view = VC.b_rec = VC.b_str = VC.cb_sc = NULL;
 	}
 }
 #else
 static void vc_window_show(void) {}
 static void vc_window_hide(bool r) { (void)r; }
 static void vc_window_destroy(void) {}
+static void vc_win_sync_task(void *p) { (void)p; }
 #endif
 
 
@@ -1013,6 +1182,7 @@ static struct {
 	gs_texrender_t *tr;
 	gs_stagesurf_t *stage;
 	bool staged;
+	uint32_t since; /* llamadas desde que se copió a la superficie: mapear tarde evita parar la GPU */
 	int w, h;
 	uint8_t *buf; /* RGBA compacto, w*h*4 */
 	bool ready;
@@ -1064,7 +1234,9 @@ static void vc_pv_render(void *param, uint32_t cx, uint32_t cy)
 	if (!VC.pv_on)
 		return;
 	/* 1) el fotograma del ciclo anterior ya está en memoria de la CPU: copiarlo sin esperar a la GPU */
-	if (PV.staged && PV.stage) {
+	if (PV.staged)
+		PV.since++;
+	if (PV.staged && PV.stage && PV.since >= 2) {
 		uint8_t *d = NULL;
 		uint32_t ls = 0;
 		if (gs_stagesurface_map(PV.stage, &d, &ls)) {
@@ -1082,7 +1254,7 @@ static void vc_pv_render(void *param, uint32_t cx, uint32_t cy)
 		PV.staged = false;
 	}
 	uint64_t now = os_gettime_ns();
-	if (now - VC.pv_last < 66000000ULL) /* ~15 fotogramas por segundo */
+	if (PV.staged || now - VC.pv_last < 66000000ULL) /* ~15 fotogramas por segundo */
 		return;
 	VC.pv_last = now;
 	pthread_mutex_lock(&VC.mx);
@@ -1129,6 +1301,7 @@ static void vc_pv_render(void *param, uint32_t cx, uint32_t cy)
 		gs_texrender_end(PV.tr);
 		gs_stage_texture(PV.stage, gs_texrender_get_texture(PV.tr));
 		PV.staged = true;
+		PV.since = 0;
 	}
 	CA.release(c);
 }
@@ -2017,6 +2190,8 @@ void aivc_vcanvas_tick(float seconds)
 	if (VC.t_state >= 1.0f) {
 		VC.t_state = 0;
 		vc_write_state();
+		if (VC.win && VC.win_open)
+			obs_queue_task(OBS_TASK_UI, vc_win_sync_task, NULL, false);
 	}
 	if (VC.t_save >= 3.0f) {
 		VC.t_save = 0;
