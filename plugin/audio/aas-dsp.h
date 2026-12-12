@@ -128,6 +128,7 @@ struct AutoLevel {
 	float up_db_s = 4.f;       // velocidad de subida (dB/s)
 	float down_db_s = 8.f;     // velocidad de bajada (dB/s)
 	float floor_db = -62.f;    // por debajo de esto es silencio/ruido: la ganancia se congela
+	float speech_spread_db_min = 12.f; // solo se adapta si la señal tiene la dinámica de la voz (no música continua)
 	void prepare(double fs);
 	void process(float *const *ch, int nch, size_t frames);
 	float gain_db() const { return g_db_; }
@@ -136,6 +137,10 @@ struct AutoLevel {
 private:
 	double fs_ = 48000, ms_ = 0, coef_ = 0, fast_ = 0, fcoef_ = 0; // lento (400 ms) y rápido (50 ms)
 	float g_db_ = 0.f, g_lin_ = 1.f;
+	float hi_ = -72.f, lo_ = -72.f, lo_hold_ = 0.f; // envolventes de picos y valles: la voz tiene valles hondos entre sílabas
+
+public:
+	float speech_spread_db() const { return hi_ - lo_; } // > 12 dB: se parece a voz; música continua ~5-8 dB
 };
 
 // ---------------------------------------------------------------- reducción de ruido (expansor espectral simple por bandas no; supresor por envolvente)

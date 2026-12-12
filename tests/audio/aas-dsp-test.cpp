@@ -286,6 +286,18 @@ int main()
 		blocks(c, [&](float *const *q, int n, size_t f) { a2.process(q, n, f); });
 		double before = burst_rms(c, (size_t)(fs * 12), (size_t)(fs * 15)), shout = burst_rms(c, (size_t)(fs * 15), (size_t)(fs * 16));
 		check(shout - before > 12.0, "Nivelador: un grito de +20 dB sigue destacando más de 12 dB", "+%.1f dB", shout - before);
+		// música continua por el canal del micrófono (caso real 19:31): el nivelador NO debe subirla
+		AutoLevel a3;
+		a3.on = true; a3.target_db = -18; a3.prepare(fs);
+		Buf m(2, (size_t)(fs * 15));
+		for (size_t i = 0; i < m.frames(); i++) {
+			double t = (double)i / fs;
+			double amp = std::pow(10.0, -45.0 / 20.0) * (1.0 + 0.25 * std::sin(2 * PI * 2.0 * t)); // ±2 dB de vaivén
+			float v = (float)(amp * (0.5 * std::sin(2 * PI * 440 * t) + 0.3 * std::sin(2 * PI * 660 * t) + 0.2 * std::sin(2 * PI * 880 * t)));
+			m.d[0][i] = m.d[1][i] = v;
+		}
+		blocks(m, [&](float *const *q, int n, size_t f) { a3.process(q, n, f); });
+		check(a3.gain_db() < 3.0f, "Nivelador: música continua a -45 dB no se sube (no es voz)", "%.2f dB", a3.gain_db());
 		// cadena completa (preset micrófono): voz baja nivelada y sin pasar del techo del limitador
 		Channel ch;
 		apply_preset("microfono", ch.s);

@@ -281,6 +281,8 @@ void AutoLevel::reset()
 {
 	ms_ = 0;
 	fast_ = 0;
+	hi_ = lo_ = floor_db - 10.f;
+	lo_hold_ = 0.f;
 	g_db_ = 0;
 	g_lin_ = 1;
 }
@@ -297,10 +299,20 @@ void AutoLevel::process(float *const *ch, int nch, size_t frames)
 			fast_ = fcoef_ * fast_ + (1 - fcoef_) * (double)pk * pk;
 		}
 		const float lvl = ms_ > 1e-20 ? (float)(10 * std::log10(ms_)) : -200.f;
-		const float now = fast_ > 1e-20 ? (float)(10 * std::log10(fast_)) : -200.f;
+		const float now = fast_ > 1e-20 ? std::max(-100.f, (float)(10 * std::log10(fast_))) : -100.f;
+		const float dt0 = (float)n / (float)fs_;
+		hi_ = now > hi_ ? now : hi_ - 10.f * dt0; // picos: caen 10 dB/s
+		if (now < lo_) { // valle nuevo: se mantiene 400 ms y luego sube 25 dB/s (una señal continua lo cierra en ~1 s)
+			lo_ = now;
+			lo_hold_ = 0.4f;
+		} else if (lo_hold_ > 0.f)
+			lo_hold_ -= dt0;
+		else
+			lo_ += 25.f * dt0;
+		lo_ = std::max(lo_, floor_db - 10.f);     // el valle nunca baja del ruido de fondo: arranques rápidos
 		// solo se adapta mientras se habla: el nivel rápido está por encima del suelo y no muy por debajo del lento
 		// (si no, es la cola de una frase o una pausa y subir la ganancia solo subiría el ruido)
-		if (lvl > floor_db && now > floor_db && now > lvl - 6.f) {
+		if (lvl > floor_db && now > floor_db && now > lvl - 6.f && hi_ - lo_ >= speech_spread_db_min) {
 			const float want = std::clamp(target_db - lvl, min_gain_db, max_gain_db);
 			const float dt = (float)n / (float)fs_;
 			if (want > g_db_)
