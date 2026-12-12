@@ -50,6 +50,9 @@ static ChannelSettings from_settings(obs_data_t *s)
 	c.hpf_freq = (float)obs_data_get_double(s, "hpf_freq");
 	c.lpf_on = obs_data_get_bool(s, "lpf_on");
 	c.lpf_freq = (float)obs_data_get_double(s, "lpf_freq");
+	c.agc.on = obs_data_get_bool(s, "agc_on");
+	c.agc.target_db = (float)obs_data_get_double(s, "agc_target");
+	c.agc.max_gain_db = (float)obs_data_get_double(s, "agc_max");
 	c.gate.on = obs_data_get_bool(s, "gate_on");
 	c.gate.threshold_db = (float)obs_data_get_double(s, "gate_thr");
 	c.gate.range_db = (float)obs_data_get_double(s, "gate_range");
@@ -92,6 +95,9 @@ static void to_settings(const ChannelSettings &c, obs_data_t *s)
 	obs_data_set_double(s, "hpf_freq", c.hpf_freq);
 	obs_data_set_bool(s, "lpf_on", c.lpf_on);
 	obs_data_set_double(s, "lpf_freq", c.lpf_freq);
+	obs_data_set_bool(s, "agc_on", c.agc.on);
+	obs_data_set_double(s, "agc_target", c.agc.target_db);
+	obs_data_set_double(s, "agc_max", c.agc.max_gain_db);
 	obs_data_set_bool(s, "gate_on", c.gate.on);
 	obs_data_set_double(s, "gate_thr", c.gate.threshold_db);
 	obs_data_set_double(s, "gate_range", c.gate.range_db);
@@ -222,6 +228,7 @@ static struct obs_audio_data *f_audio(void *data, struct obs_audio_data *a)
 	f->m.in_peak_db = pin;
 	f->m.out_peak_db = pout;
 	f->m.out_rms_db = rms;
+	f->m.agc_gain_db = f->ch.s.agc.on ? f->ch.s.agc.gain_db() : 0.f;
 	f->m.comp_gr_db = f->ch.s.comp.on ? f->ch.s.comp.gain_reduction_db() : 0.f;
 	f->m.lim_gr_db = f->ch.s.limiter.on ? f->ch.s.limiter.gain_reduction_db() : 0.f;
 	f->m.gate_open = !f->ch.s.gate.on || f->ch.s.gate.is_open();
@@ -276,6 +283,12 @@ static obs_properties_t *f_props(void *data)
 	obs_properties_add_bool(g, "lpf_on", "Pasa-bajos (quita siseo)");
 	obs_properties_add_float_slider(g, "lpf_freq", "Frecuencia pasa-bajos (Hz)", 3000, 20000, 100);
 	obs_properties_add_group(p, "grp_filters", "Filtros", OBS_GROUP_NORMAL, g);
+
+	g = obs_properties_create();
+	obs_properties_add_bool(g, "agc_on", "Activar nivelador automático (sube la voz si el micrófono llega bajo)");
+	obs_properties_add_float_slider(g, "agc_target", "Nivel objetivo de la voz (dB RMS)", -30, -10, 0.5);
+	obs_properties_add_float_slider(g, "agc_max", "Subida máxima (dB)", 0, 40, 1);
+	obs_properties_add_group(p, "grp_agc", "Nivelador automático de voz", OBS_GROUP_NORMAL, g);
 
 	g = obs_properties_create();
 	obs_properties_add_bool(g, "gate_on", "Activar puerta de ruido / expansor");
@@ -359,6 +372,7 @@ std::vector<AasChannelView> aas_filter_list(void)
 		v.m.out_peak_db = m.out_peak_db;
 		v.m.out_rms_db = m.out_rms_db;
 		v.m.comp_gr_db = m.comp_gr_db;
+		v.m.agc_gain_db = m.agc_gain_db;
 		v.m.lim_gr_db = m.lim_gr_db;
 		v.m.lufs_m = m.lufs_m;
 		v.m.lufs_s = m.lufs_s;

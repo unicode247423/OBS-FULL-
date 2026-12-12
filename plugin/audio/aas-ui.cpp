@@ -298,7 +298,7 @@ public:
 		v->addWidget(intro);
 		tree_ = new QTreeWidget(this);
 		tree_->setColumnCount(8);
-		tree_->setHeaderLabels({"Fuente de OBS", "AI Audio Studio", "Entrada", "Salida", "Reducción", "LUFS M / S / I", "Puerta",
+		tree_->setHeaderLabels({"Fuente de OBS", "AI Audio Studio", "Entrada", "Salida", "Nivelador · compresor · limitador", "LUFS M / S / I", "Puerta",
 					"Saturación"});
 		tree_->setRootIsDecorated(false);
 		tree_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -402,7 +402,7 @@ public:
 			it->setText(1, f->second.enabled ? "Activo" : "Desactivado");
 			if (in) in->setLevel(lin_from_db(m.in_peak_db));
 			if (out) out->setLevel(lin_from_db(m.out_peak_db));
-			it->setText(4, QString("comp %1 · lim %2 dB").arg(m.comp_gr_db, 0, 'f', 1).arg(m.lim_gr_db, 0, 'f', 1));
+			it->setText(4, QString("%1%2 dB · %3 · %4 dB").arg(m.agc_gain_db >= 0 ? "+" : "").arg(m.agc_gain_db, 0, 'f', 1).arg(m.comp_gr_db, 0, 'f', 1).arg(m.lim_gr_db, 0, 'f', 1));
 			auto L = [](float x) { return x <= -100 ? QString("—") : QString::number(x, 'f', 1); };
 			it->setText(5, L(m.lufs_m) + " / " + L(m.lufs_s) + " / " + L(m.lufs_i));
 			it->setText(6, m.gate_open ? "abierta" : "cerrada");
@@ -578,6 +578,7 @@ public:
 				out_->setText("No es una orden de audio.");
 			else
 				out_->setText(QString(ok ? "✔ " : "✖ ") + QString::fromUtf8(why));
+			edit_->selectAll(); // la siguiente orden sustituye a la anterior
 		};
 		connect(run, &QPushButton::clicked, this, go);
 		connect(edit_, &QLineEdit::returnPressed, this, go);
@@ -645,6 +646,38 @@ public:
 			obs_weak_source_release(c.filter);
 		}
 		obs_->setText(names.isEmpty() ? "ninguno (pestaña «Micrófono y canales»)" : names.join(", "));
+		// equilibrio voz / agentes: el fader de Mic/Aux muy por debajo de las voces de JARVIS hace que en los clips
+		// la voz del creador se oiga bajita (caso real del 2026-12-12: Mic/Aux a -10,2 dB, agentes a 0 dB)
+		if (++balanceTick_ % 16 == 0) {
+			balanceMsg_.clear();
+			float agents = -200.f;
+			obs_enum_sources(
+				[](void *p, obs_source_t *src) {
+					if (strcmp(obs_source_get_unversioned_id(src), "aivc_jarvis_voice") == 0 && !obs_source_muted(src)) {
+						float v = obs_source_get_volume(src);
+						float db = v > 0 ? 20.f * std::log10(v) : -200.f;
+						auto *a = static_cast<float *>(p);
+						*a = std::max(*a, db);
+					}
+					return true;
+				},
+				&agents);
+			obs_source_t *mic = obs_get_output_source(3); // canal global de Mic/Aux (OBS: 1 escritorio, 3 Mic/Aux)
+			if (mic && agents > -100.f) {
+				float v = obs_source_get_volume(mic);
+				float db = v > 0 ? 20.f * std::log10(v) : -200.f;
+				if (agents - db >= 6.f)
+					balanceMsg_ = QString("«%1» está a %2 dB en el mezclador de OBS y las voces de los agentes a %3 dB: "
+							      "en los clips tu voz sonará más baja. Sube su fader a 0 dB y activa el nivelador "
+							      "automático (preset «Voz clara»).")
+							      .arg(obs_source_get_name(mic))
+							      .arg(db, 0, 'f', 1)
+							      .arg(agents, 0, 'f', 1);
+			}
+			obs_source_release(mic);
+		}
+		if (!balanceMsg_.isEmpty())
+			alerts << balanceMsg_;
 		if (!alerts.isEmpty())
 			lastAlert_ = alerts.join("\n"), alertAge_ = 0;
 		else if (++alertAge_ > 50)
@@ -659,8 +692,8 @@ private:
 	QLabel *out_, *in_, *apps_, *obs_, *alert_, *engine_;
 	LevelBar *outBar_, *inBar_;
 	std::map<std::string, uint32_t> clipSeen_;
-	QString lastAlert_;
-	int alertAge_ = 0;
+	QString lastAlert_, balanceMsg_;
+	int alertAge_ = 0, balanceTick_ = 0;
 };
 
 // ================================================================== panel principal

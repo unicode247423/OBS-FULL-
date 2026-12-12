@@ -236,6 +236,67 @@ int main()
 		check(load < 5.0, "Rendimiento: carga de CPU de un canal completo", "%.3f %%", load);
 	}
 
+	// ---- 10. Nivelador automático de voz: el caso real del 2026-12-12 (voz a ~-50 dBFS, agentes a ~-17)
+	{
+		// "voz": ráfagas de 600 ms con pausas de 200 ms, seno modulado de 220 Hz, RMS ~-50 dBFS en las ráfagas
+		auto speech = [&](Buf &b, double rms_db, size_t from, size_t to) {
+			const double a = std::pow(10.0, rms_db / 20.0) * std::sqrt(2.0);
+			for (size_t i = from; i < to; i++) {
+				double t = (double)i / fs;
+				bool on = std::fmod(t, 0.8) < 0.6;
+				float v = on ? (float)(a * std::sin(2 * PI * 220 * t)) : 0.f;
+				for (int c = 0; c < b.nch; c++) b.d[c][i] = v;
+			}
+		};
+		auto burst_rms = [&](const Buf &b, size_t from, size_t to) { // RMS solo en las ráfagas
+			double s2 = 0; size_t n = 0;
+			for (size_t i = from; i < to; i++) {
+				double t = (double)i / fs;
+				double ph = std::fmod(t, 0.8);
+				if (ph > 0.05 && ph < 0.55) { s2 += (double)b.d[0][i] * b.d[0][i]; n++; }
+			}
+			return 10 * std::log10(std::max(s2 / std::max<size_t>(n, 1), 1e-30));
+		};
+		AutoLevel ag;
+		ag.on = true; ag.target_db = -18;
+		ag.prepare(fs);
+		const size_t N = (size_t)(fs * 30);
+		Buf b(2, N);
+		speech(b, -50, 0, (size_t)(fs * 20));                 // 20 s de voz baja
+		for (size_t i = (size_t)(fs * 20); i < N; i++)        // 10 s de "ruido de fondo" a -80 dBFS
+			for (int c = 0; c < 2; c++) b.d[c][i] = (float)(1e-4 * std::sin(2 * PI * 3000 * (double)i / fs));
+		float g_at_20 = 0;
+		for (size_t o = 0; o < N; o += 480) {
+			size_t n = std::min<size_t>(480, N - o);
+			float *q[2] = {b.p[0] + o, b.p[1] + o};
+			ag.process(q, 2, n);
+			if (o <= (size_t)(fs * 20) && o + n > (size_t)(fs * 20)) g_at_20 = ag.gain_db();
+		}
+		double lvl = burst_rms(b, (size_t)(fs * 14), (size_t)(fs * 20));
+		check(std::fabs(lvl - (-18.0)) < 2.0, "Nivelador: voz de -50 dB llevada a ~-18 dB (RMS en ráfagas)", "%.2f dBFS", lvl);
+		check(ag.gain_db() <= g_at_20 + 0.01f, "Nivelador: en silencio la ganancia se congela (no sube el ruido)", "%.2f dB", ag.gain_db());
+		check(g_at_20 <= 36.01f, "Nivelador: ganancia máxima respetada (36 dB)", "%.2f dB", g_at_20);
+		// un grito de 1 s 20 dB por encima sigue destacando (la detección de momentos lo necesita)
+		AutoLevel a2;
+		a2.on = true; a2.target_db = -18; a2.prepare(fs);
+		Buf c(2, (size_t)(fs * 17));
+		speech(c, -50, 0, (size_t)(fs * 15));
+		speech(c, -30, (size_t)(fs * 15), (size_t)(fs * 16));
+		speech(c, -50, (size_t)(fs * 16), (size_t)(fs * 17));
+		blocks(c, [&](float *const *q, int n, size_t f) { a2.process(q, n, f); });
+		double before = burst_rms(c, (size_t)(fs * 12), (size_t)(fs * 15)), shout = burst_rms(c, (size_t)(fs * 15), (size_t)(fs * 16));
+		check(shout - before > 12.0, "Nivelador: un grito de +20 dB sigue destacando más de 12 dB", "+%.1f dB", shout - before);
+		// cadena completa (preset micrófono): voz baja nivelada y sin pasar del techo del limitador
+		Channel ch;
+		apply_preset("microfono", ch.s);
+		ch.prepare(fs, 2);
+		Buf d(2, (size_t)(fs * 20));
+		speech(d, -50, 0, d.frames());
+		blocks(d, [&](float *const *q, int n, size_t f) { ch.process(q, n, f); });
+		double out = burst_rms(d, (size_t)(fs * 14), (size_t)(fs * 20));
+		check(out > -24.0 && max_abs(d) <= db_to_lin(-1.f) + 1e-6f, "Preset micrófono con voz a -50 dB: audible y sin saturar", "%.2f dBFS", out);
+	}
+
 	printf("\n%s: %d fallo(s)\n", fails ? "RESULTADO FALLIDO" : "RESULTADO CORRECTO", fails);
 	return fails ? 1 : 0;
 }

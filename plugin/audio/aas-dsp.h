@@ -116,6 +116,28 @@ private:
 	bool open_ = false;
 };
 
+// ---------------------------------------------------------------- nivelador automático de voz (ganancia automática lenta)
+// Lleva la voz a un nivel objetivo (RMS) aunque el micrófono llegue muy bajo. Es lento a propósito: no aplasta la
+// dinámica (un grito sigue destacando, lo usa la detección de momentos) y en silencio CONGELA la ganancia (no sube el
+// ruido de fondo). El limitador posterior evita cualquier saturación.
+struct AutoLevel {
+	bool on = false;
+	float target_db = -18.f;   // RMS objetivo de la voz
+	float max_gain_db = 36.f;  // subida máxima (micrófonos que llegan a ~-50 dBFS)
+	float min_gain_db = -12.f; // bajada máxima
+	float up_db_s = 4.f;       // velocidad de subida (dB/s)
+	float down_db_s = 8.f;     // velocidad de bajada (dB/s)
+	float floor_db = -62.f;    // por debajo de esto es silencio/ruido: la ganancia se congela
+	void prepare(double fs);
+	void process(float *const *ch, int nch, size_t frames);
+	float gain_db() const { return g_db_; }
+	void reset();
+
+private:
+	double fs_ = 48000, ms_ = 0, coef_ = 0, fast_ = 0, fcoef_ = 0; // lento (400 ms) y rápido (50 ms)
+	float g_db_ = 0.f, g_lin_ = 1.f;
+};
+
 // ---------------------------------------------------------------- reducción de ruido (expansor espectral simple por bandas no; supresor por envolvente)
 // Nota honesta: es un supresor de ruido de fondo por umbral adaptativo (estima el piso de ruido y atenúa por debajo),
 // no un modelo de IA como RNNoise. Para RNNoise OBS ya trae su filtro «Supresión de ruido»; no lo duplicamos.
@@ -163,11 +185,12 @@ private:
 };
 
 // ---------------------------------------------------------------- cadena de canal (orden fijo de estudio)
-// ganancia de entrada -> HPF -> puerta/expansor -> EQ -> compresor -> balance/volumen -> limitador -> medidores
+// ganancia de entrada -> HPF -> LPF -> nivelador automático -> puerta/expansor -> EQ -> compresor -> balance/volumen -> limitador -> medidores
 struct ChannelSettings {
 	float input_gain_db = 0.f;
 	bool hpf_on = false;
 	float hpf_freq = 80.f;
+	AutoLevel agc;
 	bool lpf_on = false;
 	float lpf_freq = 18000.f;
 	Gate gate;

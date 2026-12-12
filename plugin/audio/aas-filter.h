@@ -11,14 +11,14 @@ extern "C" {
 
 struct AasMeters { // escritos por el hilo de audio, leídos por el panel
 	std::atomic<float> in_peak_db{-150}, out_peak_db{-150}, out_rms_db{-150};
-	std::atomic<float> comp_gr_db{0}, lim_gr_db{0};
+	std::atomic<float> comp_gr_db{0}, lim_gr_db{0}, agc_gain_db{0};
 	std::atomic<float> lufs_m{-150}, lufs_s{-150}, lufs_i{-150};
 	std::atomic<bool> gate_open{true};
 	std::atomic<uint32_t> clip_in_count{0}, clip_out_count{0}, updates{0};
 };
 
 struct AasMeterSnap {
-	float in_peak_db = -150, out_peak_db = -150, out_rms_db = -150, comp_gr_db = 0, lim_gr_db = 0;
+	float in_peak_db = -150, out_peak_db = -150, out_rms_db = -150, comp_gr_db = 0, lim_gr_db = 0, agc_gain_db = 0;
 	float lufs_m = -150, lufs_s = -150, lufs_i = -150;
 	bool gate_open = true;
 	uint32_t clip_in = 0, clip_out = 0, updates = 0;

@@ -270,6 +270,57 @@ void Gate::process(float *const *ch, int nch, size_t frames)
 	}
 }
 
+// ================================================================ nivelador automático
+void AutoLevel::prepare(double fs)
+{
+	fs_ = fs;
+	coef_ = std::exp(-1.0 / (fs * 0.4));   // RMS con ventana ~400 ms (sílabas)
+	fcoef_ = std::exp(-1.0 / (fs * 0.05)); // detector rápido: ¿se está hablando AHORA?
+}
+void AutoLevel::reset()
+{
+	ms_ = 0;
+	fast_ = 0;
+	g_db_ = 0;
+	g_lin_ = 1;
+}
+void AutoLevel::process(float *const *ch, int nch, size_t frames)
+{
+	const size_t sub = 32; // la ganancia se recalcula cada 32 muestras y se interpola dentro
+	for (size_t o = 0; o < frames; o += sub) {
+		const size_t n = std::min(sub, frames - o);
+		for (size_t i = 0; i < n; i++) {
+			float pk = 0;
+			for (int c = 0; c < nch; c++)
+				pk = std::max(pk, std::fabs(ch[c][o + i]));
+			ms_ = coef_ * ms_ + (1 - coef_) * (double)pk * pk;
+			fast_ = fcoef_ * fast_ + (1 - fcoef_) * (double)pk * pk;
+		}
+		const float lvl = ms_ > 1e-20 ? (float)(10 * std::log10(ms_)) : -200.f;
+		const float now = fast_ > 1e-20 ? (float)(10 * std::log10(fast_)) : -200.f;
+		// solo se adapta mientras se habla: el nivel rápido está por encima del suelo y no muy por debajo del lento
+		// (si no, es la cola de una frase o una pausa y subir la ganancia solo subiría el ruido)
+		if (lvl > floor_db && now > floor_db && now > lvl - 6.f) {
+			const float want = std::clamp(target_db - lvl, min_gain_db, max_gain_db);
+			const float dt = (float)n / (float)fs_;
+			if (want > g_db_)
+				g_db_ = std::min(want, g_db_ + up_db_s * dt);
+			else
+				g_db_ = std::max(want, g_db_ - down_db_s * dt);
+		} // en silencio: ganancia congelada
+		const float g1 = db_to_lin(g_db_);
+		const float step = (g1 - g_lin_) / (float)n;
+		for (int c = 0; c < nch; c++) {
+			float g = g_lin_;
+			for (size_t i = 0; i < n; i++) {
+				g += step;
+				ch[c][o + i] *= g;
+			}
+		}
+		g_lin_ = g1;
+	}
+}
+
 // ================================================================ medidores
 void Meter::prepare(double fs, int nch)
 {
@@ -440,6 +491,7 @@ void Channel::prepare(double fs, int nch)
 	nch_ = std::clamp(nch, 1, kMaxCh);
 	hpf_.c_ = BiquadCoef::design(FilterType::HighPass, fs, s.hpf_freq, 0.707, 0);
 	lpf_.c_ = BiquadCoef::design(FilterType::LowPass, fs, s.lpf_freq, 0.707, 0);
+	s.agc.prepare(fs);
 	s.gate.prepare(fs);
 	s.eq.prepare(fs);
 	s.comp.prepare(fs);
@@ -456,6 +508,7 @@ void Channel::reset()
 {
 	hpf_.reset();
 	lpf_.reset();
+	s.agc.reset();
 	s.gate.reset();
 	s.eq.reset();
 	s.comp.reset();
@@ -474,6 +527,7 @@ void Channel::process(float *const *ch, int nch, size_t frames)
 		}
 		if (s.hpf_on) hpf_.process(ch, nch, frames);
 		if (s.lpf_on) lpf_.process(ch, nch, frames);
+		if (s.agc.on) s.agc.process(ch, nch, frames);
 		if (s.gate.on) s.gate.process(ch, nch, frames);
 		if (s.eq_on) s.eq.process(ch, nch, frames);
 		if (s.comp.on) s.comp.process(ch, nch, frames);
@@ -516,6 +570,11 @@ static void band(ChannelSettings &s, int i, FilterType t, float f, float q, floa
 {
 	s.eq.band[i] = EqBand{true, t, f, q, g};
 	s.eq_on = true;
+}
+static void agc(ChannelSettings &s, float target)
+{
+	s.agc.on = true;
+	s.agc.target_db = target;
 }
 static void setc(ChannelSettings &s, float thr, float ratio, float knee, float att, float rel, float mk)
 {
@@ -566,6 +625,7 @@ const std::vector<Preset> &presets()
 			 band(s, 2, FilterType::HighShelf, 10000, 0.7f, 1.5f);
 			 setc(s, -22, 3.f, 6, 8, 120, 4);
 			 s.limiter.on = true;
+			 agc(s, -18);
 		 }},
 		{"voz", "Voz clara", [](ChannelSettings &s) {
 			 base(s);
@@ -575,15 +635,17 @@ const std::vector<Preset> &presets()
 			 band(s, 2, FilterType::Peak, 7000, 2.0f, -1.5f);
 			 setc(s, -20, 3.f, 6, 6, 100, 3);
 			 s.limiter.on = true;
+			 agc(s, -18);
 		 }},
 		{"microfono", "Micrófono de directo (puerta + compresión)", [](ChannelSettings &s) {
 			 base(s);
 			 s.hpf_on = true; s.hpf_freq = 85;
-			 s.gate.on = true; s.gate.threshold_db = -42; s.gate.range_db = -60;
+			 s.gate.on = true; s.gate.threshold_db = -40; s.gate.range_db = -60; // umbral sobre la voz ya nivelada (~-18 dB)
 			 band(s, 0, FilterType::Peak, 300, 1.0f, -2.f);
 			 band(s, 1, FilterType::Peak, 3500, 1.0f, 3.f);
 			 setc(s, -20, 4.f, 6, 5, 100, 5);
 			 s.limiter.on = true; s.limiter.ceiling_db = -1.f;
+			 agc(s, -18);
 		 }},
 		{"auriculares", "Auriculares", [](ChannelSettings &s) {
 			 base(s);
@@ -599,6 +661,7 @@ const std::vector<Preset> &presets()
 			 band(s, 0, FilterType::Peak, 2500, 1.0f, 3.f);
 			 setc(s, -24, 3.f, 6, 5, 120, 4);
 			 s.limiter.on = true;
+			 agc(s, -20);
 		 }},
 	};
 	return list;
