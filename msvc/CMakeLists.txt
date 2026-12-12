@@ -24,6 +24,7 @@ add_library(ai-viral-clips MODULE
   "${REPO}/plugin/src/pv-core.c"         # PRO Vertical: motor del segundo lienzo
   "${REPO}/plugin/src/pv-outputs.c"      # PRO Vertical: grabación y transmisión vertical
   "${REPO}/plugin/ui/pv-ui.cpp"          # PRO Vertical: paneles Qt nativos
+  "${REPO}/plugin/ui/obs-ctl.cpp"        # JARVIS: control total de OBS (canal JSON)
   "${REPO}/plugin/audio/aas-dsp.cpp"     # AI Audio Studio: motor DSP propio
   "${REPO}/plugin/audio/aas-engine-win.cpp" # AI Audio Studio: dispositivos y sesiones por aplicación (Core Audio)
   "${REPO}/plugin/audio/aas-filter.cpp"  # AI Audio Studio: filtro de canal de OBS

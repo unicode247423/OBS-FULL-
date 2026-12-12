@@ -31,6 +31,7 @@
 #endif
 #include "aivc-capture.h"
 #include "../audio/aas-obs.h" /* AI Audio Studio: acciones de audio de JARVIS */
+#include "../ui/obs-ctl.h"     /* JARVIS: control total de OBS */
 #include "../../shared/protocol/aivc_vision.h"
 
 #define blog_r(level, fmt, ...) blog(level, "[ai-viral-clips] " fmt, ##__VA_ARGS__)
@@ -1100,6 +1101,10 @@ static void handle_cmds(obs_sceneitem_t *cam)
 		case AIVC_C_VCANVAS:
 			c.text[sizeof(c.text) - 1] = 0;
 			/* lienzo vertical aparte: retirado en 0.12.1 */
+			break;
+		case AIVC_C_OBS_CTL:
+			c.text[sizeof(c.text) - 1] = 0;
+			obsctl_queue(c.text, c.a);
 			break;
 		case AIVC_C_JARVIS_SIMULATE:
 			c.text[sizeof(c.text) - 1] = 0;

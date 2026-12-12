@@ -1524,7 +1524,7 @@ static bool studio_cmd(const json &b, std::string &err)
 		{"setup_feed", AIVC_C_SETUP_FEED},   {"remove_feed", AIVC_C_REMOVE_FEED}, {"moment", AIVC_C_MOMENT},
 		{"fx", AIVC_C_FX},		     {"fx_undo", AIVC_C_FX_UNDO}, {"jarvis_action", AIVC_C_JARVIS_ACTION},
 		{"jarvis_refresh", AIVC_C_JARVIS_REFRESH}, {"jarvis_simulate", AIVC_C_JARVIS_SIMULATE},
-		{"vcanvas", AIVC_C_VCANVAS}};
+		{"vcanvas", AIVC_C_VCANVAS},	     {"obs_ctl", AIVC_C_OBS_CTL}};
 	auto it = T.find(b.value("type", ""));
 	if (it == T.end()) {
 		err = "orden desconocida";

@@ -918,6 +918,54 @@ struct Core {
 		return {{"ok", false}, {"estado", "sin respuesta"}, {"resultado", "OBS no confirmó la acción a tiempo"}};
 	}
 
+	// control total de OBS: JSON de hasta 1023 bytes por la orden OBS_CTL; el plugin deja el resultado en obsctl-<n>.json
+	json obs_ctl(const json &params, double timeout_s = 15)
+	{
+		if (!host.cmd)
+			return {{"ok", false}, {"error", "sin conexión con el plugin"}};
+		std::string text = params.dump();
+		if (text.size() > 1000)
+			return {{"ok", false}, {"resultado", "la orden es demasiado larga (máx. 1000 caracteres): divídela en varias"}};
+		uint32_t req;
+		{
+			std::lock_guard<std::mutex> lk(mx);
+			req = req_base + ++req_n;
+		}
+		fs::path f = host.data_dir / ("obsctl-" + std::to_string(req) + ".json");
+		std::error_code ec;
+		fs::remove(f, ec);
+		std::string err;
+		if (!host.cmd({{"type", "obs_ctl"}, {"text", text}, {"a", req}}, err))
+			return {{"ok", false}, {"error", err.empty() ? "OBS no está abierto con PRO para OBS Studio" : err}};
+		double t0 = now_s();
+		while (now_s() - t0 < timeout_s) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(80));
+			if (!fs::exists(f, ec))
+				continue;
+			std::ifstream in(f, std::ios::binary);
+			std::stringstream ss;
+			ss << in.rdbuf();
+			in.close();
+			json r;
+			try {
+				r = json::parse(ss.str());
+			} catch (...) {
+				continue; // todavía escribiéndose
+			}
+			fs::remove(f, ec);
+			// listas largas: recortar para no desbordar la conversación
+			for (auto &k : {"fuentes", "escenas", "propiedades", "atajos", "tipos"})
+				if (r.contains(k) && r[k].is_array() && r[k].size() > 80) {
+					size_t n = r[k].size();
+					r[k].erase(r[k].begin() + 80, r[k].end());
+					r[std::string(k) + "_omitidos"] = (int)(n - 80);
+				}
+			r["ms"] = (int)((now_s() - t0) * 1000);
+			return r;
+		}
+		return {{"ok", false}, {"resultado", "OBS no respondió a tiempo (¿plugin anterior a la versión con control total?)"}};
+	}
+
 	json tool_defs()
 	{
 		auto fn = [](const char *name, const char *desc, json props, std::vector<std::string> req = {}) {
@@ -980,6 +1028,32 @@ struct Core {
 			       {{"plano", E({"auto", "general", "agente", "dos", "todos", "usuario", "pantalla"}, "auto = sigue a quien habla")}, {"agente", S("para «agente»")}}, {"plano"}));
 		t.push_back(fn("estudio_pantalla", "Cambia el texto de la pantalla gigante del estudio (título y subtítulo).", {{"titulo", S("")}, {"subtitulo", S("")}}));
 		t.push_back(fn("agente_silenciar", "Silencia o activa a un agente del estudio (su voz y sus turnos).", {{"agente", S("")}, {"silenciar", B("")}}, {"agente", "silenciar"}));
+		t.push_back(fn("obs_control",
+			       "Control total de OBS: cualquier ajuste o función. Operaciones: estado; listar_fuentes; listar_escenas; tipos_fuente; "
+			       "tipos_filtro; propiedades {fuente, filtro?} (lista las claves y valores que se pueden cambiar); ajustar {fuente, filtro?, "
+			       "ajustes:{clave:valor}}; crear_fuente {tipo, nombre, escena?, ajustes?}; crear_escena {nombre, activar?}; eliminar {clase: "
+			       "elemento|fuente|escena|filtro, nombre, escena?, fuente?, confirmado}; renombrar {nombre, nuevo}; transformar {fuente, escena?, "
+			       "x?, y?, escala?, escala_x?, escala_y?, rotacion?, ancho?, alto?, ajuste: rellenar|ajustar|estirar|original, posicion: centro, "
+			       "recorte:{izquierda,arriba,derecha,abajo}}; elemento {fuente, escena?, visible?, bloqueado?, mover: arriba|abajo|primero|ultimo}; "
+			       "filtro {fuente, filtro, accion: crear|activar|desactivar|subir|bajar, tipo?, ajustes?}; audio {fuente, volumen_db?, silencio?, "
+			       "monitorizacion: ninguna|solo_monitor|monitor_y_salida, pistas:[1..6], sincronia_ms?, balance 0..1, mono?}; video {base:'1920x1080', "
+			       "salida:'1280x720', fps, confirmado}; grabacion_ajustes {carpeta?, formato?, confirmado}; listar_atajos; atajo {nombre} (ejecuta "
+			       "cualquier función de OBS que tenga atajo); perfil {nombre?, confirmado}; coleccion {nombre?, confirmado}; captura_pantalla "
+			       "{fuente?}; proyector {tipo: vista_previa|programa|fuente|escena|multivista, nombre?}; transicion_duracion {ms}; dividir_grabacion; "
+			       "capitulo {nombre?}; abrir_propiedades {fuente}; abrir_filtros {fuente}. Antes de ajustar algo que no conoces usa «propiedades» "
+			       "para ver sus claves. Si la respuesta trae necesita_confirmacion, pregunta al creador y repite con confirmado:true. "
+			       "No cambia claves de transmisión ni contraseñas.",
+			       {{"operacion", S("una de las operaciones listadas")},
+				{"parametros_json", S("objeto JSON con los parámetros de la operación, p. ej. {\"fuente\":\"Mic/Aux\",\"volumen_db\":-3}")}},
+			       {"operacion"}));
+		t.push_back(fn("volumen_aplicacion",
+			       "Volumen y silencio de cualquier aplicación de Windows que suene (Spotify, Discord, el juego, el navegador…), como el "
+			       "Mezclador de volumen de Windows. No controla la reproducción de Spotify (pausar, saltar canciones), solo su volumen.",
+			       {{"aplicacion", S("nombre o categoría: spotify, discord, juego, navegador, música, sistema…")},
+				{"accion", E({"volumen", "subir", "bajar", "silenciar", "activar"}, "")},
+				{"porcentaje", N("volumen absoluto 0-100 (para «volumen»)")},
+				{"cambio", N("puntos de porcentaje para subir o bajar (por defecto 15)")}},
+			       {"aplicacion", "accion"}));
 		return t;
 	}
 
@@ -1259,6 +1333,39 @@ struct Core {
 				show.screen_sub = a.value("subtitulo", "");
 			return {{"ok", true}, {"resultado", "pantalla actualizada"}, {"_sin_respuesta", show.active}};
 		}
+		if (name == "obs_control") {
+			json p = json::object();
+			std::string pj = a.value("parametros_json", "");
+			if (!pj.empty()) {
+				try {
+					p = json::parse(pj);
+				} catch (...) {
+					return {{"ok", false}, {"resultado", "parametros_json no es JSON válido"}};
+				}
+				if (!p.is_object())
+					return {{"ok", false}, {"resultado", "parametros_json debe ser un objeto"}};
+			}
+			p["op"] = a.value("operacion", "");
+			return obs_ctl(p);
+		}
+		if (name == "volumen_aplicacion") {
+			std::string app = a.value("aplicacion", ""), ac = a.value("accion", "");
+			for (char &ch : app)
+				if (ch == '=' || ch == '\n')
+					ch = ' ';
+			char v[32];
+			if (ac == "silenciar")
+				return act("app_mute:" + app + "=1");
+			if (ac == "activar")
+				return act("app_mute:" + app + "=0");
+			if (ac == "volumen") {
+				snprintf(v, sizeof(v), "%.0f%%", std::max(0.0, std::min(100.0, a.value("porcentaje", 50.0))));
+				return act("app_volume:" + app + "=" + v);
+			}
+			double d = std::fabs(a.value("cambio", 15.0));
+			snprintf(v, sizeof(v), "~%+.0f", ac == "bajar" ? -d : d);
+			return act("app_volume:" + app + "=" + v);
+		}
 		if (name == "agente_silenciar") {
 			std::lock_guard<std::mutex> lk(mx);
 			std::string id = agent_find(a.value("agente", ""));
@@ -1458,6 +1565,9 @@ struct Core {
 			for (auto it = mems.rbegin(); it != mems.rend() && k < 30; ++it, ++k)
 				s << "- " << it->value("id", "") << ": " << it->value("texto", "") << "\n";
 		}
+		s << "\nTienes control total de OBS con obs_control (cualquier ajuste, fuente, filtro, escena, audio, vídeo o función con atajo) y "
+		     "del volumen de cada aplicación de Windows con volumen_aplicacion (también Spotify, solo su volumen). Haz lo que te pidan; "
+		     "pregunta antes de borrar algo o de cambiar vídeo, perfil, colección o carpeta de grabación, y di el resultado real que devuelve la herramienta.\n";
 		s << "\nEstado actual de OBS (puede cambiar; usa obs_estado para datos al día): " << obs_summary() << "\n";
 		return s.str();
 	}

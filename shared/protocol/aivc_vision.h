@@ -171,6 +171,7 @@ enum aivc_cmd {
 	AIVC_C_JARVIS_REFRESH, /* volver a leer escenas, transiciones y fuentes de OBS */
 	AIVC_C_JARVIS_SIMULATE, /* text = movimiento o gesto (move_left, push, thumbs_up…): entra al coordinador como un evento real */
 	AIVC_C_VCANVAS,         /* text = orden del lienzo vertical («vc_…»), se ejecuta en el hilo de la interfaz de OBS */
+	AIVC_C_OBS_CTL,         /* JARVIS control total de OBS: text = JSON {"op":…}; a = petición; resultado en obsctl-<a>.json */
 };
 
 #define AIVC_CMDS 32
