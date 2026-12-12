@@ -67,6 +67,7 @@ static struct {
 	bool (*reset)(obs_canvas_t *, struct obs_video_info *);
 	bool (*has_video)(obs_canvas_t *);
 	bool (*removed)(obs_canvas_t *);
+	obs_source_t *(*get_channel)(obs_canvas_t *, uint32_t);
 	obs_canvas_t *(*ref)(obs_canvas_t *);
 	void (*release)(obs_canvas_t *);
 	void (*bounds_crop)(obs_sceneitem_t *, bool);
@@ -92,6 +93,7 @@ static void ca_resolve(void)
 	R(o, reset, "obs_canvas_reset_video");
 	R(o, has_video, "obs_canvas_has_video");
 	R(o, removed, "obs_canvas_removed");
+	R(o, get_channel, "obs_canvas_get_channel");
 	R(o, ref, "obs_canvas_get_ref");
 	R(o, release, "obs_canvas_release");
 	R(o, bounds_crop, "obs_sceneitem_set_bounds_crop");
@@ -139,7 +141,9 @@ static struct {
 	bool win_open;
 	int win_x, win_y, win_w, win_h;
 	bool exited;
-	bool trans_shown; /* inc_showing/inc_active hechos sobre la transición (como Aitum) */
+	bool trans_shown;
+	volatile long n_draw, n_pv; /* diagnóstico: dibujos reales de la ventana y del panel */
+	float t_diag; /* inc_showing/inc_active hechos sobre la transición (como Aitum) */
 } VC = {.w = 1080, .h = 1920, .trans_ms = 300, .rec_kbps = 12000, .str_kbps = 6000};
 
 static void vc_msg(bool ok, const char *fmt, ...)
@@ -461,6 +465,7 @@ static void vc_draw(void *param, uint32_t cx, uint32_t cy)
 	gs_ortho(0.0f, W, 0.0f, H, -100.0f, 100.0f);
 	gs_set_viewport(((int)cx - vw) / 2, ((int)cy - vh) / 2, vw, vh);
 	const bool prev_srgb = gs_set_linear_srgb(true);
+	VC.n_draw++;
 	/* como hace Aitum: dibujar las escenas del lienzo directamente (su textura solo existe mientras algo lo codifica) */
 	if (CA.render)
 		CA.render(c);
@@ -1111,6 +1116,7 @@ static void vc_pv_render(void *param, uint32_t cx, uint32_t cy)
 		gs_blend_state_push();
 		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 		const bool prev_srgb = gs_set_linear_srgb(true);
+		VC.n_pv++;
 		if (CA.render)
 			CA.render(c);
 		else
@@ -1271,6 +1277,46 @@ static void vc_types(obs_data_t *d)
 	obs_data_array_release(arr);
 }
 
+
+/* diagnóstico: qué hay realmente en el canal del lienzo y si OBS lo considera visible */
+static obs_data_t *vc_diag(void)
+{
+	obs_data_t *g = obs_data_create();
+	obs_data_set_int(g, "n_draw", VC.n_draw);
+	obs_data_set_int(g, "n_pv", VC.n_pv);
+	obs_data_set_bool(g, "render_fn", CA.render != NULL);
+	obs_canvas_t *c = VC.canvas;
+	if (c) {
+		struct obs_video_info ovi;
+		bool gv = CA.get_vi(c, &ovi);
+		obs_data_set_bool(g, "has_video", CA.has_video ? CA.has_video(c) : gv);
+		obs_data_set_int(g, "vi_w", gv ? ovi.base_width : 0);
+		obs_data_set_int(g, "vi_h", gv ? ovi.base_height : 0);
+		obs_source_t *ch = CA.get_channel ? CA.get_channel(c, 0) : NULL;
+		obs_data_set_string(g, "ch0", ch ? obs_source_get_name(ch) : "(vacío)");
+		obs_data_set_bool(g, "ch0_is_ours", ch && ch == VC.trans);
+		if (ch) {
+			obs_data_set_bool(g, "ch0_showing", obs_source_showing(ch));
+			obs_data_set_bool(g, "ch0_active", obs_source_active(ch));
+		}
+		obs_source_release(ch);
+	}
+	if (VC.trans) {
+		obs_source_t *a = obs_transition_get_active_source(VC.trans);
+		obs_data_set_string(g, "trans_src", a ? obs_source_get_name(a) : "(nada)");
+		if (a) {
+			obs_data_set_bool(g, "scene_showing", obs_source_showing(a));
+			obs_data_set_bool(g, "scene_active", obs_source_active(a));
+			obs_data_set_int(g, "scene_w", obs_source_get_width(a));
+			obs_data_set_int(g, "scene_h", obs_source_get_height(a));
+		}
+		obs_source_release(a);
+		obs_data_set_int(g, "trans_w", obs_source_get_width(VC.trans));
+		obs_data_set_int(g, "trans_h", obs_source_get_height(VC.trans));
+	}
+	return g;
+}
+
 static void vc_write_state(void)
 {
 	obs_data_t *d = obs_data_create();
@@ -1284,6 +1330,16 @@ static void vc_write_state(void)
 	obs_data_set_int(d, "w", (int)W);
 	obs_data_set_int(d, "h", (int)H);
 	obs_data_set_string(d, "current", VC.cur);
+	{
+		obs_data_t *g = vc_diag();
+		obs_data_set_obj(d, "diag", g);
+		VC.t_diag += 1.0f;
+		if (VC.t_diag >= 10.0f) { /* también al registro de OBS, cada 10 s */
+			VC.t_diag = 0;
+			blog(LOG_INFO, "[ai-viral-clips] Lienzo vertical (diag): %s", obs_data_get_json(g));
+		}
+		obs_data_release(g);
+	}
 	obs_data_array_t *scenes = obs_data_array_create();
 	if (VC.canvas) {
 		struct vc_items_ctx c = {scenes, W, H};
