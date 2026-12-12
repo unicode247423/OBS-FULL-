@@ -46,7 +46,7 @@
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.11.0";
+static const char *STUDIO_VERSION = "0.12.0";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;
@@ -1523,7 +1523,8 @@ static bool studio_cmd(const json &b, std::string &err)
 		{"reload", AIVC_C_RELOAD_CONFIG},    {"confirm", AIVC_C_CONFIRM},	   {"nudge", AIVC_C_NUDGE},
 		{"setup_feed", AIVC_C_SETUP_FEED},   {"remove_feed", AIVC_C_REMOVE_FEED}, {"moment", AIVC_C_MOMENT},
 		{"fx", AIVC_C_FX},		     {"fx_undo", AIVC_C_FX_UNDO}, {"jarvis_action", AIVC_C_JARVIS_ACTION},
-		{"jarvis_refresh", AIVC_C_JARVIS_REFRESH}, {"jarvis_simulate", AIVC_C_JARVIS_SIMULATE}};
+		{"jarvis_refresh", AIVC_C_JARVIS_REFRESH}, {"jarvis_simulate", AIVC_C_JARVIS_SIMULATE},
+		{"vcanvas", AIVC_C_VCANVAS}};
 	auto it = T.find(b.value("type", ""));
 	if (it == T.end()) {
 		err = "orden desconocida";

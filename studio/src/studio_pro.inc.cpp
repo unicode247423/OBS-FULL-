@@ -509,6 +509,50 @@ static void pro_routes(httplib::Server &srv)
 		json_reply(res, {{"ok", true}});
 	});
 
+	// ---- lienzo vertical (el plugin lo dibuja y escribe su estado; aquí solo se reenvían órdenes)
+	srv.Get("/api/vcanvas/state", [](const httplib::Request &, httplib::Response &res) {
+		json st;
+		try {
+			st = json::parse(read_file(g_data_dir / "vcanvas_state.json"));
+		} catch (...) {
+			st = json::object();
+		}
+		st["obs"] = !st.empty() && std::time(nullptr) - st.value("time", (int64_t)0) < 5; // OBS abierto
+		json_reply(res, st);
+	});
+	srv.Get("/api/vcanvas/preview.jpg", [](const httplib::Request &, httplib::Response &res) {
+		std::string img = read_file(g_data_dir / "vcanvas_preview.jpg");
+		if (img.empty()) {
+			res.status = 404;
+			return;
+		}
+		res.set_header("Cache-Control", "no-store");
+		res.set_content(img, "image/jpeg");
+	});
+	srv.Post("/api/vcanvas/cmd", [](const httplib::Request &req, httplib::Response &res) {
+		std::string text = body_json(req).value("text", ""), err;
+		if (text.rfind("vc_", 0) != 0 || text.size() > 1000)
+			return json_reply(res, {{"error", "orden no válida"}}, 400);
+		if (!studio_cmd({{"type", "vcanvas"}, {"text", text}}, err))
+			return json_reply(res, {{"error", err}}, 409);
+		json_reply(res, {{"ok", true}});
+	});
+	srv.Post("/api/vcanvas/key", [](const httplib::Request &req, httplib::Response &res) {
+		// la clave de transmisión vertical se guarda cifrada (DPAPI); nunca se devuelve ni se registra
+		std::string key = body_json(req).value("key", "");
+		fs::path f = g_data_dir / "vcanvas_stream.bin";
+		std::error_code ec;
+		if (key.empty()) {
+			fs::remove(f, ec);
+			return json_reply(res, {{"ok", true}, {"has_key", false}});
+		}
+		std::string blob = protect_data(key);
+		std::fill(key.begin(), key.end(), '\0');
+		if (blob.empty() || !write_file_atomic(f, blob))
+			return json_reply(res, {{"error", "no se pudo guardar la clave"}}, 500);
+		json_reply(res, {{"ok", true}, {"has_key", true}});
+	});
+
 	// ---- espacio
 	srv.Get("/api/space/usage", [](const httplib::Request &, httplib::Response &res) {
 		json u = pro_usage();

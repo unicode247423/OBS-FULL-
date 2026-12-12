@@ -3,7 +3,7 @@
 # Monta el árbol del instalador y genera AIViralClips-<versión>-Instalador.exe con NSIS (makensis).
 # Necesita: build/win64 (scripts/build-cross.sh), FFmpeg + whisper-cli (TOOLS), modelos (MODELS), ONNX Runtime DirectML (ORT).
 set -euo pipefail
-VERSION=${VERSION:-0.11.0}
+VERSION=${VERSION:-0.12.0}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 : "${TOOLS:?carpeta con ffmpeg.exe, ffprobe.exe, sus DLL y whisper-cli.exe}"
 : "${MODELS:?carpeta con ggml-base.bin y los tres .onnx}"

@@ -170,6 +170,7 @@ enum aivc_cmd {
 	AIVC_C_JARVIS_ACTION,  /* Jarvis Hand Control: text = acción (misma cola que un gesto; disparador «panel») */
 	AIVC_C_JARVIS_REFRESH, /* volver a leer escenas, transiciones y fuentes de OBS */
 	AIVC_C_JARVIS_SIMULATE, /* text = movimiento o gesto (move_left, push, thumbs_up…): entra al coordinador como un evento real */
+	AIVC_C_VCANVAS,         /* text = orden del lienzo vertical («vc_…»), se ejecuta en el hilo de la interfaz de OBS */
 };
 
 #define AIVC_CMDS 32

@@ -1,0 +1,1395 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/*
+ * AI Viral Clips — Lienzo vertical 9:16 (GPL-2.0-or-later)
+ *
+ * Un segundo lienzo de OBS (API de lienzos de OBS 31.1+) que funciona A LA VEZ que el horizontal:
+ *   · sus propias escenas y fuentes (se pueden reutilizar las fuentes del lienzo principal: cámara, juego…);
+ *   · transición propia (fundido) al cambiar de escena vertical;
+ *   · grabación vertical (MP4 fragmentado, resistente a cortes) y transmisión vertical (RTMP propio), sueltas o
+ *     sincronizadas con la grabación/transmisión principal de OBS;
+ *   · vista previa ligera para el Panel del Creador (JPEG pequeño, solo mientras el panel la pide).
+ *
+ * La interfaz está en el Panel del Creador (también visible dentro de OBS en el panel «AI Viral Clips»).
+ * Órdenes: texto «vc_…» que llega del panel (AIVC_C_VCANVAS) y se ejecuta en el hilo de la interfaz de OBS.
+ * Estado: vcanvas_state.json (carpeta de datos compartida) cada segundo. Vista previa: vcanvas_preview.jpg.
+ * La clave de transmisión la cifra el panel con DPAPI (vcanvas_stream.bin); aquí solo se descifra al transmitir
+ * y nunca se escribe en registros ni en el estado.
+ *
+ * Las funciones de lienzos se buscan en tiempo de ejecución: con OBS 30/31.0 el plugin carga igual y esta
+ * función informa de que necesita OBS 31.1 o posterior.
+ */
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <wincrypt.h>
+#endif
+#include "compat/mingw-msvc-intrin.h"
+#include <obs-module.h>
+#include <obs-frontend-api.h>
+#include <graphics/matrix4.h>
+#include <media-io/video-io.h>
+#include <util/darray.h>
+#include <util/dstr.h>
+#include <util/platform.h>
+#include <util/threading.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "../../vision/src/stb_image_write.h"
+
+#include "aivc-capture.h"
+#include "aivc-vcanvas.h"
+
+#define VC_NAME "AIVC Vertical"
+#define VC_OVERLAY "AIVC Capa en vivo (vertical)"
+#define VC_FLAGS ((1 << 1) | (1 << 3)) /* ACTIVATE | SCENE_REF: sin MIX_AUDIO (el audio ya lo mezcla el lienzo principal) */
+
+/* ------------------------------------------------------------------ API de lienzos (resuelta en ejecución) */
+struct vc_canvas_list {
+	DARRAY(obs_canvas_t *) canvases;
+};
+static struct {
+	bool ok;
+	obs_canvas_t *(*add)(const char *, struct obs_video_info *, int);
+	void (*list)(struct vc_canvas_list *);
+	bool (*remove)(obs_canvas_t *);
+	video_t *(*video)(const obs_canvas_t *);
+	obs_scene_t *(*scene_create)(obs_canvas_t *, const char *);
+	void (*scene_remove)(obs_scene_t *);
+	void (*enum_scenes)(obs_canvas_t *, bool (*)(void *, obs_source_t *), void *);
+	void (*set_channel)(obs_canvas_t *, uint32_t, obs_source_t *);
+	const char *(*name)(const obs_canvas_t *);
+	bool (*get_vi)(const obs_canvas_t *, struct obs_video_info *);
+	bool (*reset)(obs_canvas_t *, struct obs_video_info *);
+	obs_canvas_t *(*ref)(obs_canvas_t *);
+	void (*release)(obs_canvas_t *);
+	void (*bounds_crop)(obs_sceneitem_t *, bool);
+} CA;
+
+static void ca_resolve(void)
+{
+#ifdef _WIN32
+	HMODULE o = GetModuleHandleW(L"obs.dll"), f = GetModuleHandleW(L"obs-frontend-api.dll");
+#define R(m, field, sym) CA.field = m ? (void *)GetProcAddress(m, sym) : NULL
+	R(f, add, "obs_frontend_add_canvas");
+	R(f, list, "obs_frontend_get_canvases");
+	R(f, remove, "obs_frontend_remove_canvas");
+	R(o, video, "obs_canvas_get_video");
+	R(o, scene_create, "obs_canvas_scene_create");
+	R(o, scene_remove, "obs_canvas_scene_remove");
+	R(o, enum_scenes, "obs_canvas_enum_scenes");
+	R(o, set_channel, "obs_canvas_set_channel");
+	R(o, name, "obs_canvas_get_name");
+	R(o, get_vi, "obs_canvas_get_video_info");
+	R(o, reset, "obs_canvas_reset_video");
+	R(o, ref, "obs_canvas_get_ref");
+	R(o, release, "obs_canvas_release");
+	R(o, bounds_crop, "obs_sceneitem_set_bounds_crop");
+#undef R
+	CA.ok = CA.add && CA.list && CA.remove && CA.video && CA.scene_create && CA.scene_remove && CA.enum_scenes &&
+		CA.set_channel && CA.name && CA.get_vi && CA.reset && CA.ref && CA.release;
+#endif
+}
+
+/* ------------------------------------------------------------------ estado */
+static struct {
+	pthread_mutex_t mx;
+	obs_canvas_t *canvas; /* referencia propia */
+	obs_source_t *trans;  /* fundido en el canal 0 del lienzo */
+	char cur[128];        /* escena vertical en el aire */
+	bool enabled;
+	int w, h;
+	int trans_ms;
+	/* salidas */
+	obs_output_t *rec, *str;
+	obs_encoder_t *venc_rec, *venc_str, *aenc;
+	obs_service_t *svc;
+	char rec_file[512];
+	uint64_t rec_t0, str_t0;
+	int rec_kbps, str_kbps;
+	bool rec_with_main, str_with_main;
+	char server[256];
+	char str_err[160];
+	/* vista previa */
+	video_t *pv_video;
+	int pv_w, pv_h;
+	uint64_t pv_until, pv_last;
+	bool pv_on;
+	/* mensajes y guardado */
+	char last_msg[200];
+	bool last_ok;
+	uint64_t last_t;
+	bool dirty;
+	float t_state, t_save;
+	bool loading; /* cambiando de colección de escenas */
+} VC = {.w = 1080, .h = 1920, .trans_ms = 300, .rec_kbps = 12000, .str_kbps = 6000};
+
+static void vc_msg(bool ok, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(VC.last_msg, sizeof(VC.last_msg), fmt, ap);
+	va_end(ap);
+	VC.last_ok = ok;
+	VC.last_t = os_gettime_ns();
+	blog(ok ? LOG_INFO : LOG_WARNING, "[ai-viral-clips] Lienzo vertical: %s", VC.last_msg);
+}
+
+/* ------------------------------------------------------------------ ajustes (vcanvas.json en la config del plugin) */
+static void vc_settings_save(obs_data_t *scenes_backup);
+
+static obs_data_t *vc_settings_load(void)
+{
+	char *p = obs_module_config_path("vcanvas.json");
+	obs_data_t *d = p ? obs_data_create_from_json_file_safe(p, "bak") : NULL;
+	bfree(p);
+	if (!d)
+		d = obs_data_create();
+	obs_data_set_default_int(d, "w", 1080);
+	obs_data_set_default_int(d, "h", 1920);
+	obs_data_set_default_int(d, "rec_kbps", 12000);
+	obs_data_set_default_int(d, "str_kbps", 6000);
+	obs_data_set_default_int(d, "trans_ms", 300);
+	VC.enabled = obs_data_get_bool(d, "enabled");
+	VC.w = (int)obs_data_get_int(d, "w");
+	VC.h = (int)obs_data_get_int(d, "h");
+	VC.rec_kbps = (int)obs_data_get_int(d, "rec_kbps");
+	VC.str_kbps = (int)obs_data_get_int(d, "str_kbps");
+	VC.trans_ms = (int)obs_data_get_int(d, "trans_ms");
+	VC.rec_with_main = obs_data_get_bool(d, "rec_with_main");
+	VC.str_with_main = obs_data_get_bool(d, "str_with_main");
+	snprintf(VC.server, sizeof(VC.server), "%s", obs_data_get_string(d, "server"));
+	if (VC.w < 360 || VC.w > 2160 || VC.h < 640 || VC.h > 3840) {
+		VC.w = 1080;
+		VC.h = 1920;
+	}
+	return d;
+}
+
+/* ------------------------------------------------------------------ utilidades de escenas */
+struct vc_find {
+	const char *name;
+	obs_source_t *found;
+	int count;
+	obs_source_t *first;
+};
+static bool vc_find_cb(void *p, obs_source_t *src)
+{
+	struct vc_find *f = p;
+	f->count++;
+	if (!f->first)
+		f->first = src;
+	if (f->name && strcmp(obs_source_get_name(src), f->name) == 0)
+		f->found = src;
+	return true;
+}
+/* escena del lienzo vertical por nombre (sin referencia extra) */
+static obs_source_t *vc_scene_src(const char *name)
+{
+	if (!VC.canvas)
+		return NULL;
+	struct vc_find f = {.name = name};
+	CA.enum_scenes(VC.canvas, vc_find_cb, &f);
+	return f.found;
+}
+static obs_scene_t *vc_scene(const char *name)
+{
+	obs_source_t *s = vc_scene_src(name);
+	return s ? obs_scene_from_source(s) : NULL;
+}
+
+static void vc_canvas_size(float *W, float *H)
+{
+	struct obs_video_info ovi;
+	if (VC.canvas && CA.get_vi(VC.canvas, &ovi)) {
+		*W = (float)ovi.base_width;
+		*H = (float)ovi.base_height;
+	} else {
+		*W = (float)VC.w;
+		*H = (float)VC.h;
+	}
+}
+
+/* capa transparente de efectos (intro, transiciones, memes) encima de una escena vertical */
+static void vc_overlay_in(obs_scene_t *scene)
+{
+	float W, H;
+	vc_canvas_size(&W, &H);
+	obs_source_t *ov = obs_get_source_by_name(VC_OVERLAY);
+	if (!ov) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "url", "http://127.0.0.1:17860/web/live-overlay.html?v=1");
+		obs_data_set_int(s, "width", (int)W);
+		obs_data_set_int(s, "height", (int)H);
+		obs_data_set_bool(s, "reroute_audio", true);
+		obs_data_set_bool(s, "shutdown", false);
+		ov = obs_source_create("browser_source", VC_OVERLAY, s, NULL);
+		obs_data_release(s);
+	}
+	if (!ov)
+		return;
+	obs_sceneitem_t *it = obs_scene_find_source(scene, VC_OVERLAY); /* sin referencia extra */
+	if (!it)
+		it = obs_scene_add(scene, ov);
+	if (it) {
+		obs_sceneitem_set_locked(it, true);
+		obs_sceneitem_set_order(it, OBS_ORDER_MOVE_TOP);
+	}
+	obs_source_release(ov);
+}
+
+/* ------------------------------------------------------------------ copia de seguridad de las escenas verticales */
+/* OBS guarda los lienzos con la colección de escenas; esta copia propia permite recrearlos si una colección no los
+   trae (p. ej. al activar el vertical en otra colección o con una versión de OBS que no los guarda). */
+static bool vc_backup_item_cb(obs_scene_t *scene, obs_sceneitem_t *it, void *p)
+{
+	(void)scene;
+	obs_data_array_t *arr = p;
+	obs_source_t *src = obs_sceneitem_get_source(it);
+	if (!src || strcmp(obs_source_get_name(src), VC_OVERLAY) == 0)
+		return true;
+	obs_data_t *d = obs_data_create();
+	obs_data_set_string(d, "source", obs_source_get_name(src));
+	obs_data_set_bool(d, "visible", obs_sceneitem_visible(it));
+	obs_data_set_bool(d, "locked", obs_sceneitem_locked(it));
+	struct vec2 pos, sc, bo;
+	obs_sceneitem_get_pos(it, &pos);
+	obs_sceneitem_get_scale(it, &sc);
+	obs_sceneitem_get_bounds(it, &bo);
+	obs_data_set_double(d, "px", pos.x);
+	obs_data_set_double(d, "py", pos.y);
+	obs_data_set_double(d, "sx", sc.x);
+	obs_data_set_double(d, "sy", sc.y);
+	obs_data_set_double(d, "rot", obs_sceneitem_get_rot(it));
+	obs_data_set_int(d, "align", obs_sceneitem_get_alignment(it));
+	obs_data_set_int(d, "btype", obs_sceneitem_get_bounds_type(it));
+	obs_data_set_int(d, "balign", obs_sceneitem_get_bounds_alignment(it));
+	obs_data_set_double(d, "bx", bo.x);
+	obs_data_set_double(d, "by", bo.y);
+	obs_data_set_bool(d, "bcrop", obs_sceneitem_get_bounds_type(it) == OBS_BOUNDS_SCALE_OUTER);
+	struct obs_sceneitem_crop cr;
+	obs_sceneitem_get_crop(it, &cr);
+	obs_data_set_int(d, "cl", cr.left);
+	obs_data_set_int(d, "ct", cr.top);
+	obs_data_set_int(d, "cr", cr.right);
+	obs_data_set_int(d, "cb", cr.bottom);
+	obs_data_array_push_back(arr, d);
+	obs_data_release(d);
+	return true;
+}
+static bool vc_backup_scene_cb(void *p, obs_source_t *src)
+{
+	obs_data_array_t *scenes = p;
+	obs_data_t *d = obs_data_create();
+	obs_data_set_string(d, "name", obs_source_get_name(src));
+	obs_data_array_t *items = obs_data_array_create();
+	obs_scene_enum_items(obs_scene_from_source(src), vc_backup_item_cb, items);
+	obs_data_set_array(d, "items", items);
+	obs_data_array_release(items);
+	obs_data_array_push_back(scenes, d);
+	obs_data_release(d);
+	return true;
+}
+static obs_data_t *vc_backup(void)
+{
+	if (!VC.canvas)
+		return NULL;
+	obs_data_t *b = obs_data_create();
+	obs_data_array_t *scenes = obs_data_array_create();
+	CA.enum_scenes(VC.canvas, vc_backup_scene_cb, scenes);
+	obs_data_set_array(b, "scenes", scenes);
+	obs_data_array_release(scenes);
+	obs_data_set_string(b, "current", VC.cur);
+	return b;
+}
+static void vc_restore(obs_data_t *b)
+{
+	obs_data_array_t *scenes = obs_data_get_array(b, "scenes");
+	size_t n = scenes ? obs_data_array_count(scenes) : 0;
+	for (size_t i = 0; i < n; i++) {
+		obs_data_t *sd = obs_data_array_item(scenes, i);
+		const char *name = obs_data_get_string(sd, "name");
+		if (*name && !vc_scene_src(name)) {
+			obs_scene_t *sc = CA.scene_create(VC.canvas, name);
+			obs_data_array_t *items = obs_data_get_array(sd, "items");
+			size_t m = items ? obs_data_array_count(items) : 0;
+			for (size_t k = 0; sc && k < m; k++) {
+				obs_data_t *it = obs_data_array_item(items, k);
+				obs_source_t *src = obs_get_source_by_name(obs_data_get_string(it, "source"));
+				obs_sceneitem_t *si = src ? obs_scene_add(sc, src) : NULL;
+				if (si) {
+					struct vec2 pos = {(float)obs_data_get_double(it, "px"), (float)obs_data_get_double(it, "py")};
+					struct vec2 scl = {(float)obs_data_get_double(it, "sx"), (float)obs_data_get_double(it, "sy")};
+					struct vec2 bo = {(float)obs_data_get_double(it, "bx"), (float)obs_data_get_double(it, "by")};
+					obs_sceneitem_set_alignment(si, (uint32_t)obs_data_get_int(it, "align"));
+					obs_sceneitem_set_pos(si, &pos);
+					obs_sceneitem_set_scale(si, &scl);
+					obs_sceneitem_set_rot(si, (float)obs_data_get_double(it, "rot"));
+					obs_sceneitem_set_bounds_type(si, (enum obs_bounds_type)obs_data_get_int(it, "btype"));
+					obs_sceneitem_set_bounds_alignment(si, (uint32_t)obs_data_get_int(it, "balign"));
+					obs_sceneitem_set_bounds(si, &bo);
+					if (CA.bounds_crop)
+						CA.bounds_crop(si, obs_data_get_bool(it, "bcrop"));
+					struct obs_sceneitem_crop cr = {(int)obs_data_get_int(it, "cl"), (int)obs_data_get_int(it, "ct"),
+									(int)obs_data_get_int(it, "cr"), (int)obs_data_get_int(it, "cb")};
+					obs_sceneitem_set_crop(si, &cr);
+					obs_sceneitem_set_visible(si, obs_data_get_bool(it, "visible"));
+					obs_sceneitem_set_locked(si, obs_data_get_bool(it, "locked"));
+				}
+				obs_source_release(src);
+				obs_data_release(it);
+			}
+			obs_data_array_release(items);
+			if (sc) {
+				vc_overlay_in(sc);
+				obs_scene_release(sc);
+			}
+		}
+		obs_data_release(sd);
+	}
+	obs_data_array_release(scenes);
+	const char *cur = obs_data_get_string(b, "current");
+	if (*cur && vc_scene_src(cur))
+		snprintf(VC.cur, sizeof(VC.cur), "%s", cur);
+}
+
+static void vc_settings_save(obs_data_t *backup)
+{
+	obs_data_t *d = vc_settings_load(); /* conserva lo que no se toca aquí */
+	obs_data_set_bool(d, "enabled", VC.enabled);
+	obs_data_set_int(d, "w", VC.w);
+	obs_data_set_int(d, "h", VC.h);
+	obs_data_set_int(d, "rec_kbps", VC.rec_kbps);
+	obs_data_set_int(d, "str_kbps", VC.str_kbps);
+	obs_data_set_int(d, "trans_ms", VC.trans_ms);
+	obs_data_set_bool(d, "rec_with_main", VC.rec_with_main);
+	obs_data_set_bool(d, "str_with_main", VC.str_with_main);
+	obs_data_set_string(d, "server", VC.server);
+	if (backup) {
+		char *col = obs_frontend_get_current_scene_collection();
+		obs_data_t *by = obs_data_get_obj(d, "backup");
+		if (!by)
+			by = obs_data_create();
+		obs_data_set_obj(by, col ? col : "", backup); /* una copia por colección de escenas */
+		obs_data_set_obj(d, "backup", by);
+		obs_data_release(by);
+		bfree(col);
+	}
+	char *p = obs_module_config_path("vcanvas.json");
+	if (p) {
+		char *dir = obs_module_config_path("");
+		if (dir)
+			os_mkdirs(dir);
+		bfree(dir);
+		obs_data_save_json_safe(d, p, "tmp", "bak");
+	}
+	bfree(p);
+	obs_data_release(d);
+}
+static void vc_save_now(void)
+{
+	obs_data_t *b = vc_backup();
+	vc_settings_save(b);
+	obs_data_release(b);
+	VC.dirty = false;
+}
+
+/* ------------------------------------------------------------------ activar / desactivar */
+static bool vc_set_program(const char *name, bool animate)
+{
+	obs_source_t *src = vc_scene_src(name);
+	if (!src || !VC.trans)
+		return false;
+	if (animate && VC.trans_ms > 0)
+		obs_transition_start(VC.trans, OBS_TRANSITION_MODE_AUTO, (uint32_t)VC.trans_ms, src);
+	else
+		obs_transition_set(VC.trans, src);
+	snprintf(VC.cur, sizeof(VC.cur), "%s", name);
+	return true;
+}
+
+static obs_canvas_t *vc_find_existing(void)
+{
+	struct vc_canvas_list l = {0};
+	CA.list(&l);
+	obs_canvas_t *found = NULL;
+	for (size_t i = 0; i < l.canvases.num; i++) {
+		obs_canvas_t *c = l.canvases.array[i];
+		if (!found && c && strcmp(CA.name(c), VC_NAME) == 0)
+			found = CA.ref(c);
+		CA.release(c);
+	}
+	da_free(l.canvases);
+	return found;
+}
+
+static bool vc_attach(void)
+{
+	if (!CA.ok) {
+		vc_msg(false, "necesita OBS 31.1 o posterior (este OBS no tiene lienzos adicionales)");
+		return false;
+	}
+	if (VC.canvas)
+		return true;
+	obs_canvas_t *c = vc_find_existing(); /* la colección de escenas ya lo trae */
+	if (!c) {
+		struct obs_video_info ovi;
+		if (!obs_get_video_info(&ovi)) {
+			vc_msg(false, "OBS no tiene vídeo iniciado");
+			return false;
+		}
+		ovi.base_width = ovi.output_width = (uint32_t)VC.w;
+		ovi.base_height = ovi.output_height = (uint32_t)VC.h;
+		obs_canvas_t *nc = CA.add(VC_NAME, &ovi, VC_FLAGS);
+		c = nc ? CA.ref(nc) : NULL;
+		if (!c) {
+			vc_msg(false, "OBS no pudo crear el lienzo vertical");
+			return false;
+		}
+	}
+	pthread_mutex_lock(&VC.mx);
+	VC.canvas = c;
+	if (!VC.trans)
+		VC.trans = obs_source_create_private("fade_transition", "AIVC Vertical · fundido", NULL);
+	if (VC.trans) {
+		obs_transition_set_size(VC.trans, (uint32_t)VC.w, (uint32_t)VC.h);
+		CA.set_channel(VC.canvas, 0, VC.trans);
+	}
+	pthread_mutex_unlock(&VC.mx);
+	/* escenas: las del lienzo, o la copia de esta colección, o una nueva */
+	struct vc_find f = {0};
+	CA.enum_scenes(VC.canvas, vc_find_cb, &f);
+	if (!f.count) {
+		obs_data_t *d = vc_settings_load();
+		obs_data_t *by = obs_data_get_obj(d, "backup");
+		char *col = obs_frontend_get_current_scene_collection();
+		obs_data_t *b = by ? obs_data_get_obj(by, col ? col : "") : NULL;
+		if (b)
+			vc_restore(b);
+		obs_data_release(b);
+		obs_data_release(by);
+		obs_data_release(d);
+		bfree(col);
+		f = (struct vc_find){0};
+		CA.enum_scenes(VC.canvas, vc_find_cb, &f);
+		if (!f.count) {
+			obs_scene_t *sc = CA.scene_create(VC.canvas, "Vertical 1");
+			if (sc) {
+				vc_overlay_in(sc);
+				obs_scene_release(sc);
+			}
+			f = (struct vc_find){0};
+			CA.enum_scenes(VC.canvas, vc_find_cb, &f);
+		}
+	}
+	if (!*VC.cur || !vc_scene_src(VC.cur))
+		snprintf(VC.cur, sizeof(VC.cur), "%s", f.first ? obs_source_get_name(f.first) : "");
+	vc_set_program(VC.cur, false);
+	VC.dirty = true;
+	return true;
+}
+
+static void vc_outputs_stop(void);
+static void vc_preview_stop(void);
+
+/* suelta el lienzo (al cambiar de colección o al desactivar); remove=true lo borra de la colección */
+static void vc_detach(bool remove)
+{
+	if (!VC.canvas)
+		return;
+	vc_outputs_stop();
+	vc_preview_stop();
+	if (remove)
+		vc_save_now();
+	pthread_mutex_lock(&VC.mx);
+	obs_canvas_t *c = VC.canvas;
+	VC.canvas = NULL;
+	pthread_mutex_unlock(&VC.mx);
+	CA.set_channel(c, 0, NULL);
+	if (remove)
+		CA.remove(c);
+	CA.release(c);
+}
+
+/* ------------------------------------------------------------------ salidas: grabación y transmisión */
+static const char *vc_pick_encoder(void)
+{
+	static const char *ids[] = {"obs_nvenc_h264_tex", "jim_nvenc", "obs_nvenc_h264_cuda", "h264_texture_amf",
+				    "obs_qsv11_v2", "obs_qsv11", "obs_x264"};
+	for (size_t i = 0; i < sizeof(ids) / sizeof(*ids); i++)
+		if (obs_get_encoder_codec(ids[i]))
+			return ids[i];
+	return "obs_x264";
+}
+
+static obs_encoder_t *vc_venc(const char *name, int kbps, bool cbr)
+{
+	const char *id = vc_pick_encoder();
+	obs_data_t *s = obs_data_create();
+	bool x264 = strcmp(id, "obs_x264") == 0;
+	obs_data_set_string(s, "rate_control", cbr ? "CBR" : (x264 ? "CRF" : "VBR"));
+	obs_data_set_int(s, "bitrate", kbps);
+	obs_data_set_int(s, "max_bitrate", kbps * 3 / 2);
+	obs_data_set_int(s, "crf", 20);
+	obs_data_set_int(s, "keyint_sec", 2);
+	obs_data_set_string(s, "preset", x264 ? "veryfast" : "p5");
+	obs_data_set_string(s, "preset2", "p5");
+	obs_data_set_string(s, "profile", "high");
+	obs_data_set_int(s, "bf", 2);
+	obs_encoder_t *e = obs_video_encoder_create(id, name, s, NULL);
+	obs_data_release(s);
+	if (e)
+		obs_encoder_set_video(e, CA.video(VC.canvas));
+	return e;
+}
+
+static obs_encoder_t *vc_aenc(void)
+{
+	if (!VC.aenc) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_int(s, "bitrate", 192);
+		VC.aenc = obs_audio_encoder_create("ffmpeg_aac", "AIVC Vertical · AAC", s, 0, NULL);
+		obs_data_release(s);
+		if (VC.aenc)
+			obs_encoder_set_audio(VC.aenc, obs_get_audio());
+	}
+	return VC.aenc;
+}
+
+static void vc_rec_start(void)
+{
+	if (!vc_attach())
+		return;
+	if (VC.rec && obs_output_active(VC.rec)) {
+		vc_msg(true, "ya se está grabando en vertical");
+		return;
+	}
+	char *dir = obs_frontend_get_current_record_output_path();
+	if (!dir || !*dir || !os_file_exists(dir)) {
+		vc_msg(false, "la carpeta de grabación de OBS no existe (Ajustes → Salida)");
+		bfree(dir);
+		return;
+	}
+	char stamp[64];
+	time_t now = time(NULL);
+	strftime(stamp, sizeof(stamp), "%Y-%m-%d %H-%M-%S", localtime(&now));
+	snprintf(VC.rec_file, sizeof(VC.rec_file), "%s/%s vertical.mp4", dir, stamp);
+	bfree(dir);
+	if (!VC.venc_rec)
+		VC.venc_rec = vc_venc("AIVC Vertical · vídeo (grabación)", VC.rec_kbps, false);
+	if (!VC.rec)
+		VC.rec = obs_output_create("ffmpeg_muxer", "AIVC Vertical · grabación", NULL, NULL);
+	if (!VC.venc_rec || !vc_aenc() || !VC.rec) {
+		vc_msg(false, "no se pudo preparar el codificador de la grabación vertical");
+		return;
+	}
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "path", VC.rec_file);
+	obs_data_set_string(s, "muxer_settings", "movflags=frag_keyframe+empty_moov+delay_moov"); /* legible aunque OBS se cierre mal */
+	obs_output_update(VC.rec, s);
+	obs_data_release(s);
+	obs_output_set_video_encoder(VC.rec, VC.venc_rec);
+	obs_output_set_audio_encoder(VC.rec, VC.aenc, 0);
+	if (obs_output_start(VC.rec)) {
+		VC.rec_t0 = os_gettime_ns();
+		vc_msg(true, "grabando en vertical: %s", VC.rec_file);
+	} else {
+		const char *e = obs_output_get_last_error(VC.rec);
+		vc_msg(false, "no se pudo empezar a grabar en vertical%s%s", e ? ": " : "", e ? e : "");
+	}
+}
+
+static void vc_rec_stop(void)
+{
+	if (VC.rec && obs_output_active(VC.rec)) {
+		obs_output_stop(VC.rec);
+		vc_msg(true, "grabación vertical guardada: %s", VC.rec_file);
+	}
+}
+
+/* clave cifrada con DPAPI por el panel (nunca se registra) */
+static bool vc_stream_key(char *out, size_t sz)
+{
+	out[0] = 0;
+#ifdef _WIN32
+	char *p = aivc_shared_path("vcanvas_stream.bin");
+	size_t n = 0;
+	uint8_t *buf = NULL;
+	FILE *f = p ? os_fopen(p, "rb") : NULL;
+	bfree(p);
+	if (!f)
+		return false;
+	fseek(f, 0, SEEK_END);
+	long len = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	if (len > 0 && len < 65536) {
+		buf = bmalloc((size_t)len);
+		n = fread(buf, 1, (size_t)len, f);
+	}
+	fclose(f);
+	bool ok = false;
+	if (buf && n) {
+		DATA_BLOB in = {(DWORD)n, buf}, plain = {0};
+		if (CryptUnprotectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &plain)) {
+			size_t k = plain.cbData < sz - 1 ? plain.cbData : sz - 1;
+			memcpy(out, plain.pbData, k);
+			out[k] = 0;
+			SecureZeroMemory(plain.pbData, plain.cbData);
+			LocalFree(plain.pbData);
+			ok = k > 0;
+		}
+	}
+	bfree(buf);
+	return ok;
+#else
+	(void)sz;
+	return false;
+#endif
+}
+
+static void vc_str_start(void)
+{
+	if (!vc_attach())
+		return;
+	if (VC.str && obs_output_active(VC.str)) {
+		vc_msg(true, "ya se está transmitiendo en vertical");
+		return;
+	}
+	char key[512];
+	if (!*VC.server || !vc_stream_key(key, sizeof(key))) {
+		vc_msg(false, "falta el servidor o la clave de transmisión vertical (Panel → Vertical → Transmisión)");
+		return;
+	}
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "server", VC.server);
+	obs_data_set_string(s, "key", key);
+	SecureZeroMemory(key, sizeof(key));
+	if (!VC.svc)
+		VC.svc = obs_service_create_private("rtmp_custom", "AIVC Vertical · servicio", s);
+	else
+		obs_service_update(VC.svc, s);
+	obs_data_release(s);
+	if (!VC.venc_str)
+		VC.venc_str = vc_venc("AIVC Vertical · vídeo (transmisión)", VC.str_kbps, true);
+	if (!VC.str)
+		VC.str = obs_output_create("rtmp_output", "AIVC Vertical · transmisión", NULL, NULL);
+	if (!VC.svc || !VC.venc_str || !vc_aenc() || !VC.str) {
+		vc_msg(false, "no se pudo preparar la transmisión vertical");
+		return;
+	}
+	obs_output_set_service(VC.str, VC.svc);
+	obs_output_set_video_encoder(VC.str, VC.venc_str);
+	obs_output_set_audio_encoder(VC.str, VC.aenc, 0);
+	VC.str_err[0] = 0;
+	if (obs_output_start(VC.str)) {
+		VC.str_t0 = os_gettime_ns();
+		vc_msg(true, "transmitiendo en vertical a %s", VC.server);
+	} else {
+		const char *e = obs_output_get_last_error(VC.str);
+		snprintf(VC.str_err, sizeof(VC.str_err), "%s", e ? e : "no se pudo conectar");
+		vc_msg(false, "no se pudo empezar la transmisión vertical: %s", VC.str_err);
+	}
+}
+
+static void vc_str_stop(void)
+{
+	if (VC.str && obs_output_active(VC.str)) {
+		obs_output_stop(VC.str);
+		vc_msg(true, "transmisión vertical detenida");
+	}
+}
+
+static void vc_outputs_stop(void)
+{
+	vc_rec_stop();
+	vc_str_stop();
+}
+
+static void vc_outputs_release(void)
+{
+	if (VC.rec)
+		obs_output_force_stop(VC.rec);
+	if (VC.str)
+		obs_output_force_stop(VC.str);
+	obs_output_release(VC.rec);
+	obs_output_release(VC.str);
+	obs_encoder_release(VC.venc_rec);
+	obs_encoder_release(VC.venc_str);
+	obs_encoder_release(VC.aenc);
+	obs_service_release(VC.svc);
+	VC.rec = VC.str = NULL;
+	VC.venc_rec = VC.venc_str = VC.aenc = NULL;
+	VC.svc = NULL;
+}
+
+/* ------------------------------------------------------------------ vista previa para el panel */
+static void vc_jpg_write(void *ctx, void *data, int size)
+{
+	fwrite(data, 1, (size_t)size, (FILE *)ctx);
+}
+
+static void vc_preview_frame(void *param, struct video_data *frame)
+{
+	(void)param;
+	uint64_t now = os_gettime_ns();
+	if (now - VC.pv_last < 180000000ULL) /* ~5 fotogramas por segundo bastan para colocar cosas */
+		return;
+	VC.pv_last = now;
+	int w = VC.pv_w, h = VC.pv_h;
+	if (w <= 0 || h <= 0)
+		return;
+	char *p = aivc_shared_path("vcanvas_preview.jpg.tmp");
+	char *dst = aivc_shared_path("vcanvas_preview.jpg");
+	FILE *f = p ? os_fopen(p, "wb") : NULL;
+	if (f) {
+		/* RGBA con relleno de línea: stb acepta el paso de línea implícito, así que se compacta si hace falta */
+		uint8_t *rgba = frame->data[0];
+		int ls = (int)frame->linesize[0];
+		uint8_t *tight = NULL;
+		if (ls != w * 4) {
+			tight = bmalloc((size_t)w * h * 4);
+			for (int y = 0; y < h; y++)
+				memcpy(tight + (size_t)y * w * 4, rgba + (size_t)y * ls, (size_t)w * 4);
+			rgba = tight;
+		}
+		stbi_write_jpg_to_func(vc_jpg_write, f, w, h, 4, rgba, 72);
+		bfree(tight);
+		fclose(f);
+		os_rename(p, dst);
+	}
+	bfree(p);
+	bfree(dst);
+}
+
+static void vc_preview_start(void)
+{
+	if (VC.pv_on || !VC.canvas)
+		return;
+	video_t *v = CA.video(VC.canvas);
+	const struct video_output_info *vi = v ? video_output_get_info(v) : NULL;
+	if (!vi)
+		return;
+	struct video_scale_info conv = {0};
+	conv.format = VIDEO_FORMAT_RGBA;
+	conv.width = 270;
+	conv.height = (uint32_t)((double)vi->height * 270.0 / (double)(vi->width ? vi->width : 1));
+	conv.range = VIDEO_RANGE_FULL;
+	conv.colorspace = VIDEO_CS_709;
+	VC.pv_video = v;
+	VC.pv_w = (int)conv.width;
+	VC.pv_h = (int)conv.height;
+	if (video_output_connect(v, &conv, vc_preview_frame, NULL))
+		VC.pv_on = true;
+}
+
+static void vc_preview_stop(void)
+{
+	if (VC.pv_on && VC.pv_video)
+		video_output_disconnect(VC.pv_video, vc_preview_frame, NULL);
+	VC.pv_on = false;
+	VC.pv_video = NULL;
+}
+
+/* ------------------------------------------------------------------ estado para el panel */
+struct vc_items_ctx {
+	obs_data_array_t *arr;
+	float W, H;
+};
+static bool vc_state_item_cb(obs_scene_t *scene, obs_sceneitem_t *it, void *p)
+{
+	(void)scene;
+	struct vc_items_ctx *c = p;
+	obs_source_t *src = obs_sceneitem_get_source(it);
+	if (!src)
+		return true;
+	obs_data_t *d = obs_data_create();
+	obs_data_set_int(d, "id", obs_sceneitem_get_id(it));
+	obs_data_set_string(d, "name", obs_source_get_name(src));
+	obs_data_set_string(d, "type", obs_source_get_unversioned_id(src));
+	obs_data_set_bool(d, "visible", obs_sceneitem_visible(it));
+	obs_data_set_bool(d, "locked", obs_sceneitem_locked(it));
+	obs_data_set_bool(d, "overlay", strcmp(obs_source_get_name(src), VC_OVERLAY) == 0);
+	/* caja en píxeles del lienzo: esquinas del cuadrado unidad transformadas */
+	struct matrix4 m;
+	obs_sceneitem_get_box_transform(it, &m);
+	float xs[4], ys[4];
+	const float ux[4] = {0, 1, 0, 1}, uy[4] = {0, 0, 1, 1};
+	for (int k = 0; k < 4; k++) {
+		xs[k] = ux[k] * m.x.x + uy[k] * m.y.x + m.t.x;
+		ys[k] = ux[k] * m.x.y + uy[k] * m.y.y + m.t.y;
+	}
+	float x0 = xs[0], x1 = xs[0], y0 = ys[0], y1 = ys[0];
+	for (int k = 1; k < 4; k++) {
+		x0 = xs[k] < x0 ? xs[k] : x0;
+		x1 = xs[k] > x1 ? xs[k] : x1;
+		y0 = ys[k] < y0 ? ys[k] : y0;
+		y1 = ys[k] > y1 ? ys[k] : y1;
+	}
+	obs_data_set_double(d, "x", x0);
+	obs_data_set_double(d, "y", y0);
+	obs_data_set_double(d, "w", x1 - x0);
+	obs_data_set_double(d, "h", y1 - y0);
+	obs_data_array_insert(c->arr, 0, d); /* el de arriba primero, como en OBS */
+	obs_data_release(d);
+	return true;
+}
+static bool vc_state_scene_cb(void *p, obs_source_t *src)
+{
+	struct vc_items_ctx *c = p;
+	obs_data_t *d = obs_data_create();
+	obs_data_set_string(d, "name", obs_source_get_name(src));
+	obs_data_set_bool(d, "current", strcmp(obs_source_get_name(src), VC.cur) == 0);
+	struct vc_items_ctx ic = {obs_data_array_create(), c->W, c->H};
+	obs_scene_enum_items(obs_scene_from_source(src), vc_state_item_cb, &ic);
+	obs_data_set_array(d, "items", ic.arr);
+	obs_data_array_release(ic.arr);
+	obs_data_array_push_back(c->arr, d);
+	obs_data_release(d);
+	return true;
+}
+static bool vc_state_source_cb(void *p, obs_source_t *src)
+{
+	if (obs_source_get_type(src) != OBS_SOURCE_TYPE_INPUT)
+		return true;
+	const char *n = obs_source_get_name(src);
+	if (!n || !*n || strncmp(n, "AIVC ", 5) == 0)
+		return true;
+	obs_data_t *d = obs_data_create();
+	obs_data_set_string(d, "name", n);
+	obs_data_set_string(d, "type", obs_source_get_unversioned_id(src));
+	obs_data_array_push_back((obs_data_array_t *)p, d);
+	obs_data_release(d);
+	return true;
+}
+
+static void vc_write_state(void)
+{
+	obs_data_t *d = obs_data_create();
+	obs_data_set_bool(d, "available", CA.ok);
+	obs_data_set_bool(d, "enabled", VC.enabled);
+	obs_data_set_bool(d, "attached", VC.canvas != NULL);
+	obs_data_set_bool(d, "aitum", obs_get_module("vertical-canvas") != NULL);
+	float W, H;
+	pthread_mutex_lock(&VC.mx);
+	vc_canvas_size(&W, &H);
+	obs_data_set_int(d, "w", (int)W);
+	obs_data_set_int(d, "h", (int)H);
+	obs_data_set_string(d, "current", VC.cur);
+	obs_data_array_t *scenes = obs_data_array_create();
+	if (VC.canvas) {
+		struct vc_items_ctx c = {scenes, W, H};
+		CA.enum_scenes(VC.canvas, vc_state_scene_cb, &c);
+	}
+	pthread_mutex_unlock(&VC.mx);
+	obs_data_set_array(d, "scenes", scenes);
+	obs_data_array_release(scenes);
+	obs_data_array_t *srcs = obs_data_array_create();
+	obs_enum_sources(vc_state_source_cb, srcs);
+	obs_data_set_array(d, "sources", srcs);
+	obs_data_array_release(srcs);
+	uint64_t now = os_gettime_ns();
+	bool rec = VC.rec && obs_output_active(VC.rec), str = VC.str && obs_output_active(VC.str);
+	obs_data_set_bool(d, "rec", rec);
+	obs_data_set_int(d, "rec_s", rec ? (int)((now - VC.rec_t0) / 1000000000ULL) : 0);
+	obs_data_set_string(d, "rec_file", VC.rec_file);
+	obs_data_set_bool(d, "stream", str);
+	obs_data_set_int(d, "stream_s", str ? (int)((now - VC.str_t0) / 1000000000ULL) : 0);
+	obs_data_set_string(d, "stream_err", VC.str_err);
+	obs_data_set_string(d, "server", VC.server);
+	char *kp = aivc_shared_path("vcanvas_stream.bin");
+	obs_data_set_bool(d, "has_key", kp && os_file_exists(kp));
+	bfree(kp);
+	obs_data_set_int(d, "rec_kbps", VC.rec_kbps);
+	obs_data_set_int(d, "str_kbps", VC.str_kbps);
+	obs_data_set_int(d, "trans_ms", VC.trans_ms);
+	obs_data_set_bool(d, "rec_with_main", VC.rec_with_main);
+	obs_data_set_bool(d, "str_with_main", VC.str_with_main);
+	obs_data_set_bool(d, "preview", VC.pv_on);
+	obs_data_set_string(d, "encoder", vc_pick_encoder());
+	obs_data_set_string(d, "msg", VC.last_msg);
+	obs_data_set_bool(d, "msg_ok", VC.last_ok);
+	obs_data_set_int(d, "msg_age", VC.last_t ? (int)((now - VC.last_t) / 1000000ULL) : -1);
+	obs_data_set_int(d, "time", (long long)time(NULL));
+	char *p = aivc_shared_path("vcanvas_state.json");
+	if (p)
+		obs_data_save_json_safe(d, p, "tmp", NULL);
+	bfree(p);
+	obs_data_release(d);
+}
+
+/* ------------------------------------------------------------------ órdenes del panel (hilo de la interfaz) */
+static char *vc_next(char **s) /* separa por tabulador */
+{
+	char *a = *s;
+	if (!a)
+		return NULL;
+	char *t = strchr(a, '\t');
+	if (t) {
+		*t = 0;
+		*s = t + 1;
+	} else
+		*s = NULL;
+	return a;
+}
+
+static void vc_unique_name(const char *base, char *out, size_t sz, bool scene)
+{
+	snprintf(out, sz, "%s", base);
+	for (int n = 2; n < 100; n++) {
+		bool taken;
+		if (scene)
+			taken = vc_scene_src(out) != NULL;
+		else {
+			obs_source_t *s = obs_get_source_by_name(out);
+			taken = s != NULL;
+			obs_source_release(s);
+		}
+		if (!taken)
+			return;
+		snprintf(out, sz, "%s (%d)", base, n);
+	}
+}
+
+/* coloca un elemento en una zona del lienzo: llenar (recorta), ajustar (cabe entero) o libre */
+static void vc_place(obs_sceneitem_t *it, float x, float y, float w, float h, enum obs_bounds_type bt)
+{
+	struct vec2 pos = {x, y}, one = {1, 1}, bo = {w, h};
+	obs_sceneitem_defer_update_begin(it);
+	obs_sceneitem_set_alignment(it, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+	obs_sceneitem_set_rot(it, 0);
+	obs_sceneitem_set_scale(it, &one);
+	obs_sceneitem_set_pos(it, &pos);
+	obs_sceneitem_set_bounds_type(it, bt);
+	obs_sceneitem_set_bounds_alignment(it, OBS_ALIGN_CENTER);
+	obs_sceneitem_set_bounds(it, &bo);
+	if (CA.bounds_crop) /* «llenar» recorta lo que sobra en vez de invadir otras zonas */
+		CA.bounds_crop(it, bt == OBS_BOUNDS_SCALE_OUTER);
+	obs_sceneitem_defer_update_end(it);
+}
+
+static void vc_layout(obs_sceneitem_t *it, const char *how)
+{
+	float W, H;
+	vc_canvas_size(&W, &H);
+	float m = W * 0.04f, pw = W * 0.42f, ph = pw * 9.0f / 16.0f;
+	if (strcmp(how, "fill") == 0)
+		vc_place(it, 0, 0, W, H, OBS_BOUNDS_SCALE_OUTER);
+	else if (strcmp(how, "fit") == 0)
+		vc_place(it, 0, 0, W, H, OBS_BOUNDS_SCALE_INNER);
+	else if (strcmp(how, "top") == 0)
+		vc_place(it, 0, 0, W, H / 2, OBS_BOUNDS_SCALE_OUTER);
+	else if (strcmp(how, "bottom") == 0)
+		vc_place(it, 0, H / 2, W, H / 2, OBS_BOUNDS_SCALE_OUTER);
+	else if (strcmp(how, "top3") == 0) /* cámara arriba (1/3) */
+		vc_place(it, 0, 0, W, H / 3, OBS_BOUNDS_SCALE_OUTER);
+	else if (strcmp(how, "bottom23") == 0) /* juego abajo (2/3) */
+		vc_place(it, 0, H / 3, W, H * 2 / 3, OBS_BOUNDS_SCALE_OUTER);
+	else if (strcmp(how, "center") == 0)
+		vc_place(it, 0, (H - W * 9.0f / 16.0f) / 2, W, W * 9.0f / 16.0f, OBS_BOUNDS_SCALE_INNER);
+	else if (strcmp(how, "pip_tl") == 0)
+		vc_place(it, m, m, pw, ph, OBS_BOUNDS_SCALE_INNER);
+	else if (strcmp(how, "pip_tr") == 0)
+		vc_place(it, W - m - pw, m, pw, ph, OBS_BOUNDS_SCALE_INNER);
+	else if (strcmp(how, "pip_bl") == 0)
+		vc_place(it, m, H - m - ph, pw, ph, OBS_BOUNDS_SCALE_INNER);
+	else if (strcmp(how, "pip_br") == 0)
+		vc_place(it, W - m - pw, H - m - ph, pw, ph, OBS_BOUNDS_SCALE_INNER);
+	else if (strcmp(how, "reset") == 0) {
+		obs_sceneitem_set_bounds_type(it, OBS_BOUNDS_NONE);
+		struct vec2 one = {1, 1}, zero = {0, 0};
+		obs_sceneitem_set_scale(it, &one);
+		obs_sceneitem_set_pos(it, &zero);
+		obs_sceneitem_set_rot(it, 0);
+	}
+}
+
+static const char *vc_kind_id(const char *kind)
+{
+	static const char *map[][2] = {{"camara", "dshow_input"},   {"pantalla", "monitor_capture"},
+				       {"juego", "game_capture"},    {"ventana", "window_capture"},
+				       {"imagen", "image_source"},   {"texto", "text_gdiplus"},
+				       {"navegador", "browser_source"}, {"multimedia", "ffmpeg_source"},
+				       {"color", "color_source"},    {"audio", "wasapi_input_capture"}};
+	for (size_t i = 0; i < sizeof(map) / sizeof(*map); i++)
+		if (strcmp(kind, map[i][0]) == 0)
+			return map[i][1];
+	return NULL;
+}
+
+static obs_sceneitem_t *vc_item(const char *scene, const char *id, obs_scene_t **out_scene)
+{
+	obs_scene_t *sc = vc_scene(scene);
+	if (out_scene)
+		*out_scene = sc;
+	return sc && id ? obs_scene_find_sceneitem_by_id(sc, (int64_t)strtoll(id, NULL, 10)) : NULL;
+}
+
+static bool vc_overlay_scene_cb(void *p, obs_source_t *src)
+{
+	(void)p;
+	vc_overlay_in(obs_scene_from_source(src));
+	return true;
+}
+
+static void vc_command(char *text)
+{
+	char *s = text;
+	char *cmd = vc_next(&s);
+	if (!cmd)
+		return;
+	if (strcmp(cmd, "vc_enable") == 0) {
+		VC.enabled = true;
+		if (vc_attach())
+			vc_msg(true, "lienzo vertical %dx%d activo junto al horizontal", VC.w, VC.h);
+		else
+			VC.enabled = false;
+		vc_save_now();
+		return;
+	}
+	if (strcmp(cmd, "vc_disable") == 0) {
+		VC.enabled = false;
+		vc_detach(true);
+		vc_settings_save(NULL);
+		vc_msg(true, "lienzo vertical desactivado (sus escenas quedan guardadas para la próxima vez)");
+		return;
+	}
+	if (strcmp(cmd, "vc_preview") == 0) { /* el panel lo pide cada pocos segundos mientras está a la vista */
+		VC.pv_until = os_gettime_ns() + 6000000000ULL;
+		if (VC.canvas)
+			vc_preview_start();
+		return;
+	}
+	if (strcmp(cmd, "vc_set") == 0) { /* vc_set \t clave \t valor */
+		char *k = vc_next(&s), *v = vc_next(&s);
+		if (!k || !v)
+			return;
+		if (strcmp(k, "rec_kbps") == 0)
+			VC.rec_kbps = atoi(v) < 2000 ? 2000 : atoi(v) > 80000 ? 80000 : atoi(v);
+		else if (strcmp(k, "str_kbps") == 0)
+			VC.str_kbps = atoi(v) < 1000 ? 1000 : atoi(v) > 20000 ? 20000 : atoi(v);
+		else if (strcmp(k, "trans_ms") == 0)
+			VC.trans_ms = atoi(v) < 0 ? 0 : atoi(v) > 3000 ? 3000 : atoi(v);
+		else if (strcmp(k, "rec_with_main") == 0)
+			VC.rec_with_main = atoi(v) != 0;
+		else if (strcmp(k, "str_with_main") == 0)
+			VC.str_with_main = atoi(v) != 0;
+		else if (strcmp(k, "server") == 0)
+			snprintf(VC.server, sizeof(VC.server), "%s", v);
+		else if (strcmp(k, "size") == 0) { /* «1080x1920» o «720x1280» */
+			int w = 0, h = 0;
+			if (sscanf(v, "%dx%d", &w, &h) == 2 && w >= 360 && h >= 640 && w <= 2160 && h <= 3840) {
+				if ((VC.rec && obs_output_active(VC.rec)) || (VC.str && obs_output_active(VC.str))) {
+					vc_msg(false, "detén la grabación/transmisión vertical antes de cambiar el tamaño");
+					return;
+				}
+				VC.w = w;
+				VC.h = h;
+				if (VC.canvas) {
+					struct obs_video_info ovi;
+					vc_preview_stop();
+					obs_encoder_release(VC.venc_rec);
+					obs_encoder_release(VC.venc_str);
+					VC.venc_rec = VC.venc_str = NULL;
+					if (CA.get_vi(VC.canvas, &ovi)) {
+						ovi.base_width = ovi.output_width = (uint32_t)w;
+						ovi.base_height = ovi.output_height = (uint32_t)h;
+						if (!CA.reset(VC.canvas, &ovi))
+							vc_msg(false, "OBS no pudo cambiar el tamaño del lienzo vertical");
+					}
+					if (VC.trans)
+						obs_transition_set_size(VC.trans, (uint32_t)w, (uint32_t)h);
+				}
+			}
+		}
+		VC.dirty = true;
+		vc_settings_save(NULL);
+		return;
+	}
+	if (strcmp(cmd, "vc_rec_start") == 0) {
+		vc_rec_start();
+		return;
+	}
+	if (strcmp(cmd, "vc_rec_stop") == 0) {
+		vc_rec_stop();
+		return;
+	}
+	if (strcmp(cmd, "vc_stream_start") == 0) {
+		vc_str_start();
+		return;
+	}
+	if (strcmp(cmd, "vc_stream_stop") == 0) {
+		vc_str_stop();
+		return;
+	}
+	if (!VC.canvas) {
+		vc_msg(false, "activa primero el lienzo vertical");
+		return;
+	}
+	/* --- escenas */
+	if (strcmp(cmd, "vc_scene_switch") == 0) {
+		char *n = vc_next(&s);
+		if (n && vc_set_program(n, true))
+			VC.dirty = true;
+		return;
+	}
+	if (strcmp(cmd, "vc_scene_add") == 0) {
+		char *n = vc_next(&s), name[128];
+		vc_unique_name(n && *n ? n : "Vertical", name, sizeof(name), true);
+		obs_scene_t *sc = CA.scene_create(VC.canvas, name);
+		if (sc) {
+			vc_overlay_in(sc);
+			obs_scene_release(sc);
+			vc_set_program(name, true);
+			vc_msg(true, "escena vertical «%s» creada", name);
+		}
+		VC.dirty = true;
+		return;
+	}
+	if (strcmp(cmd, "vc_scene_rename") == 0) {
+		char *o = vc_next(&s), *n = vc_next(&s);
+		obs_source_t *src = o ? vc_scene_src(o) : NULL;
+		if (src && n && *n && !vc_scene_src(n)) {
+			obs_source_set_name(src, n);
+			if (strcmp(VC.cur, o) == 0)
+				snprintf(VC.cur, sizeof(VC.cur), "%s", n);
+			VC.dirty = true;
+		}
+		return;
+	}
+	if (strcmp(cmd, "vc_scene_remove") == 0) {
+		char *n = vc_next(&s);
+		struct vc_find f = {0};
+		CA.enum_scenes(VC.canvas, vc_find_cb, &f);
+		obs_scene_t *sc = n ? vc_scene(n) : NULL;
+		if (!sc)
+			return;
+		if (f.count <= 1) {
+			vc_msg(false, "el lienzo vertical necesita al menos una escena");
+			return;
+		}
+		bool was_cur = strcmp(VC.cur, n) == 0;
+		CA.scene_remove(sc);
+		if (was_cur) {
+			f = (struct vc_find){0};
+			CA.enum_scenes(VC.canvas, vc_find_cb, &f);
+			if (f.first)
+				vc_set_program(obs_source_get_name(f.first), true);
+		}
+		VC.dirty = true;
+		return;
+	}
+	/* --- fuentes */
+	if (strcmp(cmd, "vc_add") == 0) { /* fuente existente */
+		char *sn = vc_next(&s), *src = vc_next(&s);
+		obs_scene_t *sc = sn ? vc_scene(sn) : NULL;
+		obs_source_t *so = src ? obs_get_source_by_name(src) : NULL;
+		if (sc && so) {
+			obs_sceneitem_t *it = obs_scene_add(sc, so);
+			if (it) {
+				vc_layout(it, "fit");
+				vc_overlay_in(sc); /* la capa de efectos siempre encima */
+				vc_msg(true, "«%s» añadida a «%s»", src, sn);
+			}
+			VC.dirty = true;
+		}
+		obs_source_release(so);
+		return;
+	}
+	if (strcmp(cmd, "vc_new") == 0) { /* fuente nueva: tipo y nombre */
+		char *sn = vc_next(&s), *kind = vc_next(&s), *nm = vc_next(&s);
+		obs_scene_t *sc = sn ? vc_scene(sn) : NULL;
+		const char *id = kind ? vc_kind_id(kind) : NULL;
+		if (!sc || !id) {
+			vc_msg(false, "tipo de fuente no válido");
+			return;
+		}
+		char name[128];
+		vc_unique_name(nm && *nm ? nm : kind, name, sizeof(name), false);
+		obs_source_t *so = obs_source_create(id, name, NULL, NULL);
+		if (!so) {
+			vc_msg(false, "este OBS no tiene el tipo de fuente «%s»", kind);
+			return;
+		}
+		obs_sceneitem_t *it = obs_scene_add(sc, so);
+		if (it)
+			vc_layout(it, strcmp(kind, "camara") == 0 ? "top3" : "fill");
+		vc_overlay_in(sc);
+		obs_frontend_open_source_properties(so); /* el creador la configura con la ventana normal de OBS */
+		obs_source_release(so);
+		vc_msg(true, "fuente «%s» creada en «%s»", name, sn);
+		VC.dirty = true;
+		return;
+	}
+	/* --- elementos: vc_item \t escena \t id \t acción \t args… */
+	if (strcmp(cmd, "vc_item") == 0) {
+		char *sn = vc_next(&s), *id = vc_next(&s), *act = vc_next(&s);
+		obs_scene_t *sc = NULL;
+		obs_sceneitem_t *it = (sn && id) ? vc_item(sn, id, &sc) : NULL;
+		if (!it || !act)
+			return;
+		obs_source_t *src = obs_sceneitem_get_source(it);
+		if (strcmp(act, "visible") == 0) {
+			char *v = vc_next(&s);
+			obs_sceneitem_set_visible(it, v && atoi(v));
+		} else if (strcmp(act, "lock") == 0) {
+			char *v = vc_next(&s);
+			obs_sceneitem_set_locked(it, v && atoi(v));
+		} else if (strcmp(act, "remove") == 0)
+			obs_sceneitem_remove(it);
+		else if (strcmp(act, "up") == 0)
+			obs_sceneitem_set_order(it, OBS_ORDER_MOVE_UP);
+		else if (strcmp(act, "down") == 0)
+			obs_sceneitem_set_order(it, OBS_ORDER_MOVE_DOWN);
+		else if (strcmp(act, "top") == 0)
+			obs_sceneitem_set_order(it, OBS_ORDER_MOVE_TOP);
+		else if (strcmp(act, "bottom") == 0)
+			obs_sceneitem_set_order(it, OBS_ORDER_MOVE_BOTTOM);
+		else if (strcmp(act, "layout") == 0) {
+			char *how = vc_next(&s);
+			if (how && !obs_sceneitem_locked(it))
+				vc_layout(it, how);
+		} else if (strcmp(act, "rect") == 0) { /* arrastrar/redimensionar en la vista previa del panel */
+			char *a = vc_next(&s), *b = vc_next(&s), *c = vc_next(&s), *d = vc_next(&s), *mode = vc_next(&s);
+			if (a && b && c && d && !obs_sceneitem_locked(it)) {
+				float w = (float)atof(c), h = (float)atof(d);
+				if (w >= 8 && h >= 8) {
+					enum obs_bounds_type bt = obs_sceneitem_get_bounds_type(it);
+					if (mode && strcmp(mode, "fill") == 0)
+						bt = OBS_BOUNDS_SCALE_OUTER;
+					else if (bt == OBS_BOUNDS_NONE)
+						bt = OBS_BOUNDS_SCALE_INNER;
+					vc_place(it, (float)atof(a), (float)atof(b), w, h, bt);
+				}
+			}
+		} else if (strcmp(act, "props") == 0)
+			obs_frontend_open_source_properties(src);
+		else if (strcmp(act, "filters") == 0)
+			obs_frontend_open_source_filters(src);
+		VC.dirty = true;
+		return;
+	}
+	if (strcmp(cmd, "vc_overlay") == 0) {
+		CA.enum_scenes(VC.canvas, vc_overlay_scene_cb, NULL);
+		vc_msg(true, "capa de efectos encima de todas las escenas verticales");
+		return;
+	}
+}
+
+static void vc_command_task(void *p)
+{
+	vc_command((char *)p);
+	bfree(p);
+}
+
+void aivc_vcanvas_command(const char *text)
+{
+	if (text && *text)
+		obs_queue_task(OBS_TASK_UI, vc_command_task, bstrdup(text), false);
+}
+
+/* ------------------------------------------------------------------ ciclo de vida */
+static void vc_frontend_save(obs_data_t *save_data, bool saving, void *p)
+{
+	(void)save_data;
+	(void)p;
+	if (saving && VC.canvas)
+		vc_save_now();
+}
+
+void aivc_vcanvas_event(enum obs_frontend_event e)
+{
+	switch (e) {
+	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		if (VC.enabled)
+			vc_attach();
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+		VC.loading = true;
+		if (VC.canvas)
+			vc_save_now();
+		vc_detach(false); /* el lienzo pertenece a la colección que se va */
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		VC.loading = false;
+		VC.cur[0] = 0;
+		if (VC.enabled)
+			vc_attach();
+		break;
+	case OBS_FRONTEND_EVENT_RECORDING_STARTED:
+		if (VC.enabled && VC.rec_with_main)
+			vc_rec_start();
+		break;
+	case OBS_FRONTEND_EVENT_RECORDING_STOPPING:
+		if (VC.rec_with_main)
+			vc_rec_stop();
+		break;
+	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
+		if (VC.enabled && VC.str_with_main)
+			vc_str_start();
+		break;
+	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
+		if (VC.str_with_main)
+			vc_str_stop();
+		break;
+	case OBS_FRONTEND_EVENT_EXIT:
+		if (VC.canvas)
+			vc_save_now();
+		vc_outputs_release();
+		vc_preview_stop();
+		break;
+	default:
+		break;
+	}
+}
+
+static void vc_save_task(void *p)
+{
+	(void)p;
+	if (VC.dirty && VC.canvas && !VC.loading)
+		vc_save_now();
+}
+
+void aivc_vcanvas_tick(float seconds)
+{
+	VC.t_state += seconds;
+	VC.t_save += seconds;
+	if (VC.pv_on && os_gettime_ns() > VC.pv_until)
+		vc_preview_stop();
+	if (VC.t_state >= 1.0f) {
+		VC.t_state = 0;
+		vc_write_state();
+	}
+	if (VC.t_save >= 3.0f) {
+		VC.t_save = 0;
+		if (VC.dirty)
+			obs_queue_task(OBS_TASK_UI, vc_save_task, NULL, false);
+	}
+}
+
+void aivc_vcanvas_init(void)
+{
+	pthread_mutex_init(&VC.mx, NULL);
+	ca_resolve();
+	obs_data_t *d = vc_settings_load();
+	obs_data_release(d);
+	obs_frontend_add_save_callback(vc_frontend_save, NULL);
+	blog(LOG_INFO, "[ai-viral-clips] Lienzo vertical: %s%s", CA.ok ? "disponible" : "no disponible (necesita OBS 31.1+)",
+	     VC.enabled ? ", activado" : "");
+}
+
+void aivc_vcanvas_unload(void)
+{
+	obs_frontend_remove_save_callback(vc_frontend_save, NULL);
+	vc_preview_stop();
+	vc_outputs_release();
+	if (VC.canvas) {
+		CA.release(VC.canvas);
+		VC.canvas = NULL;
+	}
+	obs_source_release(VC.trans);
+	VC.trans = NULL;
+	pthread_mutex_destroy(&VC.mx);
+}

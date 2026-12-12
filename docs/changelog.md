@@ -1,4 +1,12 @@
 # Registro de cambios
+## 0.12.0 · Lienzo vertical 9:16 a la vez que el horizontal — 2026-12-12 (en laboratorio)
+- **Lienzo vertical propio** (`plugin/src/aivc-vcanvas.c`, API de lienzos de OBS 31.1+): un segundo lienzo 1080×1920 (o 720×1280 / 1440×2560) que funciona a la vez que el horizontal, con sus propias escenas, transición de fundido entre escenas verticales y la capa de efectos (intro, transiciones, memes) encima.
+- **Fuentes**: añadir las mismas fuentes del lienzo principal (cámara, juego…) o crear nuevas (abre la ventana de propiedades de OBS); colocar con un clic (llenar, ajustar, cámara arriba ⅓ + juego abajo ⅔, mitades, franja 16:9, esquinas) o arrastrando y cambiando el tamaño en la vista previa del panel, con ajuste a bordes y centro; mostrar/ocultar, bloquear, orden, filtros.
+- **Grabación vertical** (MP4 fragmentado, legible aunque OBS se cierre mal) y **directo vertical** (RTMP propio, clave cifrada con DPAPI), sueltos o sincronizados con la grabación/transmisión principal.
+- Vista previa ligera en el Panel del Creador (JPEG pequeño ~5 fps, solo mientras el panel está abierto en esa sección).
+- Copia de seguridad propia de las escenas verticales por colección; con OBS 30/31.0 el plugin carga igual y avisa de que hace falta 31.1+.
+- **Ocultar OBS de la captura**: solo la ventana principal (los proyectores y el lienzo de Aitum Vertical ya no se ven en negro); se eliminó la función duplicada.
+
 ## 0.11.0 · Grabación producida, marco vertical limpio, Render PRO y Espacio — 2026-12-11 (en laboratorio)
 - **Señales del Director corregidas:** la voz se mide contra el suelo de ruido de la sala (baja rápido, sube a 0,3 dB/s) y no contra la base del detector de clips, que seguía a la propia voz y dejaba el estado siempre en «callado»; histéresis para no cortar entre palabras. El panel muestra los dB del micro y del ruido. Con el Director activo, la visión elige sola la primera cámara si no hay una elegida.
 - **Marco vertical 9:16:** la causa del lienzo que no cambiaba era el búfer de clips activo (registro de OBS: «Tried to reset when already active»); ahora se pausa y vuelve con la nueva resolución. El vertical usa su propia colección de escenas «AIVC Vertical», vacía, donde el creador coloca sus elementos (ya no se autocolocan cámara ni juego, sin bordes negros); al volver se restauran el lienzo y la colección horizontal. Detecta Aitum Vertical.
