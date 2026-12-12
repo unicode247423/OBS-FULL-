@@ -68,6 +68,7 @@ static struct {
 	void (*release)(obs_canvas_t *);
 	void (*bounds_crop)(obs_sceneitem_t *, bool);
 	void (*render_tex)(obs_canvas_t *);
+	void (*render)(obs_canvas_t *);
 } CA;
 
 static void ca_resolve(void)
@@ -90,6 +91,7 @@ static void ca_resolve(void)
 	R(o, release, "obs_canvas_release");
 	R(o, bounds_crop, "obs_sceneitem_set_bounds_crop");
 	R(o, render_tex, "obs_render_canvas_texture");
+	R(o, render, "obs_canvas_render");
 #undef R
 	CA.ok = CA.add && CA.list && CA.remove && CA.video && CA.scene_create && CA.scene_remove && CA.enum_scenes &&
 		CA.set_channel && CA.name && CA.get_vi && CA.reset && CA.ref && CA.release;
@@ -433,7 +435,7 @@ static void vc_draw(void *param, uint32_t cx, uint32_t cy)
 	(void)param;
 	obs_canvas_t *c = VC.canvas;
 	struct obs_video_info ovi;
-	if (!c || !CA.render_tex || !CA.get_vi(c, &ovi) || !ovi.base_width || !ovi.base_height)
+	if (!c || (!CA.render && !CA.render_tex) || !CA.get_vi(c, &ovi) || !ovi.base_width || !ovi.base_height)
 		return;
 	float W = (float)ovi.base_width, H = (float)ovi.base_height;
 	float k = (float)cx / W < (float)cy / H ? (float)cx / W : (float)cy / H;
@@ -442,7 +444,11 @@ static void vc_draw(void *param, uint32_t cx, uint32_t cy)
 	gs_projection_push();
 	gs_ortho(0.0f, W, 0.0f, H, -100.0f, 100.0f);
 	gs_set_viewport(((int)cx - vw) / 2, ((int)cy - vh) / 2, vw, vh);
-	CA.render_tex(c);
+	/* como hace Aitum: dibujar las escenas del lienzo directamente (su textura solo existe mientras algo lo codifica) */
+	if (CA.render)
+		CA.render(c);
+	else
+		CA.render_tex(c);
 	gs_projection_pop();
 	gs_viewport_pop();
 }
