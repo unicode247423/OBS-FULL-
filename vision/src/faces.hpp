@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — rostro (libfacedetection, BSD-3, ya incluida en el motor) y expresión facial
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — rostro (libfacedetection, BSD-3, ya incluida en el motor) y expresión facial
 // (MobileFaceNet de opencv_zoo, Apache 2.0: enfado, asco, miedo, alegría, neutral, tristeza, sorpresa).
 // También analiza el contenido (qué esquinas tienen rostros, texto o detalle) para no taparlo con la cámara.
 #pragma once

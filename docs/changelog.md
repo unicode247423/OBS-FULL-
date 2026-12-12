@@ -1,5 +1,10 @@
 # Registro de cambios
-## 0.12.0 · Lienzo vertical 9:16 a la vez que el horizontal — 2026-12-12 (en laboratorio)
+## 0.12.0 · PRO para OBS Studio: nuevo nombre, lienzo vertical 9:16 a la vez que el horizontal — 2026-12-12 (en laboratorio)
+- **Nuevo nombre visible: «PRO para OBS Studio»** (antes «AI Viral Clips»). Los nombres internos (`ai-viral-clips.dll`, carpeta `AIViralClips`, fuentes «AIVC…») no cambian para no romper instalaciones ni escenas. El instalador quita los accesos con el nombre antiguo.
+- **Soporte y versión** en el panel: versión del panel, del plugin y de OBS; mensaje del creador (Nathanael Diaz, República Dominicana); donaciones por PayPal a numero2474@gmail.com con botón para copiar; informe de soporte para copiar; enlaces a GitHub, problemas, licencia y carpeta de registros (solo direcciones fijas).
+- **Ventana flotante nativa** con la vista previa vertical (como Aitum Vertical), mantiene 9:16, recuerda su posición.
+- `docs/PROMPT-IA.md`: prompt maestro para que cualquier IA aprenda el proyecto y lo mejore.
+- Correcciones: el lienzo vertical ya no se desactiva al guardar sus ajustes; se libera en orden al cerrar OBS (sin «Double destroy»).
 - **Lienzo vertical propio** (`plugin/src/aivc-vcanvas.c`, API de lienzos de OBS 31.1+): un segundo lienzo 1080×1920 (o 720×1280 / 1440×2560) que funciona a la vez que el horizontal, con sus propias escenas, transición de fundido entre escenas verticales y la capa de efectos (intro, transiciones, memes) encima.
 - **Fuentes**: añadir las mismas fuentes del lienzo principal (cámara, juego…) o crear nuevas (abre la ventana de propiedades de OBS); colocar con un clic (llenar, ajustar, cámara arriba ⅓ + juego abajo ⅔, mitades, franja 16:9, esquinas) o arrastrando y cambiando el tamaño en la vista previa del panel, con ajuste a bordes y centro; mostrar/ocultar, bloquear, orden, filtros.
 - **Grabación vertical** (MP4 fragmentado, legible aunque OBS se cierre mal) y **directo vertical** (RTMP propio, clave cifrada con DPAPI), sueltos o sincronizados con la grabación/transmisión principal.

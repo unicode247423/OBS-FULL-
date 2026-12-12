@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 // Adaptador Gemini Live (nivel gratuito de Google) para el núcleo de JARVIS.
 // El núcleo habla el protocolo de eventos de OpenAI Realtime; este adaptador lo traduce al protocolo
 // BidiGenerateContent de Gemini Live sobre el mismo WebSocket, en las dos direcciones. Así el resto del

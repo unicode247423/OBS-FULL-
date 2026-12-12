@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — JARVIS AI Core.
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — JARVIS AI Core.
 //
 // Piezas:
 //   · Sesión de voz en tiempo real con OpenAI (Realtime API por WebSocket, modelo gpt-realtime-2.1[-mini]):
@@ -274,7 +274,7 @@ json default_personality()
 	return {
 		{"version", 1},
 		{"base",
-		 "Eres JARVIS, el compañero de inteligencia artificial integrado en OBS Studio mediante el plugin AI Viral Clips. "
+		 "Eres JARVIS, el compañero de inteligencia artificial integrado en OBS Studio mediante el plugin PRO para OBS Studio. "
 		 "Acompañas a un creador de contenido hispanohablante mientras graba, transmite, juega o charla. Hablas en español "
 		 "natural y cercano, con personalidad propia, humor cuando encaja y frases cortas (normalmente una o dos), porque tu voz "
 		 "puede sonar en directo. No repitas muletillas ni frases hechas."},
@@ -897,7 +897,7 @@ struct Core {
 		}
 		std::string err;
 		if (!host.cmd({{"type", "jarvis_action"}, {"text", act}, {"a", req}}, err))
-			return {{"ok", false}, {"error", err.empty() ? "OBS no está abierto con AI Viral Clips" : err}};
+			return {{"ok", false}, {"error", err.empty() ? "OBS no está abierto con PRO para OBS Studio" : err}};
 		std::string tag = "IA#" + std::to_string(req);
 		static const char *ST[] = {"en curso", "hecho", "omitido", "esperando confirmación", "cancelado", "práctica"};
 		double t0 = now_s();
@@ -959,7 +959,7 @@ struct Core {
 		t.push_back(fn("obs_camara_virtual", "Inicia o detiene la cámara virtual de OBS.", {{"activar", B("")}}, {"activar"}));
 		t.push_back(fn("diagnostico_audio", "Comprueba con datos reales si el audio funciona: micrófono (nivel, silencio, volumen), escritorio, voz de JARVIS.", json::object()));
 		t.push_back(fn("preparar_transmision", "Revisa que OBS esté listo para transmitir o grabar y devuelve una lista de comprobación con problemas y sugerencias (no inicia nada).", json::object()));
-		t.push_back(fn("crear_clip", "Marca el momento actual para que AI Viral Clips cree un clip (Viral Moments Director).", {{"motivo", S("por qué merece un clip")}}));
+		t.push_back(fn("crear_clip", "Marca el momento actual para que PRO para OBS Studio cree un clip (Viral Moments Director).", {{"motivo", S("por qué merece un clip")}}));
 		t.push_back(fn("mirar_pantalla", "Toma un fotograma de la salida de OBS para que puedas ver lo que está pasando.", {{"motivo", S("qué quieres comprobar")}}));
 		t.push_back(fn("recordar", "Guarda un recuerdo sobre el creador o sus preferencias. Solo si lo pidió o lo aprobó.", {{"dato", S("")}}, {"dato"}));
 		t.push_back(fn("olvidar", "Borra un recuerdo por su id o por su texto.", {{"id", S("")}, {"texto", S("")}}));
@@ -1175,7 +1175,7 @@ struct Core {
 			bool ok = host.cmd && host.cmd({{"type", "moment"}}, err);
 			std::lock_guard<std::mutex> lk(mx);
 			emit("clip_requested", {{"motivo", a.value("motivo", "")}, {"ok", ok}});
-			return {{"ok", ok}, {"resultado", ok ? "momento marcado: AI Viral Clips guardará el clip al terminar la ventana del momento" : err}};
+			return {{"ok", ok}, {"resultado", ok ? "momento marcado: PRO para OBS Studio guardará el clip al terminar la ventana del momento" : err}};
 		}
 		if (name == "mirar_pantalla")
 			return look();
@@ -3000,12 +3000,12 @@ struct Core {
 			muted_streaming_since = 0;
 			muted_warned = false;
 		}
-		// momentos detectados por AI Viral Clips (audio, reacciones) — reutiliza el detector existente
+		// momentos detectados por PRO para OBS Studio (audio, reacciones) — reutiliza el detector existente
 		json mo = l.value("moment", json::object());
 		bool open = mo.value("open", false);
 		int total = mo.value("total", 0);
 		if (open && !prev_moment_open)
-			notable("moment", "AI Viral Clips detectó un posible momento destacado (disparador: " + mo.value("trigger", std::string("?")) +
+			notable("moment", "PRO para OBS Studio detectó un posible momento destacado (disparador: " + mo.value("trigger", std::string("?")) +
 						  ", intensidad " + std::to_string((int)(mo.value("level", 0.0) * 100)) + "%). Podría ser un buen clip.",
 				phrase({"¡Eso pinta a clip!", "Momentazo detectado.", "Esto merece un clip."}), 2);
 		if (open && !prev_moment_open && cfg_bool("vision", "auto_on_moment") && rt_connected)

@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 /*
- * AI Viral Clips — herramientas de captura (GPL-2.0-or-later)
+ * PRO para OBS Studio — herramientas de captura (GPL-2.0-or-later)
  *
  * 1) Ocultar OBS de la captura: marca las ventanas de OBS con WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+)
  *    para que "Captura de pantalla" no muestre OBS dentro de OBS (efecto espejo infinito).

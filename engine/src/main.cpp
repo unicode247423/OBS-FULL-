@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — motor de producción (v0.1)
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — motor de producción (v0.1)
 // Ejecutable independiente de OBS. Recibe un clip del búfer y produce:
 //   - transcripción con marcas de tiempo por palabra (whisper.cpp, local)
 //   - selección del mejor momento con puntuación explicable
@@ -2157,7 +2157,7 @@ static void update_library(const fs::path &outdir, const json &entry)
 
 	// galería HTML local (abrir con doble clic)
 	std::ostringstream h;
-	h << "<!DOCTYPE html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>AI Viral Clips — Biblioteca</title>"
+	h << "<!DOCTYPE html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>PRO para OBS Studio — Biblioteca</title>"
 	     "<style>body{font-family:Segoe UI,system-ui,sans-serif;background:#0f1115;color:#e8e8e8;margin:0;padding:24px}"
 	     "h1{font-size:22px;margin:0 0 4px}p.sub{color:#9aa0a6;margin:0 0 20px}"
 	     ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px}"
@@ -2166,7 +2166,7 @@ static void update_library(const fs::path &outdir, const json &entry)
 	     ".score{font-weight:700;font-size:13px;color:#ffd166}.t{font-weight:600}"
 	     ".m{font-size:12px;color:#9aa0a6}.r{font-size:12px;color:#c7c7c7;margin:0;padding-left:16px}"
 	     "button{background:#2d6cdf;color:#fff;border:0;border-radius:6px;padding:6px 10px;cursor:pointer}"
-	     "a{color:#8ab4f8}</style></head><body><h1>AI Viral Clips</h1><p class=\"sub\">"
+	     "a{color:#8ab4f8}</style></head><body><h1>PRO para OBS Studio</h1><p class=\"sub\">"
 	  << arr.size()
 	  << " clips · la puntuación es una estimación explicable, no una promesa de visualizaciones</p><div class=\"grid\">";
 	for (auto it = arr.rbegin(); it != arr.rend(); ++it) {

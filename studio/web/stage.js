@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — La Cabina: estudio virtual dominicano de JARVIS (Three.js, todo procedural y original).
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — La Cabina: estudio virtual dominicano de JARVIS (Three.js, todo procedural y original).
 // Se dibuja dentro de la fuente de navegador de OBS (proceso aparte, acelerado por GPU). El estado real
 // (quién habla y con qué nivel de voz, cámara, pantalla, programa) llega del JARVIS Core ~30 veces por segundo.
 import * as THREE from 'three';

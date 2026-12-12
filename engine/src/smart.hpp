@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — detección inteligente de momentos (v0.3)
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — detección inteligente de momentos (v0.3)
 // Busca varios tipos de contenido y ajusta la duración a cada uno (10 s – 4 min):
 //   risas · pelea/escándalo · consejo/frase · baile · momento épico
 // Señales: energía, risa (modulación rítmica de 4–7 Hz + "jaja"), música (pulso estable),

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — JARVIS AI Core: el agente que escucha, habla, ve, recuerda y maneja OBS.
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — JARVIS AI Core: el agente que escucha, habla, ve, recuerda y maneja OBS.
 // Vive en el Panel del Creador (fuera de OBS). Habla con el plugin por la orden JARVIS_ACTION (resultado real
 // en el registro del coordinador) y por la memoria compartida de voz (aivc_voice.h).
 #pragma once

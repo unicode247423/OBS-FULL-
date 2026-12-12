@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — JARVIS AI: capa de plataforma. Windows: WinHTTP (WebSocket), waveOut, SAPI, WIC.
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — JARVIS AI: capa de plataforma. Windows: WinHTTP (WebSocket), waveOut, SAPI, WIC.
 #include "jarvis_platform.hpp"
 
 #include <atomic>

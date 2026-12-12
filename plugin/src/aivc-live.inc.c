@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 /*
  * Producción en vivo — Director en Vivo (v0.10)
  *
@@ -10,7 +10,7 @@
  * Independiente de la captura de clips: no guarda ni edita clips. Nunca inicia ni detiene grabaciones o transmisiones.
  * Modo «ensayo»: registra lo que haría sin tocar OBS.
  *
- * Archivos compartidos con el Panel del Creador (carpeta de AI Viral Clips):
+ * Archivos compartidos con el Panel del Creador (carpeta de PRO para OBS Studio):
  *   live_state.json   estado, señales y últimas decisiones (cada segundo)
  *   live_events.json  memes y sonidos pedidos por el Director (la capa en vivo los muestra/reproduce)
  */

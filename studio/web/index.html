@@ -1,15 +1,15 @@
 <!DOCTYPE html>
-<!-- SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips -->
+<!-- SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio -->
 <html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI Viral Clips</title>
+<title>PRO para OBS Studio</title>
 <link rel="stylesheet" href="/web/style.css?v=0.12.0">
 </head>
 <body>
 <aside class="rail">
-  <div class="brand"><img class="logo" src="/web/logo.svg" alt=""><div class="bt"><b>AI Viral Clips</b><small>para OBS</small></div></div>
+  <div class="brand"><img class="logo" src="/web/logo.svg" alt=""><div class="bt"><b>PRO</b><small>para OBS Studio</small></div></div>
   <nav>
     <a href="#inicio" data-view="inicio"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg></i><span>Inicio</span></a>
     <a href="#clips" data-view="clips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h4l-3 4M10 7l3-4h4l-3 4"/><path d="M10.5 11v5l4-2.5z"/></svg></i><span>Vídeos terminados</span></a>
@@ -24,6 +24,7 @@
     <a href="#publicaciones" data-view="publicaciones"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14"/><path d="M21 3l-7 18-4-7-7-4z"/></svg></i><span>Publicaciones</span></a>
     <a href="#cuentas" data-view="cuentas"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.8-.3 5 1.4 5.5 4.4"/></svg></i><span>Cuentas</span></a>
     <a href="#ajustes" data-view="ajustes"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></i><span>Configuración</span></a>
+    <a href="#acerca" data-view="acerca"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6M12 7.5v.01"/></svg></i><span>Soporte y versión</span></a>
   </nav>
   <div class="rail-foot" id="engineState">…</div>
 </aside>
@@ -33,7 +34,7 @@
   <section id="v-inicio" class="view">
     <header class="hero">
       <img class="hero-logo" src="/web/logo.svg" alt="">
-      <div class="hero-t"><h1>AI Viral Clips</h1><p class="muted">Tu asistente de clips inteligentes</p></div>
+      <div class="hero-t"><h1>PRO para OBS Studio</h1><p class="muted">Tu asistente de clips inteligentes</p></div>
       <span class="live off" id="obsPill">● Conectando…</span>
     </header>
     <div class="stats" id="stats"></div>
@@ -114,7 +115,7 @@
         </div>
         <div class="card">
           <h4>Captura de pantalla</h4>
-          <label class="tg"><input type="checkbox" id="lvHideSelf"><span></span><div><b>OBS invisible en sus propias capturas</b><small>Al capturar el monitor donde está OBS, su ventana no sale grabada (sin «efecto espejo»). Desactívalo si quieres mostrar OBS en pantalla. Es el mismo ajuste que «Ocultar OBS de la captura» en Herramientas → AI Viral Clips. Windows 10 2004 o posterior.</small></div></label>
+          <label class="tg"><input type="checkbox" id="lvHideSelf"><span></span><div><b>OBS invisible en sus propias capturas</b><small>Al capturar el monitor donde está OBS, su ventana no sale grabada (sin «efecto espejo»). Desactívalo si quieres mostrar OBS en pantalla. Es el mismo ajuste que «Ocultar OBS de la captura» en Herramientas → PRO para OBS Studio. Windows 10 2004 o posterior.</small></div></label>
         </div>
         <div class="card">
           <h4>Efectos de producción</h4>
@@ -147,6 +148,48 @@
             <label>Volumen de la capa<input type="range" id="lvVol" min="0" max="1" step="0.05"></label>
           </div>
           <button class="btn primary" id="lvSave">Guardar ajustes</button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="v-acerca" class="view">
+    <div class="ab-hero card">
+      <img src="/web/logo.svg" alt="">
+      <div>
+        <h1>PRO para OBS Studio</h1>
+        <p class="muted">Clips virales con IA, producción en vivo, lienzo vertical, Render PRO y más, dentro de OBS Studio.</p>
+        <p class="ab-ver" id="abVer">—</p>
+      </div>
+    </div>
+    <div class="lv-grid">
+      <div>
+        <div class="card ab-msg">
+          <h4>Un mensaje del creador</h4>
+          <p>PRO para OBS Studio es <b>gratis</b> y siempre lo será. Lo hice para que los creadores de contenido tengamos herramientas profesionales <b>sin pagarle nada a nadie</b>.</p>
+          <p>Si quieres mejorarlo, ¡hazlo! El código está abierto en GitHub: cualquiera puede estudiarlo, corregirlo y proponer mejoras. Cada aporte hace que todos los creadores tengamos mejores herramientas gratis.</p>
+          <p class="ab-sign">— <b>Nathanael Diaz</b>, creador · República Dominicana 🇩🇴</p>
+          <div class="row wrap"><button class="btn primary" data-ab="github">Ver el código en GitHub</button><button class="btn" data-ab="releases">Descargar versiones</button></div>
+        </div>
+        <div class="card">
+          <h4>Soporte</h4>
+          <p class="small muted">¿Algo no funciona? Copia el informe de soporte y pégalo en tu mensaje: así se resuelve mucho más rápido. No incluye claves ni datos personales.</p>
+          <div class="row wrap"><button class="btn" id="abCopy">Copiar informe de soporte</button><button class="btn" data-ab="issues">Reportar un problema en GitHub</button><button class="btn" data-ab="mail">Escribir al creador</button><button class="btn ghost" data-ab="logs">Abrir carpeta de registros</button></div>
+          <pre class="ab-report" id="abReport"></pre>
+        </div>
+      </div>
+      <div class="lv-side">
+        <div class="card ab-pay">
+          <h4>💜 Apoya el proyecto</h4>
+          <p class="small">Las donaciones son voluntarias y ayudan a seguir mejorándolo. Por PayPal, al correo:</p>
+          <div class="ab-mail"><b>numero2474@gmail.com</b><button class="btn" id="abCopyMail">Copiar</button></div>
+          <p class="small muted">En PayPal: «Enviar» → pega el correo → elige la cantidad. No hace falta ningún enlace.</p>
+          <div class="row wrap"><button class="btn primary" data-ab="paypal">Abrir PayPal</button></div>
+        </div>
+        <div class="card">
+          <h4>Licencia</h4>
+          <p class="small">✅ Gratis para usar, compartir y mejorar.<br>✅ Tus vídeos son tuyos y puedes monetizarlos.<br>❌ Prohibido venderlo o comercializarlo.<br>© 2026 Nathanael Diaz.</p>
+          <p class="small muted">El plugin que se carga dentro de OBS es GPL-2.0 (lo exige OBS). PRO para OBS Studio no está afiliado al proyecto OBS Studio.</p>
+          <div class="row wrap"><button class="btn ghost" data-ab="license">Leer la licencia completa</button></div>
         </div>
       </div>
     </div>
@@ -415,7 +458,7 @@
     <div class="rt" id="rt-src">
       <div class="card">
         <h3>Cámara y contenido</h3>
-        <p class="muted">Elige tu webcam y la captura del contenido. AI Viral Clips les añade el filtro «Visión», que solo envía imágenes reducidas al motor externo cuando lo usas.</p>
+        <p class="muted">Elige tu webcam y la captura del contenido. PRO para OBS Studio les añade el filtro «Visión», que solo envía imágenes reducidas al motor externo cuando lo usas.</p>
         <div class="row"><label>Mi cámara<select id="rsCamSel"></select></label><button class="btn gx" id="rsCamSetup">Preparar</button></div>
         <div class="row"><label>Contenido (pantalla, juego o vídeo)<select id="rsContSel"></select></label><button class="btn gx" id="rsContSetup">Preparar</button></div>
         <label>Procesador<select id="rsGpu"><option value="cpu">CPU (recomendado: modelos pequeños, menos latencia)</option><option value="dml">GPU con DirectML (RTX 3070 u otra DirectX 12)</option></select></label>
@@ -821,7 +864,7 @@
   </div>
 </div>
 
-<div id="offline" class="offline hidden"><div class="spin"></div><b>Reconectando con AI Viral Clips…</b>
+<div id="offline" class="offline hidden"><div class="spin"></div><b>Reconectando con PRO para OBS Studio…</b>
   <span class="muted small">El panel se inicia junto con OBS. Si cerraste OBS, vuelve a abrirlo.</span></div>
 <div id="toast" class="toast hidden"></div>
 <div id="gxCursor" class="gx-cursor hidden"><i></i></div>

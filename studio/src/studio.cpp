@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips Studio — Panel del Creador (servidor local en 127.0.0.1).
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — Panel del Creador (servidor local en 127.0.0.1).
 // Sirve la interfaz web (carpeta web/ junto al ejecutable), la biblioteca de clips, los vídeos,
 // lanza el motor para importar y volver a producir, conecta cuentas (OAuth oficial) y publica.
 // Licencia del proyecto: ver LICENSE. cpp-httplib (MIT), nlohmann/json (MIT).
@@ -615,7 +615,7 @@ static void live_ensure_library()
 	}
 	fs::path leeme = root / "LEEME.txt";
 	if (!fs::exists(leeme, ec))
-		write_file_atomic(leeme, "Biblioteca de Producción en vivo de AI Viral Clips\r\n\r\n"
+		write_file_atomic(leeme, "Biblioteca de Producción en vivo de PRO para OBS Studio\r\n\r\n"
 					 "memes\\<emoción>: imágenes (PNG, JPG, GIF, WEBP) o vídeos cortos (WEBM, MP4).\r\n"
 					 "sonidos\\<emoción>: MP3, WAV u OGG.\r\n"
 					 "Una carpeta nueva es una etiqueta nueva con su botón en el panel.\r\n"
@@ -759,7 +759,7 @@ static std::string pick_video_file()
 	of.lpstrFilter = L"Vídeos\0*.mp4;*.mkv;*.mov;*.flv;*.webm;*.ts;*.m4v\0Todos los archivos\0*.*\0";
 	of.lpstrFile = file;
 	of.nMaxFile = 4096;
-	of.lpstrTitle = L"AI Viral Clips — Importar vídeo";
+	of.lpstrTitle = L"PRO para OBS Studio — Importar vídeo";
 	of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 	HWND fg = GetForegroundWindow();
 	of.hwndOwner = fg;
@@ -1533,7 +1533,7 @@ static bool studio_cmd(const json &b, std::string &err)
 	std::lock_guard<std::mutex> lk(g_rs_mx);
 	g_rs.ensure();
 	if (!g_rs.ctl || g_rs.ctl->magic != AIVC_VISION_MAGIC) {
-		err = "OBS no está abierto con AI Viral Clips 0.5";
+		err = "OBS no está abierto con PRO para OBS Studio 0.5";
 		return false;
 	}
 	uint32_t id = g_rs.ctl->head + 1;
@@ -1843,7 +1843,7 @@ static json body_json(const httplib::Request &req)
 
 static std::string page_msg(const std::string &title, const std::string &msg, bool ok)
 {
-	return "<!DOCTYPE html><html><head><meta charset='utf-8'><title>AI Viral Clips</title><style>body{font-family:Segoe UI,"
+	return "<!DOCTYPE html><html><head><meta charset='utf-8'><title>PRO para OBS Studio</title><style>body{font-family:Segoe UI,"
 	       "system-ui;background:#0b0d12;color:#e9ecf2;display:grid;place-items:center;height:100vh;margin:0}"
 	       ".c{background:#151924;padding:32px 40px;border-radius:16px;max-width:520px;text-align:center}"
 	       "h1{font-size:22px;color:" +
@@ -1893,7 +1893,7 @@ int studio_main(int argc, char **argv)
 	st["clips_root"] = u8(g_clips_root);
 	save_settings(st);
 	g_web = exe_dir() / "web";
-	logln(std::string("AI Viral Clips Studio ") + STUDIO_VERSION + " · clips: " + u8(g_clips_root) + " · motor: " + u8(g_engine));
+	logln(std::string("PRO para OBS Studio ") + STUDIO_VERSION + " · clips: " + u8(g_clips_root) + " · motor: " + u8(g_engine));
 
 	httplib::Server srv;
 	srv.set_payload_max_length(4 * 1024 * 1024);
@@ -1961,7 +1961,7 @@ int studio_main(int argc, char **argv)
 #ifdef _WIN32
 		CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 		BROWSEINFOW bi{};
-		bi.lpszTitle = L"AI Viral Clips — Elige la carpeta";
+		bi.lpszTitle = L"PRO para OBS Studio — Elige la carpeta";
 		bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
 		bi.hwndOwner = GetForegroundWindow();
 		PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
@@ -2046,9 +2046,9 @@ int studio_main(int argc, char **argv)
 	srv.Post("/api/capture/save", [](const httplib::Request &, httplib::Response &res) {
 		json o = obs_status();
 		if (!o.value("online", false))
-			return json_reply(res, {{"error", "OBS no está abierto con AI Viral Clips"}}, 409);
+			return json_reply(res, {{"error", "OBS no está abierto con PRO para OBS Studio"}}, 409);
 		if (!o.value("ring_active", false))
-			return json_reply(res, {{"error", "El búfer de captura no está activo (Herramientas > AI Viral Clips)"}}, 409);
+			return json_reply(res, {{"error", "El búfer de captura no está activo (Herramientas > PRO para OBS Studio)"}}, 409);
 		if (!write_file_atomic(g_data_dir / "save_request", now_str()))
 			return json_reply(res, {{"error", "No se pudo enviar la petición a OBS"}}, 500);
 		logln("Clip pedido desde el panel");

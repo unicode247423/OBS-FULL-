@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — nombres de archivo a partir del título de la IA y archivos complementarios.
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — nombres de archivo a partir del título de la IA y archivos complementarios.
 // Compartido por el motor (aivc-engine) y el Panel del Creador (aivc-studio).
 #pragma once
 #include <cstdint>
@@ -147,7 +147,7 @@ inline void write_sidecars(const fs::path &video, const json &meta, const std::s
 		     {"video", path_str(video.filename())},
 		     {"project_folder", meta.value("project_dir", "")},
 		     {"profile", profile},
-		     {"generated_by", "AI Viral Clips"}};
+		     {"generated_by", "PRO para OBS Studio"}};
 	fs::path j = video, t = video;
 	j.replace_extension(".json");
 	t.replace_extension(".txt");

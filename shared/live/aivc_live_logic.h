@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later OR LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: GPL-2.0-or-later OR LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 /* Director en Vivo — lógica de decisión (C puro, sin OBS; se prueba en tests/live).
  * Mientras se graba o se transmite decide qué rol de escena toca, con qué transición, y cuándo
  * pedir un meme, un sonido o un zoom de reacción. Cada decisión trae una razón legible. */

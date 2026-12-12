@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-/* AI Viral Clips — herramientas de captura (GPL-2.0-or-later) */
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+/* PRO para OBS Studio — herramientas de captura (GPL-2.0-or-later) */
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>

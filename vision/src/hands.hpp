@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — manos: detector de palmas + 21 puntos de la mano (modelos de MediaPipe convertidos a ONNX
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — manos: detector de palmas + 21 puntos de la mano (modelos de MediaPipe convertidos a ONNX
 // por opencv_zoo, Apache 2.0). Mismo flujo que MediaPipe Hands: detector solo cuando falta una mano y,
 // mientras se ve, seguimiento con el recorte deducido de los puntos del fotograma anterior.
 #pragma once

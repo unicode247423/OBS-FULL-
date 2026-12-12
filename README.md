@@ -1,10 +1,10 @@
-<p align="center"><img src="studio/web/logo.svg" width="96" alt="AI Viral Clips"></p>
+<p align="center"><img src="studio/web/logo.svg" width="96" alt="PRO para OBS Studio"></p>
 
-<h1 align="center">AI Viral Clips para OBS Studio</h1>
+<h1 align="center">PRO para OBS Studio</h1>
 
 <p align="center">
 Clips virales automáticos con IA, producción en vivo y Render PRO dentro de OBS.<br>
-Gratis para creadores · Creado por <b>Nathanael Diaz</b>
+Gratis para creadores · Creado por <b>Nathanael Diaz</b> · República Dominicana 🇩🇴
 </p>
 
 <p align="center">
@@ -39,7 +39,7 @@ Gratis para creadores · Creado por <b>Nathanael Diaz</b>
 
 1. Descarga `AIViralClips-<versión>-Instalador.exe` de la página de **Releases**.
 2. Cierra OBS Studio y ejecuta el instalador.
-3. Abre OBS: en **Herramientas → AI Viral Clips** se abre el Panel del Creador (`http://127.0.0.1:17860`).
+3. Abre OBS: en **Herramientas → PRO para OBS Studio** se abre el Panel del Creador (`http://127.0.0.1:17860`).
 
 Requisitos: Windows 10/11 de 64 bits, OBS Studio 30 a 33. Se recomienda una GPU NVIDIA, AMD o Intel con codificador de vídeo.
 
@@ -68,20 +68,30 @@ TOOLS=... MODELS=... ORT=... LICENSES=... bash packaging/windows/build-installer
 **Gratis para usar, compartir y mejorar. Prohibido comercializarlo.**
 
 - ✅ Usarlo gratis, copiarlo y compartirlo gratis.
-- ✅ Mejorarlo y publicar tu versión, con la misma licencia y el crédito «basado en AI Viral Clips, de Nathanael Diaz».
-- ✅ Monetizar **tus vídeos**: lo que creas con AI Viral Clips es tuyo.
+- ✅ Mejorarlo y publicar tu versión, con la misma licencia y el crédito «basado en PRO para OBS Studio, de Nathanael Diaz».
+- ✅ Monetizar **tus vídeos**: lo que creas con PRO para OBS Studio es tuyo.
 - ❌ Venderlo, cobrar por descargarlo o instalarlo, meterlo en productos o servicios de pago.
 - ©  Los derechos de autor del original son siempre de Nathanael Diaz, aunque se hagan copias o versiones.
 
-Texto completo: [LICENSE](LICENSE) (Licencia de Uso No Comercial de AI Viral Clips 1.0). La carpeta `plugin/` es GPL-2.0-or-later porque OBS lo exige ([plugin/LICENSE](plugin/LICENSE)). Componentes de terceros: [NOTICE.md](NOTICE.md).
+Texto completo: [LICENSE](LICENSE) (Licencia de Uso No Comercial de PRO para OBS Studio 1.0). La carpeta `plugin/` es GPL-2.0-or-later porque OBS lo exige ([plugin/LICENSE](plugin/LICENSE)). Componentes de terceros: [NOTICE.md](NOTICE.md).
 
 Para un uso comercial, escribe al autor: **numero2474@gmail.com**.
 
+## Mensaje del creador
+
+PRO para OBS Studio es gratis y siempre lo será. Lo hice para que los creadores de contenido tengamos herramientas profesionales sin pagarle nada a nadie. Si quieres mejorarlo, ¡hazlo!: cada aporte hace que todos tengamos mejores herramientas gratis.
+
+*PRO para OBS Studio no está afiliado al proyecto OBS Studio; «OBS» y «OBS Studio» son marcas de sus propietarios.*
+
 ## Apoya el proyecto
 
-AI Viral Clips es gratis. Si te ayuda a crear, puedes invitar al creador a un café:
+PRO para OBS Studio es gratis. Si te ayuda a crear, puedes invitar al creador a un café:
 
 - 💜 **Donar por PayPal** al correo **numero2474@gmail.com** (en PayPal: Enviar → escribe el correo). No hace falta ningún enlace.
+
+## Para IAs y colaboradores
+
+¿Vas a mejorar el proyecto con una IA (Claude, ChatGPT, Gemini…)? Dale primero [docs/PROMPT-IA.md](docs/PROMPT-IA.md): explica la arquitectura, cómo compilar y probar, y las reglas del proyecto.
 
 ## Contribuir
 

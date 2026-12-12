@@ -1,6 +1,6 @@
 ---
 name: Proponer una mejora
-about: Idea para mejorar AI Viral Clips
+about: Idea para mejorar PRO para OBS Studio
 labels: mejora
 ---
 

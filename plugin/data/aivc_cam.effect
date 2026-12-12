@@ -1,4 +1,4 @@
-// AI Viral Clips — cámara redonda con borde (GPL-2.0-or-later)
+// PRO para OBS Studio — cámara redonda con borde (GPL-2.0-or-later)
 uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform float2 uv_mul;

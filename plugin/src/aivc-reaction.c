@@ -1,12 +1,12 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 /*
- * AI Viral Clips — AI Reaction Studio dentro del plugin de OBS (GPL-2.0-or-later)
+ * PRO para OBS Studio — AI Reaction Studio dentro del plugin de OBS (GPL-2.0-or-later)
  *
  * El plugin solo hace lo ligero: pasar fotogramas reducidos de la cámara (y del contenido) al motor de visión
  * externo (aivc-vision.exe), leer sus gestos y aplicarlos a la cámara de la escena con movimientos suaves.
  * Toda la IA pesada corre fuera de OBS. Nada se procesa si los gestos y el director están apagados.
  *
- *  - Filtro «AI Viral Clips — Visión»: en la cámara (y opcionalmente en la captura del contenido).
+ *  - Filtro «PRO para OBS Studio — Visión»: en la cámara (y opcionalmente en la captura del contenido).
  *  - Gestos → acciones configurables (reaction_studio.json), con activación previa, confirmación para
  *    acciones importantes, zonas muertas y esperas contra repeticiones.
  *  - Agarrar la cámara con un pellizco y moverla; separar/juntar dedos o dos manos para el tamaño.
@@ -519,7 +519,7 @@ static void set_target(struct rectf r, float tau)
 static void apply_shape(obs_sceneitem_t *it, const char *shape, float opacity, int border)
 {
 	obs_source_t *src = obs_sceneitem_get_source(it);
-	obs_source_t *f = obs_source_get_filter_by_name(src, "AI Viral Clips — Forma");
+	obs_source_t *f = obs_source_get_filter_by_name(src, "PRO para OBS Studio — Forma");
 	bool none = !shape || !*shape || strcmp(shape, "none") == 0;
 	if (none && opacity >= 0.999f) {
 		if (f)
@@ -534,7 +534,7 @@ static void apply_shape(obs_sceneitem_t *it, const char *shape, float opacity, i
 	obs_data_set_bool(s, "keep_aspect", true); /* redondeado/cuadrado con la proporción de la cámara */
 	obs_data_set_double(s, "zoom", 1.0);
 	if (!f) {
-		f = obs_source_create_private("aivc_round_cam", "AI Viral Clips — Forma", s);
+		f = obs_source_create_private("aivc_round_cam", "PRO para OBS Studio — Forma", s);
 		if (f)
 			obs_source_filter_add(src, f);
 	} else
@@ -1171,7 +1171,7 @@ static void handle_cmds(obs_sceneitem_t *cam)
 			obs_source_t *src = obs_get_source_by_name(c.text);
 			if (!src)
 				break;
-			obs_source_t *f = obs_source_get_filter_by_name(src, "AI Viral Clips — Visión");
+			obs_source_t *f = obs_source_get_filter_by_name(src, "PRO para OBS Studio — Visión");
 			if (c.type == AIVC_C_REMOVE_FEED) {
 				if (f)
 					obs_source_filter_remove(src, f);
@@ -1188,7 +1188,7 @@ static void handle_cmds(obs_sceneitem_t *cam)
 				obs_data_t *st = obs_data_create();
 				obs_data_set_string(st, "role", c.a ? "content" : "camera");
 				if (!f) {
-					f = obs_source_create_private("aivc_vision_feed", "AI Viral Clips — Visión", st);
+					f = obs_source_create_private("aivc_vision_feed", "PRO para OBS Studio — Visión", st);
 					if (f)
 						obs_source_filter_add(src, f);
 				} else
@@ -1217,7 +1217,7 @@ static bool strip_other_cam_feeds(void *param, obs_source_t *src)
 	struct feed_fix *ff = param;
 	if (strcmp(obs_source_get_name(src), ff->keep) == 0)
 		return true;
-	obs_source_t *f = obs_source_get_filter_by_name(src, "AI Viral Clips — Visión");
+	obs_source_t *f = obs_source_get_filter_by_name(src, "PRO para OBS Studio — Visión");
 	if (f) {
 		obs_data_t *fs = obs_source_get_settings(f);
 		if (strcmp(obs_data_get_string(fs, "role"), "content") != 0) {
@@ -1239,12 +1239,12 @@ static bool ensure_cam_feed(const char *name)
 		return false;
 	struct feed_fix ff = {name, 0};
 	obs_enum_sources(strip_other_cam_feeds, &ff);
-	obs_source_t *f = obs_source_get_filter_by_name(src, "AI Viral Clips — Visión");
+	obs_source_t *f = obs_source_get_filter_by_name(src, "PRO para OBS Studio — Visión");
 	obs_data_t *st = obs_data_create();
 	obs_data_set_string(st, "role", "camera");
 	bool created = false;
 	if (!f) {
-		f = obs_source_create_private("aivc_vision_feed", "AI Viral Clips — Visión", st);
+		f = obs_source_create_private("aivc_vision_feed", "PRO para OBS Studio — Visión", st);
 		if (f) {
 			obs_source_filter_add(src, f);
 			created = true;
@@ -1280,7 +1280,7 @@ static bool enum_video(void *param, obs_source_t *src)
 	obs_data_t *o = obs_data_create();
 	obs_data_set_string(o, "name", obs_source_get_name(src));
 	obs_data_set_string(o, "id", obs_source_get_unversioned_id(src));
-	obs_source_t *f = obs_source_get_filter_by_name(src, "AI Viral Clips — Visión");
+	obs_source_t *f = obs_source_get_filter_by_name(src, "PRO para OBS Studio — Visión");
 	if (f) {
 		obs_data_t *fs = obs_source_get_settings(f);
 		obs_data_set_string(o, "feed", obs_data_get_string(fs, "role"));
@@ -1511,7 +1511,7 @@ void aivc_reaction_tick(void *param, float seconds)
 }
 
 /* ------------------------------------------------------------------ */
-/* Filtro «AI Viral Clips — Visión»: pasa fotogramas reducidos al motor  */
+/* Filtro «PRO para OBS Studio — Visión»: pasa fotogramas reducidos al motor  */
 /* ------------------------------------------------------------------ */
 struct feed {
 	obs_source_t *ctx;
@@ -1527,7 +1527,7 @@ struct feed {
 static const char *feed_name(void *u)
 {
 	UNUSED_PARAMETER(u);
-	return "AI Viral Clips — Visión (gestos y reacciones)";
+	return "PRO para OBS Studio — Visión (gestos y reacciones)";
 }
 
 static void feed_register_role(struct feed *f)

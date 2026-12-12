@@ -1,8 +1,8 @@
-AI Viral Clips — cabeceras compartidas (carpeta shared/)
+PRO para OBS Studio — cabeceras compartidas (carpeta shared/)
 Copyright (C) 2026 Nathanael Diaz
 
 Doble licencia:
   • GPL-2.0-or-later cuando se compilan dentro del plugin de OBS (ver ../plugin/LICENSE);
-  • Licencia de Uso No Comercial de AI Viral Clips 1.0 en todos los demás casos (ver ../LICENSE).
+  • Licencia de Uso No Comercial de PRO para OBS Studio 1.0 en todos los demás casos (ver ../LICENSE).
 
 SPDX-License-Identifier: GPL-2.0-or-later OR LicenseRef-AIVC-NC-1.0

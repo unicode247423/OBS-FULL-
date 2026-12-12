@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — Panel del Creador
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — Panel del Creador
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 let clips = [], status = {}, accounts = {}, storage = null, cur = null, curFmt = '9x16', fails = 0;
@@ -104,11 +104,11 @@ function renderHome() {
 }
 
 function renderReady(o) {
-  let ic = 'off', t = 'OBS no está abierto', sub = 'Abre OBS con AI Viral Clips para capturar clips del directo.';
+  let ic = 'off', t = 'OBS no está abierto', sub = 'Abre OBS con PRO para OBS Studio para capturar clips del directo.';
   if (o.online && o.detecting) { ic = ''; t = 'Momento detectado'; sub = 'Guardando el clip con unos segundos de reacción…'; }
   else if (o.online && o.ring_active) { ic = ''; t = 'Todo listo para crear clips';
     sub = o.continuous ? 'La IA está analizando tu transmisión de forma continua' : o.auto_detect ? 'Detección por audio activa' : 'Pulsa «Crear clip ahora» para guardar el momento'; }
-  else if (o.online) { ic = 'warn'; t = 'El búfer de captura está detenido'; sub = 'Actívalo en Herramientas > AI Viral Clips.'; }
+  else if (o.online) { ic = 'warn'; t = 'El búfer de captura está detenido'; sub = 'Actívalo en Herramientas > PRO para OBS Studio.'; }
   const live = o.online && o.ring_active;
   const html = `<div class="rs"><span class="ok ${ic}">${ic === '' ? '✓' : '!'}</span><div><b>${esc(t)}</b><small>${esc(sub)}</small></div>
       <span class="eq ${live ? '' : 'idle'}">${'<i></i>'.repeat(12)}</span></div>
@@ -303,7 +303,7 @@ $('#edOpen').onclick = () => openFile(false);
 $('#edPlay').onclick = () => openFile(true);
 $('#edBig').onclick = () => api('/api/open-browser', { method: 'POST', body: { hash: 'clip=' + cur.id } }).then(() => toast('Editor abierto en una ventana grande'));
 $('#edDelete').onclick = async () => {
-  if (!confirm('¿Mover este clip y su vídeo a la papelera de AI Viral Clips?')) return;
+  if (!confirm('¿Mover este clip y su vídeo a la papelera de PRO para OBS Studio?')) return;
   const r = await api(`/api/clips/${cur.id}/delete`, { method: 'POST' }); $('#edClose').onclick(); refresh(); toast('Movido a la papelera: ' + (r.trash || ''));
 };
 $('#edApply').onclick = async () => {
@@ -761,7 +761,7 @@ function rsUpdate(d) {
   RS.live = d;
   const p = d.plugin || {}, e = d.engine || {};
   const pill = $('#rsPill');
-  if (!d.online) { pill.className = 'live off'; pill.textContent = '● OBS sin AI Viral Clips 0.5'; }
+  if (!d.online) { pill.className = 'live off'; pill.textContent = '● OBS sin PRO para OBS Studio 0.5'; }
   else if (e.status === 'listo') { pill.className = 'live on'; pill.textContent = `● ${e.provider} · ${Math.round(e.fps)} fps · ${Math.round(e.ms_hands)} ms`; }
   else { pill.className = 'live warn'; pill.textContent = '● Visión: ' + (e.status || (p.gestures || p.director ? 'arrancando' : 'en reposo')); }
   if (document.activeElement !== $('#rsGestOn')) $('#rsGestOn').checked = !!p.gestures;
@@ -1900,3 +1900,27 @@ $('#vcKeySave').onclick = async () => {
 };
 window.addEventListener('hashchange', () => { if (location.hash === '#vertical') { VC.filled = false; vcStart(); } });
 if (location.hash === '#vertical') vcStart();
+
+
+// ======================================================================
+// Soporte y versión
+// ======================================================================
+async function abLoad() {
+  let st = {};
+  try { st = await api('/api/status'); } catch (e) {}
+  const o = st.obs || {};
+  const lines = [
+    `PRO para OBS Studio · panel ${st.version || '?'} · plugin ${o.plugin_version || '(OBS cerrado)'}`,
+    `OBS Studio ${o.obs_version || '?'} · ${navigator.userAgent.match(/Windows NT [\d.]+/)?.[0] || navigator.platform}`,
+    `Motor: ${st.engine_found ? 'listo' : 'no encontrado'} · búfer: ${o.ring_active ? 'activo' : 'inactivo'} ${o.width ? `${o.width}x${o.height}` : ''} · codificador: ${o.encoder || '?'}`,
+    `Fecha: ${new Date().toLocaleString('es')}`,
+  ];
+  $('#abVer').textContent = `Versión ${st.version || '?'}${o.obs_version ? ` · OBS ${o.obs_version}` : ''}`;
+  $('#abReport').textContent = lines.join('\n');
+}
+$$('[data-ab]').forEach((b) => (b.onclick = () => api('/api/about/open', { method: 'POST', body: { what: b.dataset.ab } }).catch((e) => toast(e.message))));
+const abClip = async (t, ok) => { try { await navigator.clipboard.writeText(t); toast(ok); } catch (e) { toast('Selecciona el texto y cópialo con Ctrl+C'); } };
+$('#abCopy').onclick = () => abClip($('#abReport').textContent, 'Informe copiado: pégalo en tu mensaje');
+$('#abCopyMail').onclick = () => abClip('numero2474@gmail.com', 'Correo de PayPal copiado');
+window.addEventListener('hashchange', () => { if (location.hash === '#acerca') abLoad(); });
+if (location.hash === '#acerca') abLoad();

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-/* AI Viral Clips — JARVIS HAND CONTROL (incluido desde aivc-reaction.c)
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+/* PRO para OBS Studio — JARVIS HAND CONTROL (incluido desde aivc-reaction.c)
  *
  * Coordinador central del control gestual directo de OBS.
  *   motor de visión (otro proceso) → eventos en memoria compartida → este coordinador (hilo del tick)

@@ -1,4 +1,4 @@
-AI Viral Clips 0.11.0 para OBS Studio (Windows 10/11, 64 bits)
+PRO para OBS Studio 0.11.0 para OBS Studio (Windows 10/11, 64 bits)
 =============================================================
 
 Qué instala
@@ -12,7 +12,7 @@ Qué instala
 
 Primeros pasos
 --------------
-1. Abre OBS Studio. En «Herramientas» aparece AI Viral Clips y se abre el
+1. Abre OBS Studio. En «Herramientas» aparece PRO para OBS Studio y se abre el
    Panel del Creador (http://127.0.0.1:17860).
 2. Los clips se guardan en Vídeos\AIViralClips\clips (se puede cambiar en los ajustes).
 3. Gestos con la cámara: en el panel, Hand Control → Cámara y fuentes → elige tu
@@ -41,10 +41,10 @@ de tu OBS portátil.
 
 Desinstalar
 -----------
-Configuración de Windows → Aplicaciones → AI Viral Clips → Desinstalar.
+Configuración de Windows → Aplicaciones → PRO para OBS Studio → Desinstalar.
 Se conservan tus clips, tu biblioteca y tus ajustes.
 
-Licencia: AI Viral Clips es gratis para usar, compartir y mejorar; está prohibido
+Licencia: PRO para OBS Studio es gratis para usar, compartir y mejorar; está prohibido
 comercializarlo. Copyright (c) 2026 Nathanael Diaz. Texto completo en LICENCIA.txt.
 El plugin de OBS es GPL-2.0-or-later. Lo que tú grabas y creas es tuyo.
 Donaciones (voluntarias): PayPal al correo numero2474@gmail.com.

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 #include "sfx.hpp" // g++ -std=c++17 -O2 -I engine/src packaging/windows/gen-sfx.cpp
 #include <fstream>
 #include <cstdio>

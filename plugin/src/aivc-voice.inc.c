@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-/* AI Viral Clips — JARVIS AI dentro de OBS: fuente de audio nativa con la voz pública y escucha del micrófono.
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+/* PRO para OBS Studio — JARVIS AI dentro de OBS: fuente de audio nativa con la voz pública y escucha del micrófono.
  * Se incluye desde aivc-reaction.c después de aivc-jarvis.inc.c.
  *
  * La voz de JARVIS se genera fuera de OBS (Panel del Creador / JARVIS Core) y llega por memoria compartida
@@ -78,7 +78,7 @@ static bool voice_shm_open(void)
 static const char *voice_get_name(void *u)
 {
 	UNUSED_PARAMETER(u);
-	return "Voz de JARVIS / agente — AI Viral Clips";
+	return "Voz de JARVIS / agente — PRO para OBS Studio";
 }
 static void *voice_create(obs_data_t *s, obs_source_t *source)
 {

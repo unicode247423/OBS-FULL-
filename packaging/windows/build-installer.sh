@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips
+# SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio
 # Monta el árbol del instalador y genera AIViralClips-<versión>-Instalador.exe con NSIS (makensis).
 # Necesita: build/win64 (scripts/build-cross.sh), FFmpeg + whisper-cli (TOOLS), modelos (MODELS), ONNX Runtime DirectML (ORT).
 set -euo pipefail

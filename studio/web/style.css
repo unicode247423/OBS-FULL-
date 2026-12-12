@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 :root{--bg:#0e1014;--panel:#13161c;--card:#191d25;--card2:#1f2430;--line:#272d39;--txt:#eceef3;--mut:#8f97a8;
 --acc:#ff7a1a;--acc2:#ffae42;--accbg:rgba(255,122,26,.12);--ok:#3ddc97;--warn:#ffb020;--bad:#ff5d6c}
 *{box-sizing:border-box}
@@ -473,3 +473,14 @@ body.dock .ia-grid{grid-template-columns:1fr}
 #vcMsg.ok { color: var(--ok, #3ddc97); } #vcMsg.bad { color: var(--bad, #ff5d6c); }
 
 .btn.primary.danger { background: #e5484d; color: #fff; border-color: transparent; }
+
+/* Soporte y versión */
+.ab-hero { display: flex; gap: 20px; align-items: center; margin-bottom: 18px; }
+.ab-hero img { width: 84px; height: 84px; }
+.ab-hero h1 { margin: 0 0 4px; }
+.ab-ver { font-weight: 600; margin: 6px 0 0; opacity: .85; }
+.ab-msg p { line-height: 1.6; }
+.ab-sign { margin-top: 14px; }
+.ab-report { background: rgba(0,0,0,.3); padding: 10px 12px; border-radius: 10px; font-size: 12px; white-space: pre-wrap; margin-top: 10px; }
+.ab-mail { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(124,92,255,.12); margin: 8px 0; font-size: 15px; }
+.ab-pay { border: 1px solid rgba(124,92,255,.35); }

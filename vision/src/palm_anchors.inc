@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 // Anclas del detector de palmas de MediaPipe (192x192), de opencv_zoo/mp_palmdet.py (Apache 2.0)
 {0.02083333f,0.02083333f},
 {0.02083333f,0.02083333f},

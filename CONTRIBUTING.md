@@ -1,6 +1,6 @@
-# Contribuir a AI Viral Clips
+# Contribuir a PRO para OBS Studio
 
-¡Gracias por querer mejorar AI Viral Clips! Antes de enviar cambios:
+¡Gracias por querer mejorar PRO para OBS Studio! Antes de enviar cambios:
 
 ## Acuerdo de contribución
 
@@ -28,5 +28,5 @@ Esto permite que el proyecto original siga teniendo un único titular de derecho
 ## Versiones derivadas (forks)
 
 Puedes publicar tu propia versión siempre que cumplas la licencia: misma licencia, sin uso comercial, crédito
-visible «basado en AI Viral Clips, de Nathanael Diaz» con enlace a este repositorio, y sin presentarla como la
+visible «basado en PRO para OBS Studio, de Nathanael Diaz» con enlace a este repositorio, y sin presentarla como la
 versión oficial.

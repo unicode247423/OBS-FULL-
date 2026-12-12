@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 // Renderizado profesional bajo demanda («Render PRO»).
 //
 // Lo pide el creador desde el panel para UNA grabación o clip; nunca se ejecuta solo al terminar de grabar.

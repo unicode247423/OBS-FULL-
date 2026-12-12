@@ -1,12 +1,12 @@
-; Instalador de AI Viral Clips para OBS Studio (Windows x64)
+; Instalador de PRO para OBS Studio (Windows x64)
 ; makensis -DVERSION=0.9.0 aivc-installer.nsi
 Unicode true
 ManifestDPIAware true
 !ifndef VERSION
   !define VERSION "0.9.0"
 !endif
-!define PRODUCT "AI Viral Clips"
-!define PUBLISHER "AI Viral Clips"
+!define PRODUCT "PRO para OBS Studio"
+!define PUBLISHER "PRO para OBS Studio"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AIViralClips"
 !define PLUGIN "ai-viral-clips"
 
@@ -112,7 +112,7 @@ Function RunObs
   ${EndIf}
 FunctionEnd
 
-Section "AI Viral Clips" SecMain
+Section "PRO para OBS Studio" SecMain
   SectionIn RO
   Call CheckObsClosed
   ReadRegStr $ObsDir HKLM "SOFTWARE\OBS Studio" ""
@@ -127,7 +127,7 @@ Section "AI Viral Clips" SecMain
     Abort
   ${EndIf}
 
-  ; procesos de una versión anterior (solo los de AI Viral Clips)
+  ; procesos de una versión anterior (solo los de PRO para OBS Studio)
   nsExec::Exec 'taskkill /F /IM aivc-studio.exe'
   nsExec::Exec 'taskkill /F /IM aivc-vision.exe'
   nsExec::Exec 'taskkill /F /IM aivc-dragtile.exe'
@@ -161,13 +161,13 @@ Section "AI Viral Clips" SecMain
 
   ; --- desinstalador y registro ---
   SetOutPath "$APPDATA\AIViralClips"
-  WriteUninstaller "$APPDATA\AIViralClips\Desinstalar AI Viral Clips.exe"
+  WriteUninstaller "$APPDATA\AIViralClips\Desinstalar PRO para OBS Studio.exe"
   File "aivc.ico"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$APPDATA\AIViralClips\aivc.ico"
-  WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$APPDATA\AIViralClips\Desinstalar AI Viral Clips.exe"'
+  WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$APPDATA\AIViralClips\Desinstalar PRO para OBS Studio.exe"'
   WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
@@ -178,12 +178,15 @@ Section "AI Viral Clips" SecMain
   WriteRegStr HKCU "Software\AIViralClips" "Version" "${VERSION}"
 
   ; --- menú Inicio ---
-  CreateDirectory "$SMPROGRAMS\AI Viral Clips"
+  ; versiones anteriores se llamaban «AI Viral Clips»: quitar sus accesos y su desinstalador viejo
+  Delete "$APPDATA\AIViralClips\Desinstalar AI Viral Clips.exe"
+  RMDir /r "$SMPROGRAMS\AI Viral Clips"
+  CreateDirectory "$SMPROGRAMS\PRO para OBS Studio"
   CreateDirectory "$VIDEOS\AIViralClips\clips"
-  CreateShortcut "$SMPROGRAMS\AI Viral Clips\Carpeta de clips.lnk" "$VIDEOS\AIViralClips\clips"
-  CreateShortcut "$SMPROGRAMS\AI Viral Clips\Primeros pasos.lnk" "$INSTDIR\LEEME.txt"
+  CreateShortcut "$SMPROGRAMS\PRO para OBS Studio\Carpeta de clips.lnk" "$VIDEOS\AIViralClips\clips"
+  CreateShortcut "$SMPROGRAMS\PRO para OBS Studio\Primeros pasos.lnk" "$INSTDIR\LEEME.txt"
   SetShellVarContext all
-  CreateShortcut "$SMPROGRAMS\AI Viral Clips\Desinstalar AI Viral Clips.lnk" "$APPDATA\AIViralClips\Desinstalar AI Viral Clips.exe"
+  CreateShortcut "$SMPROGRAMS\PRO para OBS Studio\Desinstalar PRO para OBS Studio.lnk" "$APPDATA\AIViralClips\Desinstalar PRO para OBS Studio.exe"
   SetShellVarContext current
 SectionEnd
 
@@ -213,17 +216,17 @@ Section "Uninstall"
   ; solo la carpeta del programa: los clips, la biblioteca y los ajustes se conservan
   RMDir /r "$3"
   DeleteRegKey HKCU "Software\AIViralClips"
-  Delete "$SMPROGRAMS\AI Viral Clips\Carpeta de clips.lnk"
-  Delete "$SMPROGRAMS\AI Viral Clips\Primeros pasos.lnk"
+  Delete "$SMPROGRAMS\PRO para OBS Studio\Carpeta de clips.lnk"
+  Delete "$SMPROGRAMS\PRO para OBS Studio\Primeros pasos.lnk"
   SetShellVarContext all
   RMDir /r "$APPDATA\obs-studio\plugins\${PLUGIN}"
-  Delete "$SMPROGRAMS\AI Viral Clips\Desinstalar AI Viral Clips.lnk"
-  RMDir "$SMPROGRAMS\AI Viral Clips"
+  Delete "$SMPROGRAMS\PRO para OBS Studio\Desinstalar PRO para OBS Studio.lnk"
+  RMDir "$SMPROGRAMS\PRO para OBS Studio"
   SetShellVarContext current
-  RMDir "$SMPROGRAMS\AI Viral Clips"
+  RMDir "$SMPROGRAMS\PRO para OBS Studio"
   SetShellVarContext all
   Delete "$APPDATA\AIViralClips\aivc.ico"
-  Delete "$APPDATA\AIViralClips\Desinstalar AI Viral Clips.exe"
+  Delete "$APPDATA\AIViralClips\Desinstalar PRO para OBS Studio.exe"
   RMDir "$APPDATA\AIViralClips"
   DeleteRegKey HKLM "${UNINST_KEY}"
 SectionEnd

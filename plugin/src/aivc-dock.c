@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 /*
- * AI Viral Clips — integración del Panel del Creador como panel acoplable nativo de OBS.
+ * PRO para OBS Studio — integración del Panel del Creador como panel acoplable nativo de OBS.
  *
  * OBS crea sus «paneles de navegador personalizados» (Paneles > Paneles de navegador personalizados) a partir de
  * la clave [BasicWindow] ExtraBrowserDocks de la configuración de usuario, y DESPUÉS restaura la disposición
@@ -27,7 +27,7 @@
 #define blog_dock(level, fmt, ...) blog(level, "[ai-viral-clips] " fmt, ##__VA_ARGS__)
 
 #define DOCK_UUID "aiviralclipscreatorpanel00000001"
-#define DOCK_TITLE "AI Viral Clips"
+#define DOCK_TITLE "PRO para OBS Studio"
 
 static void json_str(struct dstr *out, const char *s)
 {
@@ -599,7 +599,7 @@ void aivc_dock_register(void)
 	else if (ours)
 		blog_dock(LOG_INFO, "Panel acoplable «%s» presente; OBS restaura su posición guardada", DOCK_TITLE);
 	else
-		blog_dock(LOG_INFO, "Panel acoplable retirado por el usuario; Herramientas > AI Viral Clips — restaurar panel");
+		blog_dock(LOG_INFO, "Panel acoplable retirado por el usuario; Herramientas > PRO para OBS Studio — restaurar panel");
 	if (removed)
 		blog_dock(LOG_INFO, "Panel acoplable: %d panel(es) duplicado(s) retirado(s)", removed);
 
@@ -627,8 +627,8 @@ void aivc_dock_restore_cb(void *data)
 #ifdef _WIN32
 	MessageBoxW(NULL,
 		    L"El Panel del Creador volverá a acoplarse a la derecha de la vista previa la próxima vez que abras OBS.\n\n"
-		    L"Si solo lo cerraste con la X, también puedes mostrarlo ahora desde el menú Paneles > AI Viral Clips.",
-		    L"AI Viral Clips", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+		    L"Si solo lo cerraste con la X, también puedes mostrarlo ahora desde el menú Paneles > PRO para OBS Studio.",
+		    L"PRO para OBS Studio", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
 #endif
 }
 

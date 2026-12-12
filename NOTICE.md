@@ -1,16 +1,16 @@
 # Avisos y licencias
 
-**AI Viral Clips** — Copyright © 2026 Nathanael Diaz.
+**PRO para OBS Studio** — Copyright © 2026 Nathanael Diaz.
 
 | Parte | Licencia |
 |---|---|
-| Todo el repositorio salvo lo indicado abajo (motor `engine/`, Panel del Creador `studio/`, visión `vision/`, `tools/`, `packaging/`, `scripts/`, `tests/`, `docs/`) | [Licencia de Uso No Comercial de AI Viral Clips 1.0](LICENSE) (`LicenseRef-AIVC-NC-1.0`) |
+| Todo el repositorio salvo lo indicado abajo (motor `engine/`, Panel del Creador `studio/`, visión `vision/`, `tools/`, `packaging/`, `scripts/`, `tests/`, `docs/`) | [Licencia de Uso No Comercial de PRO para OBS Studio 1.0](LICENSE) (`LicenseRef-AIVC-NC-1.0`) |
 | `plugin/` (se carga dentro de OBS y se enlaza con libobs) | [GPL-2.0-or-later](plugin/LICENSE) |
 | `shared/` (cabeceras usadas por el plugin y por el motor) | `GPL-2.0-or-later` dentro del plugin; `LicenseRef-AIVC-NC-1.0` en lo demás |
 
 El plugin, el motor, el panel y la visión son **programas independientes** que se comunican por archivos y HTTP local; ninguno se enlaza con otro.
 
-Los vídeos que produces con AI Viral Clips son tuyos y puedes monetizarlos.
+Los vídeos que produces con PRO para OBS Studio son tuyos y puedes monetizarlos.
 
 ## Componentes de terceros
 
@@ -31,6 +31,6 @@ Conservan sus propias licencias; sus textos están junto al código o en `engine
 | Fuentes Anton, Archivo Black, Bangers, Bebas Neue, Montserrat, Poppins | `engine/fonts` | SIL OFL 1.1 |
 | Fuente Luckiest Guy | `engine/fonts` | Apache-2.0 |
 
-Los efectos de sonido los sintetiza el propio AI Viral Clips (`engine/src/sfx.hpp`); no contienen muestras de terceros.
+Los efectos de sonido los sintetiza el propio PRO para OBS Studio (`engine/src/sfx.hpp`); no contienen muestras de terceros.
 
 Los servicios opcionales (Google Gemini, OpenAI, YouTube, TikTok…) se usan con las claves y cuentas de cada usuario y bajo sus propios términos.

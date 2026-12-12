@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 /* Compatibilidad: intrínsecos de MSVC que usa util/threading-windows.h de OBS.
  * Solo se activa al compilar con mingw-w64 (GCC). */
 #pragma once

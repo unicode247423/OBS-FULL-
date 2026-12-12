@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 // Incluido por studio.cpp — Render PRO bajo demanda y Control de espacio (limpieza de vídeos).
 //
 // Render PRO: el creador elige una grabación o un clip, un preajuste y la carpeta de salida. Nunca es automático.
@@ -408,7 +408,7 @@ static void pro_ask_render(std::string file)
 	std::string msg = "Terminaste de grabar «" + u8(fp.filename()) + "» (" + size + ").\n\n¿Quieres renderizarlo con Render PRO?\n" +
 			  "Voz limpia, volumen estándar de redes, luz, color y nitidez ajustados solo lo necesario. El original no se toca.\n\n" +
 			  "Se guardará en: " + u8(od) + "\n\n(Puedes desactivar este aviso en el panel, en Render PRO.)";
-	int r = MessageBoxW(nullptr, fs::u8path(msg).wstring().c_str(), L"AI Viral Clips — Render PRO",
+	int r = MessageBoxW(nullptr, fs::u8path(msg).wstring().c_str(), L"PRO para OBS Studio — Render PRO",
 			    MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
 	if (r != IDYES) {
 		logln("Render PRO: el creador dijo que no a «" + u8(fp.filename()) + "»");
@@ -473,7 +473,7 @@ static void pro_routes(httplib::Server &srv)
 	});
 	srv.Post("/api/render/pick-file", [](const httplib::Request &, httplib::Response &res) { json_reply(res, {{"path", pick_video_file()}}); });
 	srv.Post("/api/render/pick-folder", [](const httplib::Request &, httplib::Response &res) {
-		fs::path p = pick_folder_dialog(L"AI Viral Clips — ¿Dónde guardar el Render PRO?");
+		fs::path p = pick_folder_dialog(L"PRO para OBS Studio — ¿Dónde guardar el Render PRO?");
 		if (!p.empty()) {
 			json s = load_settings();
 			s["render"]["outdir"] = u8(p);
@@ -507,6 +507,30 @@ static void pro_routes(httplib::Server &srv)
 			return json_reply(res, {{"error", "no existe"}}, 404);
 		open_in_shell(fs::u8path(p), !fs::is_directory(fs::u8path(p), ec));
 		json_reply(res, {{"ok", true}});
+	});
+
+	// ---- acerca de y soporte: solo abre direcciones conocidas (nunca una URL que llegue del navegador)
+	srv.Post("/api/about/open", [](const httplib::Request &req, httplib::Response &res) {
+		static const std::map<std::string, std::string> L = {
+			{"github", "https://github.com/unicode247423/OBS-FULL-"},
+			{"issues", "https://github.com/unicode247423/OBS-FULL-/issues/new"},
+			{"releases", "https://github.com/unicode247423/OBS-FULL-/releases"},
+			{"license", "https://github.com/unicode247423/OBS-FULL-/blob/main/LICENSE"},
+			{"paypal", "https://www.paypal.com/myaccount/transfer/homepage/pay"},
+			{"mail", "mailto:numero2474@gmail.com?subject=PRO%20para%20OBS%20Studio"}};
+		std::string what = body_json(req).value("what", "");
+		if (what == "logs") {
+			open_in_shell(g_data_dir, false);
+			return json_reply(res, {{"ok", true}});
+		}
+		auto it = L.find(what);
+		if (it == L.end())
+			return json_reply(res, {{"error", "enlace desconocido"}}, 400);
+#ifdef _WIN32
+		std::wstring w(it->second.begin(), it->second.end());
+		ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#endif
+		json_reply(res, {{"ok", true}, {"url", it->second}});
 	});
 
 	// ---- lienzo vertical (el plugin lo dibuja y escribe su estado; aquí solo se reenvían órdenes)

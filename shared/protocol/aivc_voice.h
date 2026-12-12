@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later OR LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-/* AI Viral Clips — JARVIS AI: voz y escucha entre el plugin (dentro de OBS) y el Panel del Creador (JARVIS Core).
+/* SPDX-License-Identifier: GPL-2.0-or-later OR LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+/* PRO para OBS Studio — JARVIS AI: voz y escucha entre el plugin (dentro de OBS) y el Panel del Creador (JARVIS Core).
  *
  * Un único bloque de memoria compartida con dos anillos de audio PCM 16 bits mono a 24 kHz
  * (el formato nativo de la Realtime API de OpenAI y de la voz local de Windows):

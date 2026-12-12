@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 /* Pruebas del Director en Vivo: sesiones simuladas paso a paso (250 ms). cc -std=c11 -I shared/live tests/live/test_live.c */
 #include "aivc_live_logic.h"
 #include <stdio.h>

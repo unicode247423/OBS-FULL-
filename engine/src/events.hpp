@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — acontecimientos y duplicados (etapa 2)
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — acontecimientos y duplicados (etapa 2)
 // Cada clip se sitúa en la hora real del directo (hora en que se guardó el búfer − su duración + posición).
 // Dos candidatos son el MISMO acontecimiento si sus intervalos se solapan ≥ 40 % (sobre la unión) o sus picos
 // están a ≤ 8 s y se tocan; la huella de palabras solo desempata cuando las horas ya están cerca (≤ 30 s).

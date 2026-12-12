@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 /*
- * AI Viral Clips — Lienzo vertical 9:16 (GPL-2.0-or-later)
+ * PRO para OBS Studio — Lienzo vertical 9:16 (GPL-2.0-or-later)
  *
  * Un segundo lienzo de OBS (API de lienzos de OBS 31.1+) que funciona A LA VEZ que el horizontal:
  *   · sus propias escenas y fuentes (se pueden reutilizar las fuentes del lienzo principal: cámara, juego…);
@@ -9,7 +9,7 @@
  *     sincronizadas con la grabación/transmisión principal de OBS;
  *   · vista previa ligera para el Panel del Creador (JPEG pequeño, solo mientras el panel la pide).
  *
- * La interfaz está en el Panel del Creador (también visible dentro de OBS en el panel «AI Viral Clips»).
+ * La interfaz está en el Panel del Creador (también visible dentro de OBS en el panel «PRO para OBS Studio»).
  * Órdenes: texto «vc_…» que llega del panel (AIVC_C_VCANVAS) y se ejecuta en el hilo de la interfaz de OBS.
  * Estado: vcanvas_state.json (carpeta de datos compartida) cada segundo. Vista previa: vcanvas_preview.jpg.
  * La clave de transmisión la cifra el panel con DPAPI (vcanvas_stream.bin); aquí solo se descifra al transmitir
@@ -561,7 +561,7 @@ static void vc_window_show(void)
 				hh = VC.win_h;
 			}
 		}
-		h = CreateWindowExW(0, L"AIVCVerticalPreview", L"AI Viral Clips · Vertical 9:16", st, x, y, w, hh, owner, NULL, inst, NULL);
+		h = CreateWindowExW(0, L"AIVCVerticalPreview", L"PRO para OBS Studio · Vertical 9:16", st, x, y, w, hh, owner, NULL, inst, NULL);
 		VC.win = h;
 	}
 	if (!h)

@@ -1,6 +1,6 @@
 # Viral Moments Director
 
-Los gestos dirigen los efectos audiovisuales de los momentos que detecta AI Viral Clips. No controlan OBS ni la interfaz.
+Los gestos dirigen los efectos audiovisuales de los momentos que detecta PRO para OBS Studio. No controlan OBS ni la interfaz.
 
 ## Flujo
 

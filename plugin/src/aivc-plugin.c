@@ -1,7 +1,7 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
 /*
- * AI Viral Clips — plugin de OBS Studio (v0.1)
- * Copyright (C) 2026 AI Viral Clips
+ * PRO para OBS Studio — plugin de OBS Studio (v0.1)
+ * Copyright (C) 2026 PRO para OBS Studio
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -855,6 +855,7 @@ static void link_tick(float seconds)
 		return;
 	obs_data_t *d = obs_data_create();
 	obs_data_set_string(d, "plugin_version", PLUGIN_VERSION);
+	obs_data_set_string(d, "obs_version", obs_get_version_string());
 	obs_data_set_int(d, "time", (long long)time(NULL));
 	obs_data_set_bool(d, "ring_active", g->ring_active);
 	obs_data_set_string(d, "rec_dir", g_rec_dir);
@@ -975,7 +976,7 @@ static void save_settings_file(obs_data_t *s)
 static const char *control_get_name(void *unused)
 {
 	UNUSED_PARAMETER(unused);
-	return "AI Viral Clips";
+	return "PRO para OBS Studio";
 }
 
 static void control_defaults(obs_data_t *s)
@@ -1333,7 +1334,7 @@ static void frontend_event_cb(enum obs_frontend_event event, void *data)
 				obs_data_set_int(s, "min_score", 65);
 			obs_data_set_int(s, "cfg_version", 4);
 		}
-		g->control = obs_source_create_private(CONTROL_ID, "AI Viral Clips", s);
+		g->control = obs_source_create_private(CONTROL_ID, "PRO para OBS Studio", s);
 		obs_data_release(s);
 
 		obs_data_t *cur = obs_source_get_settings(g->control);
@@ -1370,7 +1371,7 @@ bool obs_module_load(void)
 	aivc_keep_awake();
 	aivc_vcanvas_init();
 	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
-	obs_frontend_add_tools_menu_item("AI Viral Clips", tools_menu_cb, NULL);
+	obs_frontend_add_tools_menu_item("PRO para OBS Studio", tools_menu_cb, NULL);
 	obs_frontend_add_tools_menu_item(T("Menu.Studio"), studio_menu_cb, NULL);
 	obs_frontend_add_tools_menu_item(T("Menu.RestoreDock"), aivc_dock_restore_cb, NULL);
 	aivc_dock_register(); /* antes de que OBS cree los paneles y restaure su disposición */
@@ -1406,7 +1407,7 @@ void obs_module_unload(void)
 
 const char *obs_module_description(void)
 {
-	return "AI Viral Clips: búfer continuo, detección de momentos y producción de clips para redes sociales.";
+	return "PRO para OBS Studio: búfer continuo, detección de momentos y producción de clips para redes sociales.";
 }
 
 /* ------------------------------------------------------------------ */

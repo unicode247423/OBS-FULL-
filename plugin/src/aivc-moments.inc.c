@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-/* AI Viral Clips — VIRAL MOMENTS DIRECTOR (incluido desde aivc-reaction.c)
+/* SPDX-License-Identifier: GPL-2.0-or-later — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+/* PRO para OBS Studio — VIRAL MOMENTS DIRECTOR (incluido desde aivc-reaction.c)
  *
  * Cuando el detector encuentra un momento (o lo marcas tú), se abre una ventana en la que los gestos
  * DIRIGEN EFECTOS del clip (no controlan OBS). Nada cambia en la escena en directo: la grabación queda

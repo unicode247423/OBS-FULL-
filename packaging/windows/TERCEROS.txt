@@ -1,4 +1,4 @@
-Componentes de terceros incluidos en AI Viral Clips
+Componentes de terceros incluidos en PRO para OBS Studio
 ===================================================
 
 - FFmpeg (compilación «gpl-shared» de BtbN, rama master) — GPL-3.0.
@@ -14,9 +14,9 @@ Componentes de terceros incluidos en AI Viral Clips
 - three.js 0.187.0 — MIT. engine\LICENSES\three.js-MIT.txt
 - Fuentes Anton, Archivo Black, Bangers, Bebas Neue, Montserrat, Poppins — SIL OFL 1.1;
   Luckiest Guy — Apache-2.0. Textos en engine\fonts.
-- El plugin de OBS de AI Viral Clips se distribuye bajo GPL-2.0-or-later porque usa la API de
-  OBS Studio (libobs, GPL-2.0 o posterior). El resto de AI Viral Clips (motor, panel, visión,
-  JARVIS AI) tiene la Licencia de Uso No Comercial de AI Viral Clips 1.0 (LICENCIA.txt).
+- El plugin de OBS de PRO para OBS Studio se distribuye bajo GPL-2.0-or-later porque usa la API de
+  OBS Studio (libobs, GPL-2.0 o posterior). El resto de PRO para OBS Studio (motor, panel, visión,
+  JARVIS AI) tiene la Licencia de Uso No Comercial de PRO para OBS Studio 1.0 (LICENCIA.txt).
 - cpp-httplib — MIT. stb_image / stb_image_write — dominio público o MIT.
 
-Los efectos de sonido son sintetizados por AI Viral Clips (sin muestras de terceros).
+Los efectos de sonido son sintetizados por PRO para OBS Studio (sin muestras de terceros).

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — Etapa 0: prototipo de ficha nativa de arrastre y de «Copiar vídeo».
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — Etapa 0: prototipo de ficha nativa de arrastre y de «Copiar vídeo».
 // Usa el mismo objeto de datos que el Explorador de Windows (IShellFolder::GetUIObjectOf), así el destino
 // recibe el archivo real (CF_HDROP y formatos del shell) como si se arrastrara desde una carpeta.
 #define UNICODE
@@ -147,7 +147,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
 	}
 	if (g_path.empty() || GetFileAttributesW(g_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
 		logw(L"ERROR: archivo no encontrado: " + g_path);
-		MessageBoxW(nullptr, (L"No se encuentra el vídeo:\n" + g_path).c_str(), L"AI Viral Clips", MB_ICONERROR);
+		MessageBoxW(nullptr, (L"No se encuentra el vídeo:\n" + g_path).c_str(), L"PRO para OBS Studio", MB_ICONERROR);
 		return 1;
 	}
 	g_name = g_path.substr(g_path.find_last_of(L'\\') + 1);
@@ -192,7 +192,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
 	RegisterClassW(&wc);
 	POINT pt;
 	GetCursorPos(&pt);
-	HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"AIVCDragTile", L"AI Viral Clips — arrastrar", WS_POPUP | WS_BORDER | WS_VISIBLE,
+	HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"AIVCDragTile", L"PRO para OBS Studio — arrastrar", WS_POPUP | WS_BORDER | WS_VISIBLE,
 				 pt.x - 160, pt.y - 44, 320, 88, nullptr, nullptr, inst, nullptr);
 	SetForegroundWindow(h);
 	logw(L"Ficha abierta: " + g_path);

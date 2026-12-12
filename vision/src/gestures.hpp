@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — reconocimiento de gestos a partir de los 21 puntos de cada mano.
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — reconocimiento de gestos a partir de los 21 puntos de cada mano.
 // Gestos estáticos con estabilidad (varios fotogramas seguidos), movimientos (deslizar, agarrar y arrastrar,
 // separar/juntar dedos, acercar/alejar dos manos) y secuencias configurables, con suavizado One Euro,
 // zonas muertas, tolerancia a pérdidas breves del seguimiento y tiempos de espera contra repeticiones.

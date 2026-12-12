@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — AI Viral Clips */
-// AI Viral Clips — ONNX Runtime cargado en tiempo de ejecución (C API). Si la biblioteca no está, el
-// motor de visión lo dice y el resto de AI Viral Clips sigue funcionando.
+/* SPDX-License-Identifier: LicenseRef-AIVC-NC-1.0 — Copyright (c) 2026 Nathanael Diaz — PRO para OBS Studio */
+// PRO para OBS Studio — ONNX Runtime cargado en tiempo de ejecución (C API). Si la biblioteca no está, el
+// motor de visión lo dice y el resto de PRO para OBS Studio sigue funcionando.
 #pragma once
 #include <algorithm>
 #include <cstdio>

@@ -1,11 +1,11 @@
-AI Viral Clips — plugin de OBS Studio (carpeta plugin/)
+PRO para OBS Studio — plugin de OBS Studio (carpeta plugin/)
 Copyright (C) 2026 Nathanael Diaz
 
 Esta carpeta se distribuye bajo la GNU General Public License, versión 2 o
 (a tu elección) cualquier versión posterior, porque el plugin se enlaza con
 libobs (OBS Studio, GPL-2.0-or-later). El resto del proyecto (motor, Panel del
 Creador, Render PRO, visión, JARVIS AI) son programas independientes con la
-Licencia de Uso No Comercial de AI Viral Clips: ver ../LICENSE.
+Licencia de Uso No Comercial de PRO para OBS Studio: ver ../LICENSE.
 
 This program is free software; you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software

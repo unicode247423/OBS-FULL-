@@ -2,7 +2,7 @@
 Estado: aceptada (2026-12-11, decisión del autor, Nathanael Diaz)
 
 - **Plugin (`plugin/`): GPL-2.0-or-later.** Se carga dentro de OBS y se enlaza con libobs (GPL-2.0-or-later).
-- **Resto del proyecto: Licencia de Uso No Comercial de AI Viral Clips 1.0** (`LicenseRef-AIVC-NC-1.0`, ver `LICENSE`).
+- **Resto del proyecto: Licencia de Uso No Comercial de PRO para OBS Studio 1.0** (`LicenseRef-AIVC-NC-1.0`, ver `LICENSE`).
   Motor, Panel del Creador, Render PRO, visión y JARVIS AI son programas independientes (procesos aparte que se
   comunican por archivos y HTTP local), así que no heredan la GPL del plugin.
   - Uso, copia, estudio, mejora y redistribución gratis; prohibido el uso comercial del Software.
