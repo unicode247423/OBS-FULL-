@@ -33,6 +33,7 @@
 #include <util/dstr.h>
 #include <util/platform.h>
 #include <util/threading.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -172,6 +173,7 @@ static FILE *vc_fopen(const char *path, const wchar_t *mode)
 /* ------------------------------------------------------------------ ajustes (vcanvas.json en la config del plugin) */
 static void vc_settings_save(obs_data_t *scenes_backup);
 static int vc_import_into(obs_scene_t *dst);
+static void vc_repair_items(void);
 
 static obs_data_t *vc_settings_file(void)
 {
@@ -755,6 +757,7 @@ static bool vc_attach(void)
 	if (!*VC.cur || !vc_scene_src(VC.cur))
 		snprintf(VC.cur, sizeof(VC.cur), "%s", f.first ? obs_source_get_name(f.first) : "");
 	vc_set_program(VC.cur, false);
+	vc_repair_items();
 	if (VC.win_open)
 		vc_window_show();
 	VC.dirty = true;
@@ -1467,6 +1470,66 @@ static void vc_layout(obs_sceneitem_t *it, const char *how)
 		obs_sceneitem_set_scale(it, &one);
 		obs_sceneitem_set_pos(it, &zero);
 		obs_sceneitem_set_rot(it, 0);
+	}
+}
+
+
+/* Reparación: las fuentes colocadas cuando el lienzo aún no tenía vídeo (tamaño 0) quedaron guardadas con tamaño 0,
+ * porque OBS 31+ guarda posición y tamaño relativos al lienzo. Se recolocan para que se vean. */
+static bool vc_bad(float v)
+{
+	return isnan(v) || isinf(v) || fabsf(v) < 1.0f;
+}
+static bool vc_repair_item_cb(obs_scene_t *scene, obs_sceneitem_t *it, void *p)
+{
+	(void)scene;
+	int *n = p;
+	obs_source_t *src = obs_sceneitem_get_source(it);
+	if (!src || strcmp(obs_source_get_name(src), VC_OVERLAY) == 0) {
+		if (src && strcmp(obs_source_get_name(src), VC_OVERLAY) == 0) {
+			struct vec2 b;
+			obs_sceneitem_get_bounds(it, &b);
+			if (obs_sceneitem_get_bounds_type(it) != OBS_BOUNDS_NONE && (vc_bad(b.x) || vc_bad(b.y))) {
+				vc_layout(it, "fill");
+				(*n)++;
+			}
+		}
+		return true;
+	}
+	struct vec2 pos, sc, b;
+	obs_sceneitem_get_pos(it, &pos);
+	obs_sceneitem_get_scale(it, &sc);
+	obs_sceneitem_get_bounds(it, &b);
+	bool bounded = obs_sceneitem_get_bounds_type(it) != OBS_BOUNDS_NONE;
+	bool broken = isnan(pos.x) || isnan(pos.y) || isinf(pos.x) || isinf(pos.y) ||
+		      (bounded ? (vc_bad(b.x) || vc_bad(b.y)) : (isnan(sc.x) || isnan(sc.y) || fabsf(sc.x) < 1e-4f || fabsf(sc.y) < 1e-4f));
+	if (broken) {
+		const char *id = obs_source_get_unversioned_id(src);
+		bool cam = id && (strcmp(id, "dshow_input") == 0 || strcmp(id, "av_capture_input") == 0);
+		vc_layout(it, cam ? "top3" : "fit");
+		(*n)++;
+	}
+	return true;
+}
+static bool vc_repair_scene_cb(void *p, obs_source_t *src)
+{
+	obs_scene_t *sc = obs_scene_from_source(src);
+	if (sc)
+		obs_scene_enum_items(sc, vc_repair_item_cb, p);
+	return true;
+}
+static void vc_repair_items(void)
+{
+	if (!VC.canvas)
+		return;
+	struct obs_video_info ovi;
+	if (!CA.get_vi(VC.canvas, &ovi) || !ovi.base_width)
+		return; /* sin vídeo todavía: recolocar ahora volvería a dar tamaño 0 */
+	int n = 0;
+	CA.enum_scenes(VC.canvas, vc_repair_scene_cb, &n);
+	if (n) {
+		blog(LOG_INFO, "[ai-viral-clips] Lienzo vertical: %d fuente(s) con tamaño 0 recolocada(s)", n);
+		VC.dirty = true;
 	}
 }
 
