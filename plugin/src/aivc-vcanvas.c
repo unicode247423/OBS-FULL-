@@ -67,6 +67,7 @@ static struct {
 	obs_canvas_t *(*ref)(obs_canvas_t *);
 	void (*release)(obs_canvas_t *);
 	void (*bounds_crop)(obs_sceneitem_t *, bool);
+	void (*render_tex)(obs_canvas_t *);
 } CA;
 
 static void ca_resolve(void)
@@ -88,6 +89,7 @@ static void ca_resolve(void)
 	R(o, ref, "obs_canvas_get_ref");
 	R(o, release, "obs_canvas_release");
 	R(o, bounds_crop, "obs_sceneitem_set_bounds_crop");
+	R(o, render_tex, "obs_render_canvas_texture");
 #undef R
 	CA.ok = CA.add && CA.list && CA.remove && CA.video && CA.scene_create && CA.scene_remove && CA.enum_scenes &&
 		CA.set_channel && CA.name && CA.get_vi && CA.reset && CA.ref && CA.release;
@@ -125,6 +127,11 @@ static struct {
 	bool dirty;
 	float t_state, t_save;
 	bool loading; /* cambiando de colección de escenas */
+	/* ventana flotante con la vista previa (como un proyector, dentro de OBS) */
+	void *win;
+	obs_display_t *disp;
+	bool win_open;
+	int win_x, win_y, win_w, win_h;
 } VC = {.w = 1080, .h = 1920, .trans_ms = 300, .rec_kbps = 12000, .str_kbps = 6000};
 
 static void vc_msg(bool ok, const char *fmt, ...)
@@ -141,13 +148,18 @@ static void vc_msg(bool ok, const char *fmt, ...)
 /* ------------------------------------------------------------------ ajustes (vcanvas.json en la config del plugin) */
 static void vc_settings_save(obs_data_t *scenes_backup);
 
-static obs_data_t *vc_settings_load(void)
+static obs_data_t *vc_settings_file(void)
 {
 	char *p = obs_module_config_path("vcanvas.json");
 	obs_data_t *d = p ? obs_data_create_from_json_file_safe(p, "bak") : NULL;
 	bfree(p);
-	if (!d)
-		d = obs_data_create();
+	return d ? d : obs_data_create();
+}
+
+/* lee los ajustes y los APLICA (solo al arrancar) */
+static obs_data_t *vc_settings_load(void)
+{
+	obs_data_t *d = vc_settings_file();
 	obs_data_set_default_int(d, "w", 1080);
 	obs_data_set_default_int(d, "h", 1920);
 	obs_data_set_default_int(d, "rec_kbps", 12000);
@@ -162,6 +174,12 @@ static obs_data_t *vc_settings_load(void)
 	VC.rec_with_main = obs_data_get_bool(d, "rec_with_main");
 	VC.str_with_main = obs_data_get_bool(d, "str_with_main");
 	snprintf(VC.server, sizeof(VC.server), "%s", obs_data_get_string(d, "server"));
+	obs_data_set_default_bool(d, "win_open", true);
+	VC.win_open = obs_data_get_bool(d, "win_open");
+	VC.win_x = (int)obs_data_get_int(d, "win_x");
+	VC.win_y = (int)obs_data_get_int(d, "win_y");
+	VC.win_w = (int)obs_data_get_int(d, "win_w");
+	VC.win_h = (int)obs_data_get_int(d, "win_h");
 	if (VC.w < 360 || VC.w > 2160 || VC.h < 640 || VC.h > 3840) {
 		VC.w = 1080;
 		VC.h = 1920;
@@ -358,7 +376,7 @@ static void vc_restore(obs_data_t *b)
 
 static void vc_settings_save(obs_data_t *backup)
 {
-	obs_data_t *d = vc_settings_load(); /* conserva lo que no se toca aquí */
+	obs_data_t *d = vc_settings_file(); /* conserva lo que no se toca aquí (copias de escenas, ventana) sin pisar lo de memoria */
 	obs_data_set_bool(d, "enabled", VC.enabled);
 	obs_data_set_int(d, "w", VC.w);
 	obs_data_set_int(d, "h", VC.h);
@@ -368,6 +386,13 @@ static void vc_settings_save(obs_data_t *backup)
 	obs_data_set_bool(d, "rec_with_main", VC.rec_with_main);
 	obs_data_set_bool(d, "str_with_main", VC.str_with_main);
 	obs_data_set_string(d, "server", VC.server);
+	obs_data_set_bool(d, "win_open", VC.win_open);
+	if (VC.win_w > 0) {
+		obs_data_set_int(d, "win_x", VC.win_x);
+		obs_data_set_int(d, "win_y", VC.win_y);
+		obs_data_set_int(d, "win_w", VC.win_w);
+		obs_data_set_int(d, "win_h", VC.win_h);
+	}
 	if (backup) {
 		char *col = obs_frontend_get_current_scene_collection();
 		obs_data_t *by = obs_data_get_obj(d, "backup");
@@ -396,6 +421,180 @@ static void vc_save_now(void)
 	obs_data_release(b);
 	VC.dirty = false;
 }
+
+
+/* ------------------------------------------------------------------ ventana flotante de vista previa */
+#ifdef _WIN32
+static void vc_draw(void *param, uint32_t cx, uint32_t cy)
+{
+	(void)param;
+	obs_canvas_t *c = VC.canvas;
+	struct obs_video_info ovi;
+	if (!c || !CA.render_tex || !CA.get_vi(c, &ovi) || !ovi.base_width || !ovi.base_height)
+		return;
+	float W = (float)ovi.base_width, H = (float)ovi.base_height;
+	float k = (float)cx / W < (float)cy / H ? (float)cx / W : (float)cy / H;
+	int vw = (int)(W * k), vh = (int)(H * k);
+	gs_viewport_push();
+	gs_projection_push();
+	gs_ortho(0.0f, W, 0.0f, H, -100.0f, 100.0f);
+	gs_set_viewport(((int)cx - vw) / 2, ((int)cy - vh) / 2, vw, vh);
+	CA.render_tex(c);
+	gs_projection_pop();
+	gs_viewport_pop();
+}
+
+static void vc_display_make(HWND h)
+{
+	if (VC.disp || !VC.canvas)
+		return;
+	RECT r;
+	GetClientRect(h, &r);
+	struct gs_init_data gi = {0};
+	gi.window.hwnd = h;
+	gi.cx = (uint32_t)(r.right > 1 ? r.right : 1);
+	gi.cy = (uint32_t)(r.bottom > 1 ? r.bottom : 1);
+	gi.format = GS_BGRA;
+	gi.zsformat = GS_ZS_NONE;
+	VC.disp = obs_display_create(&gi, 0x101014);
+	if (VC.disp)
+		obs_display_add_draw_callback(VC.disp, vc_draw, NULL);
+}
+
+static void vc_display_free(void)
+{
+	if (VC.disp) {
+		obs_display_remove_draw_callback(VC.disp, vc_draw, NULL);
+		obs_display_destroy(VC.disp);
+		VC.disp = NULL;
+	}
+}
+
+static void vc_win_remember(HWND h)
+{
+	RECT r;
+	if (GetWindowRect(h, &r) && !IsIconic(h)) {
+		VC.win_x = r.left;
+		VC.win_y = r.top;
+		VC.win_w = r.right - r.left;
+		VC.win_h = r.bottom - r.top;
+	}
+}
+
+static LRESULT CALLBACK vc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+	switch (m) {
+	case WM_SIZING: { /* mantiene 9:16 en la zona de imagen */
+		RECT *r = (RECT *)lp, frame = {0, 0, 0, 0};
+		AdjustWindowRectEx(&frame, (DWORD)GetWindowLongPtrW(h, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(h, GWL_EXSTYLE));
+		int fw = frame.right - frame.left, fh = frame.bottom - frame.top;
+		float W, H;
+		vc_canvas_size(&W, &H);
+		int cw = (r->right - r->left) - fw, ch = (r->bottom - r->top) - fh;
+		if (wp == WMSZ_TOP || wp == WMSZ_BOTTOM)
+			cw = (int)(ch * W / H);
+		else
+			ch = (int)(cw * H / W);
+		if (wp == WMSZ_TOP || wp == WMSZ_TOPLEFT || wp == WMSZ_TOPRIGHT)
+			r->top = r->bottom - ch - fh;
+		else
+			r->bottom = r->top + ch + fh;
+		if (wp == WMSZ_LEFT || wp == WMSZ_TOPLEFT || wp == WMSZ_BOTTOMLEFT)
+			r->left = r->right - cw - fw;
+		else
+			r->right = r->left + cw + fw;
+		return TRUE;
+	}
+	case WM_SIZE:
+		if (VC.disp && LOWORD(lp) > 0 && HIWORD(lp) > 0)
+			obs_display_resize(VC.disp, LOWORD(lp), HIWORD(lp));
+		return 0;
+	case WM_EXITSIZEMOVE:
+		vc_win_remember(h);
+		VC.dirty = true;
+		return 0;
+	case WM_ERASEBKGND:
+		return 1;
+	case WM_CLOSE: /* cerrar = ocultar; se vuelve a abrir desde el panel */
+		vc_win_remember(h);
+		vc_display_free();
+		ShowWindow(h, SW_HIDE);
+		VC.win_open = false;
+		VC.dirty = true;
+		return 0;
+	}
+	return DefWindowProcW(h, m, wp, lp);
+}
+
+static void vc_window_show(void)
+{
+	if (!VC.canvas)
+		return;
+	HWND h = (HWND)VC.win;
+	if (!h) {
+		static bool reg = false;
+		HINSTANCE inst = GetModuleHandleW(NULL);
+		if (!reg) {
+			WNDCLASSEXW wc = {sizeof(wc)};
+			wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
+			wc.lpfnWndProc = vc_wndproc;
+			wc.hInstance = inst;
+			wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+			wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+			wc.lpszClassName = L"AIVCVerticalPreview";
+			reg = RegisterClassExW(&wc) != 0;
+		}
+		HWND owner = (HWND)obs_frontend_get_main_window_handle();
+		float W, H;
+		vc_canvas_size(&W, &H);
+		RECT r = {0, 0, 300, (LONG)(300 * H / W)};
+		DWORD st = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+		AdjustWindowRectEx(&r, st, FALSE, 0);
+		int x = CW_USEDEFAULT, y = CW_USEDEFAULT, w = r.right - r.left, hh = r.bottom - r.top;
+		if (VC.win_w > 100 && VC.win_h > 100) { /* donde lo dejó el creador, si sigue en una pantalla */
+			RECT want = {VC.win_x, VC.win_y, VC.win_x + VC.win_w, VC.win_y + VC.win_h};
+			if (MonitorFromRect(&want, MONITOR_DEFAULTTONULL)) {
+				x = VC.win_x;
+				y = VC.win_y;
+				w = VC.win_w;
+				hh = VC.win_h;
+			}
+		}
+		h = CreateWindowExW(0, L"AIVCVerticalPreview", L"AI Viral Clips · Vertical 9:16", st, x, y, w, hh, owner, NULL, inst, NULL);
+		VC.win = h;
+	}
+	if (!h)
+		return;
+	ShowWindow(h, SW_SHOWNOACTIVATE);
+	vc_display_make(h);
+	VC.win_open = true;
+}
+
+static void vc_window_hide(bool remember_closed)
+{
+	HWND h = (HWND)VC.win;
+	vc_display_free();
+	if (h) {
+		vc_win_remember(h);
+		ShowWindow(h, SW_HIDE);
+	}
+	if (remember_closed)
+		VC.win_open = false;
+}
+
+static void vc_window_destroy(void)
+{
+	vc_display_free();
+	if (VC.win) {
+		DestroyWindow((HWND)VC.win);
+		VC.win = NULL;
+	}
+}
+#else
+static void vc_window_show(void) {}
+static void vc_window_hide(bool r) { (void)r; }
+static void vc_window_destroy(void) {}
+#endif
 
 /* ------------------------------------------------------------------ activar / desactivar */
 static bool vc_set_program(const char *name, bool animate)
@@ -463,7 +662,7 @@ static bool vc_attach(void)
 	struct vc_find f = {0};
 	CA.enum_scenes(VC.canvas, vc_find_cb, &f);
 	if (!f.count) {
-		obs_data_t *d = vc_settings_load();
+		obs_data_t *d = vc_settings_file();
 		obs_data_t *by = obs_data_get_obj(d, "backup");
 		char *col = obs_frontend_get_current_scene_collection();
 		obs_data_t *b = by ? obs_data_get_obj(by, col ? col : "") : NULL;
@@ -488,6 +687,8 @@ static bool vc_attach(void)
 	if (!*VC.cur || !vc_scene_src(VC.cur))
 		snprintf(VC.cur, sizeof(VC.cur), "%s", f.first ? obs_source_get_name(f.first) : "");
 	vc_set_program(VC.cur, false);
+	if (VC.win_open)
+		vc_window_show();
 	VC.dirty = true;
 	return true;
 }
@@ -502,6 +703,7 @@ static void vc_detach(bool remove)
 		return;
 	vc_outputs_stop();
 	vc_preview_stop();
+	vc_window_hide(false);
 	if (remove)
 		vc_save_now();
 	pthread_mutex_lock(&VC.mx);
@@ -908,6 +1110,7 @@ static void vc_write_state(void)
 	obs_data_set_bool(d, "rec_with_main", VC.rec_with_main);
 	obs_data_set_bool(d, "str_with_main", VC.str_with_main);
 	obs_data_set_bool(d, "preview", VC.pv_on);
+	obs_data_set_bool(d, "window", VC.win_open && VC.disp != NULL);
 	obs_data_set_string(d, "encoder", vc_pick_encoder());
 	obs_data_set_string(d, "msg", VC.last_msg);
 	obs_data_set_bool(d, "msg_ok", VC.last_ok);
@@ -1042,6 +1245,7 @@ static void vc_command(char *text)
 		return;
 	if (strcmp(cmd, "vc_enable") == 0) {
 		VC.enabled = true;
+		VC.win_open = true; /* como Aitum: al activar aparece la vista previa flotante */
 		if (vc_attach())
 			vc_msg(true, "lienzo vertical %dx%d activo junto al horizontal", VC.w, VC.h);
 		else
@@ -1054,6 +1258,19 @@ static void vc_command(char *text)
 		vc_detach(true);
 		vc_settings_save(NULL);
 		vc_msg(true, "lienzo vertical desactivado (sus escenas quedan guardadas para la próxima vez)");
+		return;
+	}
+	if (strcmp(cmd, "vc_window") == 0) { /* ventana flotante: mostrar u ocultar */
+		char *v = vc_next(&s);
+		if (v && atoi(v)) {
+			if (VC.canvas) {
+				VC.win_open = true;
+				vc_window_show();
+			}
+		} else
+			vc_window_hide(true);
+		VC.dirty = true;
+		vc_settings_save(NULL);
 		return;
 	}
 	if (strcmp(cmd, "vc_preview") == 0) { /* el panel lo pide cada pocos segundos mientras está a la vista */
@@ -1337,6 +1554,7 @@ void aivc_vcanvas_event(enum obs_frontend_event e)
 	case OBS_FRONTEND_EVENT_EXIT:
 		if (VC.canvas)
 			vc_save_now();
+		vc_window_destroy();
 		vc_outputs_release();
 		vc_preview_stop();
 		break;
@@ -1384,6 +1602,7 @@ void aivc_vcanvas_unload(void)
 {
 	obs_frontend_remove_save_callback(vc_frontend_save, NULL);
 	vc_preview_stop();
+	vc_window_destroy();
 	vc_outputs_release();
 	if (VC.canvas) {
 		CA.release(VC.canvas);

@@ -1743,7 +1743,7 @@ const fmtT = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 function vcRender() {
   const S = VC.st || {};
-  const on = !!(S.enabled && S.attached);
+  const on = !!S.attached; // el lienzo existe en OBS
   $('#vcPill').textContent = !S.obs ? 'OBS cerrado' : !S.available ? 'Necesita OBS 31.1+' : on ? (S.rec || S.stream ? `● ${S.rec ? 'Grabando' : ''}${S.rec && S.stream ? ' + ' : ''}${S.stream ? 'En directo' : ''}` : `Activo ${S.w}×${S.h}`) : 'Desactivado';
   $('#vcPill').className = 'live ' + (on && (S.rec || S.stream) ? 'on' : 'off');
   $('#navVc').textContent = S.rec || S.stream ? '●' : '';
@@ -1790,6 +1790,7 @@ function vcRender() {
   $('#vcStream').classList.toggle('danger', !!S.stream);
   $('#vcStreamInfo').textContent = S.stream ? `En directo ${fmtT(S.stream_s)}` : (S.stream_err || '');
   $('#vcKeyInfo').textContent = S.has_key ? 'Clave guardada ✓' : 'Sin clave';
+  $('#vcWin').textContent = S.window ? 'Ocultar vista previa flotante' : 'Mostrar vista previa flotante';
   $('#vcEnc').textContent = `Codificador: ${S.encoder || '—'}. La grabación vertical se guarda en la carpeta de grabaciones de OBS, con «vertical» en el nombre.`;
   if (!VC.filled) {
     VC.filled = true;
@@ -1849,7 +1850,12 @@ function vcDragStart(e, el) {
 
 async function vcTick() {
   if (location.hash !== '#vertical') { VC.timer = null; return; }
-  try { VC.st = await api('/api/vcanvas/state'); vcRender(); } catch (e) {}
+  try {
+    const st = await api('/api/vcanvas/state');
+    VC.miss = st.obs ? 0 : (VC.miss || 0) + 1;
+    if (st.obs || VC.miss > 3 || !VC.st) VC.st = st; // un fallo suelto no cambia lo que se ve
+    vcRender();
+  } catch (e) {}
   // vista previa: el plugin solo la genera mientras se pide
   if (VC.st?.attached && Date.now() - VC.pvPing > 2500) { VC.pvPing = Date.now(); vcCmd('vc_preview'); }
   VC.timer = setTimeout(vcTick, 700);
@@ -1873,6 +1879,7 @@ $('#vcDelScene').onclick = () => { const sc = vcScene(); if (sc && confirm(`¿Bo
 $('#vcAddExisting').onclick = () => { const sc = vcScene(), n = $('#vcExisting').value; if (sc && n) vcCmd('vc_add', sc.name, n); };
 $('#vcAddNew').onclick = () => { const sc = vcScene(); if (sc) { vcCmd('vc_new', sc.name, $('#vcKind').value, $('#vcKindName').value.trim()); $('#vcKindName').value = ''; toast('Configúrala en la ventana de OBS que se abre'); } };
 $('#vcOverlay').onclick = () => vcCmd('vc_overlay');
+$('#vcWin').onclick = () => vcCmd('vc_window', VC.st?.window ? 0 : 1);
 $$('#vcSel [data-lay]').forEach((b) => (b.onclick = () => { const sc = vcScene(); if (sc && VC.sel) vcCmd('vc_item', sc.name, VC.sel, 'layout', b.dataset.lay); }));
 $$('#vcSel [data-ia]').forEach((b) => (b.onclick = () => {
   const sc = vcScene(); if (!sc || !VC.sel) return;

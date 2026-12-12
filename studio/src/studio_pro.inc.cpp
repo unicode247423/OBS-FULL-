@@ -511,13 +511,20 @@ static void pro_routes(httplib::Server &srv)
 
 	// ---- lienzo vertical (el plugin lo dibuja y escribe su estado; aquí solo se reenvían órdenes)
 	srv.Get("/api/vcanvas/state", [](const httplib::Request &, httplib::Response &res) {
-		json st;
-		try {
-			st = json::parse(read_file(g_data_dir / "vcanvas_state.json"));
-		} catch (...) {
-			st = json::object();
+		// el plugin reescribe el archivo cada segundo: si justo se está renombrando, se reintenta
+		json st = json::object();
+		for (int i = 0; i < 3; i++) {
+			try {
+				st = json::parse(read_file(g_data_dir / "vcanvas_state.json"));
+				break;
+			} catch (...) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(60));
+			}
 		}
-		st["obs"] = !st.empty() && std::time(nullptr) - st.value("time", (int64_t)0) < 5; // OBS abierto
+		std::error_code ec;
+		auto age = pro_mtime(g_data_dir / "vcanvas_state.json");
+		int64_t now = std::time(nullptr);
+		st["obs"] = !st.empty() && (now - st.value("time", (int64_t)0) < 10 || (age && now - age < 10)); // OBS abierto
 		json_reply(res, st);
 	});
 	srv.Get("/api/vcanvas/preview.jpg", [](const httplib::Request &, httplib::Response &res) {
