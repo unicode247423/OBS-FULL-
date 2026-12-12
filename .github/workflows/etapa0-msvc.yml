@@ -7,7 +7,7 @@ on:
     branches: [etapa0-msvc, pro-vertical]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write   # autorizado por el creador (2026-12-12): SOLO para publicar el resultado en la rama pro-vertical-resultados
 jobs:
   build:
     runs-on: windows-2022
@@ -94,3 +94,24 @@ jobs:
             logs/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Publicar el resultado en la rama pro-vertical-resultados
+        if: always() && github.ref_name == 'pro-vertical'
+        run: |
+          $src = "$PWD"
+          $tmp = Join-Path $env:RUNNER_TEMP 'res'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Set-Location $tmp
+          git init -q -b pro-vertical-resultados
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          New-Item -ItemType Directory -Force out, logs | Out-Null
+          if (Test-Path "$src/out") { Copy-Item "$src/out/ai-viral-clips.dll", "$src/out/ai-viral-clips.pdb" out/ -ErrorAction SilentlyContinue }
+          Copy-Item "$src/logs/*" logs/
+          $lines = @("run $env:GITHUB_RUN_ID", "commit $env:GITHUB_SHA", "fecha $(Get-Date -Format o)")
+          Get-ChildItem out -File | ForEach-Object { $lines += "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  out/$($_.Name)" }
+          $lines | Set-Content RESULTADO.txt
+          git add -A
+          git commit -qm "Resultado pro-vertical · run $env:GITHUB_RUN_ID · $env:GITHUB_SHA"
+          $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GH_TOKEN"))
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push -f "https://github.com/$env:GITHUB_REPOSITORY.git" HEAD:pro-vertical-resultados
