@@ -1073,6 +1073,310 @@ static json raw_report()
 		{"note", "Solo informa. Las grabaciones no se borran: «Mover a la papelera» las pasa a raw\\_papelera y se pueden devolver."}};
 }
 
+// ---------------- biblioteca: papelera compartida por el panel y JARVIS ----------------
+static json clip_to_trash(const fs::path &d) // mueve el proyecto (con sus vídeos exportados) a clips/_papelera
+{
+	fs::path trash = g_clips_root / "clips" / "_papelera";
+	std::error_code ec;
+	fs::create_directories(trash, ec);
+	std::lock_guard<std::mutex> lk(g_mx);
+	json m = read_meta(d);
+	fs::path dest = trash / d.filename();
+	if (m.contains("files") && m["files"].is_object())
+		for (auto &[fmt, v] : m["files"].items()) {
+			fs::path f = aivc::from_utf8(v.get<std::string>());
+			std::string err;
+			if (fs::exists(f, ec))
+				aivc::move_with_sidecars(f, d / f.filename(), err); // el vídeo viaja con su proyecto
+		}
+	for (auto &e : m.value("exports", json::array())) { // y las exportaciones con perfil
+		fs::path f = aivc::from_utf8(e.value("path", ""));
+		std::string err;
+		if (!f.empty() && fs::exists(f, ec))
+			aivc::move_with_sidecars(f, d / f.filename(), err);
+	}
+	ec.clear();
+	fs::rename(d, dest, ec);
+	logln("Clip a la papelera: " + u8(dest));
+	return {{"ok", !ec}, {"error", ec ? ec.message() : ""}, {"trash", u8(dest)}, {"id", m.value("id", "")}, {"titulo", m.value("title", "")}};
+}
+
+static json clip_restore(const std::string &folder)
+{
+	if (!safe_name(folder))
+		return {{"ok", false}, {"error", "nombre no válido"}};
+	fs::path from = g_clips_root / "clips" / "_papelera" / fs::u8path(folder), to = g_clips_root / "clips" / fs::u8path(folder);
+	std::error_code ec;
+	if (!fs::exists(from / "meta.json", ec))
+		return {{"ok", false}, {"error", "no está en la papelera"}};
+	if (fs::exists(to, ec))
+		return {{"ok", false}, {"error", "ya existe un clip con esa carpeta"}};
+	std::lock_guard<std::mutex> lk(g_mx);
+	fs::rename(from, to, ec);
+	if (ec)
+		return {{"ok", false}, {"error", ec.message()}};
+	json m = read_meta(to), errors = json::array();
+	if (m.contains("files") && m["files"].is_object()) // devolver cada vídeo a su carpeta de exportación
+		for (auto &[fmt, v] : m["files"].items()) {
+			fs::path target = aivc::from_utf8(v.get<std::string>()), inproj = to / target.filename();
+			std::string err;
+			if (fs::exists(inproj, ec) && !fs::exists(target, ec) && !aivc::move_with_sidecars(inproj, target, err))
+				errors.push_back(err);
+		}
+	for (auto &e : m.value("exports", json::array())) {
+		fs::path target = aivc::from_utf8(e.value("path", "")), inproj = to / target.filename();
+		std::string err;
+		if (!target.empty() && fs::exists(inproj, ec) && !fs::exists(target, ec) && !aivc::move_with_sidecars(inproj, target, err))
+			errors.push_back(err);
+	}
+	logln("Clip restaurado de la papelera: " + folder);
+	return {{"ok", errors.empty()}, {"errors", errors}};
+}
+
+static json raw_to_trash(const json &names)
+{
+	json moved = json::array(), errors = json::array();
+	json rep = raw_report();
+	fs::path trash = g_clips_root / "raw" / "_papelera";
+	std::error_code ec;
+	fs::create_directories(trash, ec);
+	for (auto &n : names) {
+		std::string name = n.get<std::string>();
+		if (!safe_name(name)) {
+			errors.push_back(name + ": nombre no válido");
+			continue;
+		}
+		json info;
+		for (auto &f : rep["files"])
+			if (f["name"] == name)
+				info = f;
+		if (info.is_null()) {
+			errors.push_back(name + ": no está en raw");
+			continue;
+		}
+		if (!info["clips"].empty() || info.value("in_use", false)) {
+			errors.push_back(name + ": la usa algún clip o se está grabando; no se mueve");
+			continue;
+		}
+		fs::rename(g_clips_root / "raw" / fs::u8path(name), trash / fs::u8path(name), ec);
+		if (ec)
+			errors.push_back(name + ": " + ec.message());
+		else
+			moved.push_back(name);
+		ec.clear();
+	}
+	logln("Grabaciones movidas a raw/_papelera: " + moved.dump());
+	return {{"moved", moved}, {"errors", errors}};
+}
+
+static long long dir_bytes(const fs::path &p)
+{
+	long long t = 0;
+	std::error_code ec;
+	if (fs::is_regular_file(p, ec))
+		return (long long)fs::file_size(p, ec);
+	for (auto it = fs::recursive_directory_iterator(p, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+		if (it->is_regular_file(ec))
+			t += (long long)it->file_size(ec);
+	return t;
+}
+
+// Borrado DEFINITIVO de las dos papeleras (y de los másteres de esos clips, que son el mismo vídeo enlazado).
+static json trash_empty()
+{
+	long long freed = 0;
+	int clips = 0, raws = 0;
+	json errors = json::array();
+	std::error_code ec;
+	std::lock_guard<std::mutex> lk(g_mx);
+	fs::path ct = g_clips_root / "clips" / "_papelera", rt = g_clips_root / "raw" / "_papelera";
+	if (fs::exists(ct, ec))
+		for (auto &e : fs::directory_iterator(ct, ec)) {
+			json m = read_meta(e.path());
+			std::string id = m.is_object() ? m.value("id", "") : "";
+			long long b = dir_bytes(e.path());
+			std::error_code e2;
+			fs::remove_all(e.path(), e2);
+			if (e2) {
+				errors.push_back(u8(e.path().filename()) + ": " + e2.message());
+				continue;
+			}
+			freed += b;
+			clips++;
+			if (!id.empty() && safe_name(id)) {
+				fs::path ms = g_clips_root / "clips" / "Masters" / fs::u8path(id);
+				if (fs::exists(ms, e2)) {
+					freed += dir_bytes(ms);
+					fs::remove_all(ms, e2);
+				}
+			}
+		}
+	if (fs::exists(rt, ec))
+		for (auto &e : fs::directory_iterator(rt, ec)) {
+			long long b = dir_bytes(e.path());
+			std::error_code e2;
+			fs::remove_all(e.path(), e2);
+			if (e2)
+				errors.push_back(u8(e.path().filename()) + ": " + e2.message());
+			else
+				freed += b, raws++;
+		}
+	logln("Papelera vaciada: " + std::to_string(clips) + " clips, " + std::to_string(raws) + " grabaciones, " + std::to_string(freed) + " bytes");
+	return {{"ok", errors.empty()}, {"clips", clips}, {"grabaciones", raws}, {"bytes_liberados", freed}, {"errors", errors}};
+}
+
+static json list_clips(); // definida antes; declaración para la biblioteca de JARVIS
+
+// operaciones de la biblioteca para JARVIS. Todo borrado exige "confirmado": true (JARVIS pregunta antes).
+static json library_op(const json &a)
+{
+	std::string ac = a.value("accion", "listar");
+	bool conf = a.value("confirmado", false);
+	json clips = list_clips();
+	std::sort(clips.begin(), clips.end(), [](const json &x, const json &y) { return x.value("id", "") > y.value("id", ""); });
+	auto brief = [](const json &m) {
+		return json{{"id", m.value("id", "")}, {"titulo", m.value("title", "")}, {"creado", m.value("created", "")},
+			    {"duracion_s", m.value("duration_final", m.value("duration_seconds", 0.0))}, {"puntuacion", m.value("score", 0.0)}};
+	};
+	auto trash_info = []() {
+		fs::path ct = g_clips_root / "clips" / "_papelera", rt = g_clips_root / "raw" / "_papelera";
+		std::error_code ec;
+		int n = 0, r = 0;
+		if (fs::exists(ct, ec))
+			for (auto &e : fs::directory_iterator(ct, ec))
+				n += e.is_directory() ? 1 : 0;
+		if (fs::exists(rt, ec))
+			for (auto &e : fs::directory_iterator(rt, ec))
+				r += e.is_regular_file() ? 1 : 0;
+		return json{{"clips_en_papelera", n}, {"grabaciones_en_papelera", r}, {"bytes_papelera", dir_bytes(ct) + dir_bytes(rt)}};
+	};
+	if (ac == "listar") {
+		int n = std::max(1, std::min(50, a.value("cantidad", 10)));
+		json out = json::array();
+		for (size_t i = 0; i < clips.size() && (int)i < n; i++)
+			out.push_back(brief(clips[i]));
+		json r = {{"ok", true}, {"total_clips", clips.size()}, {"clips", out}};
+		r.update(trash_info());
+		return r;
+	}
+	if (ac == "ver_papelera") {
+		json r = trash_info();
+		r["ok"] = true;
+		return r;
+	}
+	// elegir clips
+	std::vector<json> sel;
+	if (ac == "borrar") {
+		std::string ids = a.value("ids", "");
+		std::stringstream ss(ids);
+		std::string tok;
+		while (std::getline(ss, tok, ',')) {
+			while (!tok.empty() && tok.front() == ' ') tok.erase(tok.begin());
+			while (!tok.empty() && tok.back() == ' ') tok.pop_back();
+			if (tok.empty())
+				continue;
+			std::string lt = tok;
+			std::transform(lt.begin(), lt.end(), lt.begin(), ::tolower);
+			for (auto &c : clips) {
+				std::string t = c.value("title", "");
+				std::transform(t.begin(), t.end(), t.begin(), ::tolower);
+				if (c.value("id", "") == tok || (!lt.empty() && t.find(lt) != std::string::npos)) {
+					sel.push_back(c);
+					break;
+				}
+			}
+		}
+		if (sel.empty())
+			return {{"ok", false}, {"resultado", "no encuentro esos clips (usa «listar» para ver ids y títulos)"}};
+	} else if (ac == "borrar_ultimos") {
+		int n = std::max(1, std::min(500, a.value("cantidad", 1)));
+		for (size_t i = 0; i < clips.size() && (int)i < n; i++)
+			sel.push_back(clips[i]);
+	} else if (ac == "borrar_todos") {
+		for (auto &c : clips)
+			sel.push_back(c);
+	} else if (ac == "borrar_grabaciones") {
+		json rep = raw_report(), names = json::array();
+		long long b = 0;
+		for (auto &f : rep["files"])
+			if (f["clips"].empty() && !f.value("in_use", false)) {
+				names.push_back(f["name"]);
+				b += f.value("bytes", 0LL);
+			}
+		if (names.empty())
+			return {{"ok", true}, {"resultado", "no hay grabaciones sin usar que mover"}};
+		if (!conf)
+			return {{"ok", false}, {"necesita_confirmacion", true},
+				{"resultado", "pregunta al creador: mover a la papelera " + std::to_string(names.size()) + " grabaciones sin usar (" +
+						      std::to_string(b / 1048576) + " MB); repite con confirmado=true"}};
+		json r = raw_to_trash(names);
+		r["ok"] = r["errors"].empty();
+		r["resultado"] = std::to_string(r["moved"].size()) + " grabaciones movidas a la papelera (se pueden recuperar)";
+		return r;
+	} else if (ac == "vaciar_papelera") {
+		json t = trash_info();
+		if (!conf)
+			return {{"ok", false}, {"necesita_confirmacion", true},
+				{"resultado", "pregunta al creador: borrar PARA SIEMPRE " + std::to_string(t["clips_en_papelera"].get<int>()) + " clips y " +
+						      std::to_string(t["grabaciones_en_papelera"].get<int>()) + " grabaciones de la papelera (" +
+						      std::to_string(t["bytes_papelera"].get<long long>() / 1048576) +
+						      " MB). No se podrá deshacer. Repite con confirmado=true"}};
+		json r = trash_empty();
+		r["resultado"] = "papelera vaciada: " + std::to_string(r["clips"].get<int>()) + " clips y " + std::to_string(r["grabaciones"].get<int>()) +
+				 " grabaciones borrados, " + std::to_string(r["bytes_liberados"].get<long long>() / 1048576) + " MB liberados";
+		return r;
+	} else if (ac == "restaurar") {
+		std::string ids = a.value("ids", "");
+		fs::path ct = g_clips_root / "clips" / "_papelera";
+		std::error_code ec;
+		json done = json::array(), errors = json::array();
+		std::stringstream ss(ids);
+		std::string tok;
+		while (std::getline(ss, tok, ',')) {
+			while (!tok.empty() && tok.front() == ' ') tok.erase(tok.begin());
+			while (!tok.empty() && tok.back() == ' ') tok.pop_back();
+			bool found = false;
+			if (!tok.empty() && fs::exists(ct, ec))
+				for (auto &e : fs::directory_iterator(ct, ec)) {
+					std::string f = u8(e.path().filename());
+					json m = read_meta(e.path());
+					std::string t = m.is_object() ? m.value("title", "") : "";
+					if (f.rfind(tok, 0) == 0 || (m.is_object() && m.value("id", "") == tok) || t == tok) {
+						json r = clip_restore(f);
+						(r.value("ok", false) ? done : errors).push_back(t.empty() ? f : t);
+						found = true;
+						break;
+					}
+				}
+			if (!found && !tok.empty())
+				errors.push_back(tok + ": no está en la papelera");
+		}
+		return {{"ok", errors.empty()}, {"restaurados", done}, {"errores", errors}};
+	} else
+		return {{"ok", false}, {"resultado", "acción desconocida"}};
+	// borrar (a la papelera) los clips elegidos
+	if (!conf) {
+		json t = json::array();
+		for (size_t i = 0; i < sel.size() && i < 8; i++)
+			t.push_back(sel[i].value("title", sel[i].value("id", "")));
+		return {{"ok", false}, {"necesita_confirmacion", true}, {"clips", t},
+			{"resultado", "pregunta al creador: mover " + std::to_string(sel.size()) +
+					      " clip(s) a la papelera (se pueden recuperar); repite con confirmado=true"}};
+	}
+	json done = json::array(), errors = json::array();
+	for (auto &c : sel) {
+		fs::path d = clip_dir_for(c.value("id", ""));
+		if (d.empty()) {
+			errors.push_back(c.value("title", "") + ": no encontrado");
+			continue;
+		}
+		json r = clip_to_trash(d);
+		(r.value("ok", false) ? done : errors).push_back(c.value("title", c.value("id", "")));
+	}
+	return {{"ok", errors.empty()}, {"movidos_a_papelera", done.size()}, {"errores", errors},
+		{"resultado", std::to_string(done.size()) + " clip(s) movidos a la papelera; se pueden restaurar o vaciar la papelera para borrarlos del todo"}};
+}
+
 // ---------------------------------------------------------------------------
 // Perfiles de exportación
 // ---------------------------------------------------------------------------
@@ -2158,28 +2462,8 @@ int studio_main(int argc, char **argv)
 		fs::path d = clip_dir_for(req.matches[1]);
 		if (d.empty())
 			return json_reply(res, {{"error", "clip no encontrado"}}, 404);
-		fs::path trash = g_clips_root / "clips" / "_papelera";
-		fs::create_directories(trash);
-		std::lock_guard<std::mutex> lk(g_mx);
-		json m = read_meta(d);
-		std::error_code ec;
-		fs::path dest = trash / d.filename();
-		if (m.contains("files") && m["files"].is_object())
-			for (auto &[fmt, v] : m["files"].items()) {
-				fs::path f = aivc::from_utf8(v.get<std::string>());
-				std::string err;
-				if (fs::exists(f, ec))
-					aivc::move_with_sidecars(f, d / f.filename(), err); // el vídeo viaja con su proyecto
-			}
-		for (auto &e : m.value("exports", json::array())) { // y las exportaciones con perfil
-			fs::path f = aivc::from_utf8(e.value("path", ""));
-			std::string err;
-			if (!f.empty() && fs::exists(f, ec))
-				aivc::move_with_sidecars(f, d / f.filename(), err);
-		}
-		fs::rename(d, dest, ec);
-		logln("Clip a la papelera: " + u8(dest));
-		json_reply(res, {{"ok", !ec}, {"error", ec ? ec.message() : ""}, {"trash", u8(dest)}});
+		json r = clip_to_trash(d);
+		json_reply(res, {{"ok", r["ok"]}, {"error", r["error"]}, {"trash", r["trash"]}});
 	});
 
 	srv.Post(R"(/api/clips/([A-Za-z0-9\-]+)/open)", [](const httplib::Request &req, httplib::Response &res) {
@@ -2268,38 +2552,7 @@ int studio_main(int argc, char **argv)
 	srv.Get("/api/storage/usage", [](const httplib::Request &, httplib::Response &res) { json_reply(res, storage_usage()); });
 	srv.Get("/api/storage/raw", [](const httplib::Request &, httplib::Response &res) { json_reply(res, raw_report()); });
 	srv.Post("/api/storage/raw/trash", [](const httplib::Request &req, httplib::Response &res) {
-		json b = body_json(req), moved = json::array(), errors = json::array();
-		json rep = raw_report();
-		fs::path trash = g_clips_root / "raw" / "_papelera";
-		std::error_code ec;
-		fs::create_directories(trash, ec);
-		for (auto &n : b.value("names", json::array())) {
-			std::string name = n.get<std::string>();
-			if (!safe_name(name)) {
-				errors.push_back(name + ": nombre no válido");
-				continue;
-			}
-			json info;
-			for (auto &f : rep["files"])
-				if (f["name"] == name)
-					info = f;
-			if (info.is_null()) {
-				errors.push_back(name + ": no está en raw");
-				continue;
-			}
-			if (!info["clips"].empty() || info.value("in_use", false)) {
-				errors.push_back(name + ": la usa algún clip o se está grabando; no se mueve");
-				continue;
-			}
-			fs::rename(g_clips_root / "raw" / fs::u8path(name), trash / fs::u8path(name), ec);
-			if (ec)
-				errors.push_back(name + ": " + ec.message());
-			else
-				moved.push_back(name);
-			ec.clear();
-		}
-		logln("Grabaciones movidas a raw/_papelera: " + moved.dump());
-		json_reply(res, {{"moved", moved}, {"errors", errors}});
+		json_reply(res, raw_to_trash(body_json(req).value("names", json::array())));
 	});
 	srv.Post("/api/storage/raw/restore", [](const httplib::Request &req, httplib::Response &res) {
 		json moved = json::array(), errors = json::array();
@@ -2419,35 +2672,10 @@ int studio_main(int argc, char **argv)
 		json_reply(res, arr);
 	});
 	srv.Post(R"(/api/trash/([^/]+)/restore)", [](const httplib::Request &req, httplib::Response &res) {
-		std::string folder = req.matches[1];
-		if (!safe_name(folder))
-			return json_reply(res, {{"error", "nombre no válido"}}, 400);
-		fs::path from = g_clips_root / "clips" / "_papelera" / fs::u8path(folder), to = g_clips_root / "clips" / fs::u8path(folder);
-		std::error_code ec;
-		if (!fs::exists(from / "meta.json", ec))
-			return json_reply(res, {{"error", "no está en la papelera"}}, 404);
-		if (fs::exists(to, ec))
-			return json_reply(res, {{"error", "ya existe un clip con esa carpeta"}}, 409);
-		std::lock_guard<std::mutex> lk(g_mx);
-		fs::rename(from, to, ec);
-		if (ec)
-			return json_reply(res, {{"error", ec.message()}}, 500);
-		json m = read_meta(to), errors = json::array();
-		if (m.contains("files") && m["files"].is_object()) // devolver cada vídeo a su carpeta de exportación
-			for (auto &[fmt, v] : m["files"].items()) {
-				fs::path target = aivc::from_utf8(v.get<std::string>()), inproj = to / target.filename();
-				std::string err;
-				if (fs::exists(inproj, ec) && !fs::exists(target, ec) && !aivc::move_with_sidecars(inproj, target, err))
-					errors.push_back(err);
-			}
-		for (auto &e : m.value("exports", json::array())) {
-			fs::path target = aivc::from_utf8(e.value("path", "")), inproj = to / target.filename();
-			std::string err;
-			if (!target.empty() && fs::exists(inproj, ec) && !fs::exists(target, ec) && !aivc::move_with_sidecars(inproj, target, err))
-				errors.push_back(err);
-		}
-		logln("Clip restaurado de la papelera: " + folder);
-		json_reply(res, {{"ok", errors.empty()}, {"errors", errors}});
+		json r = clip_restore(req.matches[1]);
+		if (!r.value("ok", false) && r.contains("error"))
+			return json_reply(res, {{"error", r["error"]}}, r["error"] == "no está en la papelera" ? 404 : 409);
+		json_reply(res, r);
 	});
 
 	// ---------------- Etapa 6: perfiles, vista previa y exportación ----------------
@@ -3223,6 +3451,7 @@ int studio_main(int argc, char **argv)
 			studio_cmd({{"type", "reload"}, {"a", 1}}, err);
 		};
 		h.data_dir = g_data_dir;
+		h.library = [](const json &a) { return library_op(a); };
 		h.log = [](const std::string &s) { logln(s); };
 		jarvis_start(h);
 	}

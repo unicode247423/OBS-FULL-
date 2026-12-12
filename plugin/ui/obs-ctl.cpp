@@ -73,6 +73,22 @@ obs_sceneitem_t *item_in(obs_source_t *scene_src, const std::string &name) // si
 	obs_scene_t *sc = obs_scene_from_source(scene_src);
 	return sc ? obs_scene_find_source_recursive(sc, name.c_str()) : nullptr;
 }
+// escena donde está la fuente: la pedida; si no se pidió, la actual y después cualquier otra que la contenga (ref nueva)
+obs_source_t *scene_with(const std::string &scene_name, const std::string &src_name)
+{
+	obs_source_t *sc = scene_by_name(scene_name);
+	if (!scene_name.empty() || (sc && item_in(sc, src_name)))
+		return sc;
+	obs_source_release(sc);
+	struct obs_frontend_source_list scenes = {};
+	obs_frontend_get_scenes(&scenes);
+	obs_source_t *found = nullptr;
+	for (size_t i = 0; i < scenes.sources.num && !found; i++)
+		if (item_in(scenes.sources.array[i], src_name))
+			found = obs_source_get_ref(scenes.sources.array[i]);
+	obs_frontend_source_list_free(&scenes);
+	return found;
+}
 std::string match_type(const std::string &want, bool filter) // id exacto o nombre visible
 {
 	const char *id = nullptr;
@@ -403,6 +419,27 @@ void op_ajustar(obs_data_t *a, Res &r)
 		obs_data_release(want);
 		return r.fail(filt.empty() ? "no existe la fuente «" + name + "»" : "no existe el filtro «" + filt + "» en «" + name + "»");
 	}
+	{ // ajustes que son objetos (p. ej. «font»): se fusionan con el actual para no perder el resto (cara, estilo…)
+		obs_data_t *cur = obs_source_get_settings(target);
+		std::vector<std::string> objs;
+		for (obs_data_item_t *it = obs_data_first(want); it; obs_data_item_next(&it))
+			if (obs_data_item_gettype(it) == OBS_DATA_OBJECT)
+				objs.push_back(obs_data_item_get_name(it));
+		for (const std::string &key : objs) {
+			const char *k = key.c_str();
+			obs_data_t *w = obs_data_get_obj(want, k), *c = obs_data_get_obj(cur, k);
+			if (c) {
+				obs_data_t *m = obs_data_create();
+				obs_data_apply(m, c);
+				obs_data_apply(m, w);
+				obs_data_set_obj(want, k, m);
+				obs_data_release(m);
+				obs_data_release(c);
+			}
+			obs_data_release(w);
+		}
+		obs_data_release(cur);
+	}
 	obs_source_update(target, want);
 	obs_data_t *got = obs_source_get_settings(target);
 	std::string bad, okk;
@@ -474,7 +511,7 @@ void op_eliminar(obs_data_t *a, Res &r)
 	if (need_confirm(a, r, "eliminar " + clase + " «" + name + "»"))
 		return;
 	if (clase == "elemento") {
-		obs_source_t *scene = scene_by_name(S(a, "escena"));
+		obs_source_t *scene = scene_with(S(a, "escena"), name);
 		obs_sceneitem_t *it = scene ? item_in(scene, name) : nullptr;
 		if (it)
 			obs_sceneitem_remove(it);
@@ -533,7 +570,7 @@ void op_renombrar(obs_data_t *a, Res &r)
 void op_transformar(obs_data_t *a, Res &r)
 {
 	std::string name = S(a, "fuente");
-	obs_source_t *scene = scene_by_name(S(a, "escena"));
+	obs_source_t *scene = scene_with(S(a, "escena"), name);
 	obs_sceneitem_t *it = scene ? item_in(scene, name) : nullptr;
 	if (!it) {
 		obs_source_release(scene);
@@ -598,7 +635,7 @@ void op_transformar(obs_data_t *a, Res &r)
 void op_elemento(obs_data_t *a, Res &r) // visible, bloqueado, orden
 {
 	std::string name = S(a, "fuente");
-	obs_source_t *scene = scene_by_name(S(a, "escena"));
+	obs_source_t *scene = scene_with(S(a, "escena"), name);
 	obs_sceneitem_t *it = scene ? item_in(scene, name) : nullptr;
 	if (!it) {
 		obs_source_release(scene);

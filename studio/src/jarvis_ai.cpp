@@ -919,8 +919,10 @@ struct Core {
 	}
 
 	// control total de OBS: JSON de hasta 1023 bytes por la orden OBS_CTL; el plugin deja el resultado en obsctl-<n>.json
+	std::mutex obsctl_mx; // una operación de OBS a la vez y en orden (las que dependen unas de otras no se adelantan)
 	json obs_ctl(const json &params, double timeout_s = 15)
 	{
+		std::lock_guard<std::mutex> one(obsctl_mx);
 		if (!host.cmd)
 			return {{"ok", false}, {"error", "sin conexión con el plugin"}};
 		std::string text = params.dump();
@@ -1046,6 +1048,17 @@ struct Core {
 			       {{"operacion", S("una de las operaciones listadas")},
 				{"parametros_json", S("objeto JSON con los parámetros de la operación, p. ej. {\"fuente\":\"Mic/Aux\",\"volumen_db\":-3}")}},
 			       {"operacion"}));
+		t.push_back(fn("clips_biblioteca",
+			       "Biblioteca de clips y vídeos generados. listar (los más recientes con id y título); ver_papelera; borrar {ids: ids o "
+			       "títulos separados por comas}; borrar_ultimos {cantidad}; borrar_todos; borrar_grabaciones (grabaciones del búfer que no usa "
+			       "ningún clip); restaurar {ids}; vaciar_papelera (borra PARA SIEMPRE lo que está en la papelera). Borrar mueve a la papelera "
+			       "(recuperable). Todo borrado devuelve necesita_confirmacion: di al creador qué se va a borrar, espera su sí y repite con "
+			       "confirmado=true.",
+			       {{"accion", E({"listar", "ver_papelera", "borrar", "borrar_ultimos", "borrar_todos", "borrar_grabaciones", "restaurar", "vaciar_papelera"}, "")},
+				{"ids", S("ids o títulos de clips separados por comas (para borrar o restaurar)")},
+				{"cantidad", N("cuántos (listar o borrar_ultimos)")},
+				{"confirmado", B("el creador dijo que sí tras preguntarle")}},
+			       {"accion"}));
 		t.push_back(fn("volumen_aplicacion",
 			       "Volumen y silencio de cualquier aplicación de Windows que suene (Spotify, Discord, el juego, el navegador…), como el "
 			       "Mezclador de volumen de Windows. No controla la reproducción de Spotify (pausar, saltar canciones), solo su volumen.",
@@ -1348,6 +1361,17 @@ struct Core {
 			p["op"] = a.value("operacion", "");
 			return obs_ctl(p);
 		}
+		if (name == "clips_biblioteca") {
+			if (!host.library)
+				return {{"ok", false}, {"resultado", "la biblioteca no está disponible"}};
+			json q = {{"accion", a.value("accion", "listar")}, {"ids", a.value("ids", "")}, {"confirmado", a.value("confirmado", false)}};
+			if (a.contains("cantidad") && a["cantidad"].is_number())
+				q["cantidad"] = (int)a["cantidad"].get<double>();
+			json r = host.library(q);
+			if (r.value("ok", false) && q["accion"] != "listar" && q["accion"] != "ver_papelera")
+				emit("library_changed", {{"accion", q["accion"]}});
+			return r;
+		}
 		if (name == "volumen_aplicacion") {
 			std::string app = a.value("aplicacion", ""), ac = a.value("accion", "");
 			for (char &ch : app)
@@ -1567,7 +1591,9 @@ struct Core {
 		}
 		s << "\nTienes control total de OBS con obs_control (cualquier ajuste, fuente, filtro, escena, audio, vídeo o función con atajo) y "
 		     "del volumen de cada aplicación de Windows con volumen_aplicacion (también Spotify, solo su volumen). Haz lo que te pidan; "
-		     "pregunta antes de borrar algo o de cambiar vídeo, perfil, colección o carpeta de grabación, y di el resultado real que devuelve la herramienta.\n";
+		     "pregunta antes de borrar algo o de cambiar vídeo, perfil, colección o carpeta de grabación, y di el resultado real que devuelve la herramienta. "
+		     "Si una operación depende de otra (crear una escena y luego meter fuentes en ella), haz la primera, espera su resultado y después la siguiente. "
+		     "También puedes listar, borrar (a la papelera), restaurar y vaciar la papelera de clips y vídeos con clips_biblioteca, siempre confirmando antes con el creador.\n";
 		s << "\nEstado actual de OBS (puede cambiar; usa obs_estado para datos al día): " << obs_summary() << "\n";
 		return s.str();
 	}

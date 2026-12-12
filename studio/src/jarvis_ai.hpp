@@ -18,6 +18,7 @@ struct JarvisHost {
 	std::function<json(uint32_t)> live;                    // estado en vivo del plugin (studio_live)
 	std::function<void(const json &)> plugin_cfg;          // fusiona claves en la configuración del plugin y la recarga
 	std::filesystem::path data_dir;                        // %LOCALAPPDATA%\AIViralClips
+	std::function<json(const json &)> library;             // biblioteca de clips: listar, papelera, restaurar, vaciar
 	std::function<void(const std::string &)> log;
 	// puntos de prueba (si están vacíos se usa la implementación real)
 	std::function<std::unique_ptr<WsConn>(const std::string &, const std::string &,
