@@ -117,6 +117,7 @@ static struct {
 	char str_err[160];
 	/* vista previa */
 	video_t *pv_video;
+	volatile bool pv_stopping;
 	int pv_w, pv_h;
 	uint64_t pv_until, pv_last;
 	bool pv_on;
@@ -991,10 +992,20 @@ static void vc_preview_start(void)
 
 static void vc_preview_stop(void)
 {
+	VC.pv_stopping = false;
 	if (VC.pv_on && VC.pv_video)
 		video_output_disconnect(VC.pv_video, vc_preview_frame, NULL);
 	VC.pv_on = false;
 	VC.pv_video = NULL;
+}
+
+static void vc_preview_stop_task(void *p)
+{
+	(void)p;
+	if (os_gettime_ns() > VC.pv_until)
+		vc_preview_stop();
+	else
+		VC.pv_stopping = false;
 }
 
 /* ------------------------------------------------------------------ estado para el panel */
@@ -1705,8 +1716,11 @@ void aivc_vcanvas_tick(float seconds)
 {
 	VC.t_state += seconds;
 	VC.t_save += seconds;
-	if (VC.pv_on && os_gettime_ns() > VC.pv_until)
-		vc_preview_stop();
+	if (VC.pv_on && os_gettime_ns() > VC.pv_until && !VC.pv_stopping) {
+		/* nunca desconectar la vista previa desde el hilo de gráficos: se hace en el de la interfaz */
+		VC.pv_stopping = true;
+		obs_queue_task(OBS_TASK_UI, vc_preview_stop_task, NULL, false);
+	}
 	if (VC.t_state >= 1.0f) {
 		VC.t_state = 0;
 		vc_write_state();
