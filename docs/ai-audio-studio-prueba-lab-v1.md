@@ -51,3 +51,38 @@ Compilación: run 49035263348, commit 894aa93 (rama `ai-audio-studio`).
 * Plugin v1 instalado (respaldo v5 disponible).
 * Mic/Aux → «Micrófono (Maonocaster E2)».
 * Filtro «AI Audio Studio» en Mic/Aux con el preset «Voz clara».
+
+---
+
+# v2 — voz baja en los clips (2026-12-12, 19:25–19:40)
+
+**Síntoma (creador):** en los clips del motor se oye bien a los agentes, pero su voz se oye muy bajita.
+
+**Medición en un clip real** (`clips\20261212-192108-2_te-parece-bien\source.mp4`, RMS en ventanas de 0,5 s):
+agentes −15 a −20 dB; voz del creador («Ok, el poder borrar todo lo clip…», «No, no, no, está bien»,
+«Seguimos marcando») −37 a −56 dB: **unos 30 dB por debajo**.
+
+**Causas (comprobadas):**
+1. El Maonocaster E2 entrega la voz a unos −50 dBFS (volumen del micrófono en Windows: 59 %).
+2. El fader de Mic/Aux del OBS de laboratorio estaba a −10,2 dB; las voces de los agentes, a 0 dB.
+3. El motor normaliza la mezcla completa (loudnorm −14 LUFS): sube todo por igual, no corrige el equilibrio.
+
+**Corrección:**
+* DSP: «Nivelador automático de voz» (AutoLevel): objetivo −18 dB RMS, subida máx. 36 dB, 4 dB/s de subida y
+  8 dB/s de bajada; solo se adapta mientras se habla (detector rápido de 50 ms) y congela la ganancia en pausas.
+  Activado en los presets Voz clara, Micrófono, Podcast y Comunicación.
+* 5 pruebas nuevas (34 en total, todas correctas en Linux y en Windows/MSVC): voz de −50 dB → −17,0 dB; ganancia
+  congelada en silencio; tope 36 dB; un grito de +20 dB sigue destacando +17,6 dB; preset Micrófono −16,3 dB sin
+  saturar.
+* Panel: aviso automático si el fader de Mic/Aux está 6 dB o más por debajo de las voces de los agentes.
+* Primera prueba real: el test encontró y se corrigió que la ganancia subía en la cola de cada frase.
+
+**Instalado en el laboratorio:** v2 `42459fcc52c4f084489bde1507aa5cda2d92568252a395e7ff18dc8fdf7c73f4`
+(run 49040236595, commit b0e7c04). v1 y respaldo v5 conservados.
+Cambios de configuración del laboratorio: preset «Voz clara» (con nivelador) en Mic/Aux y fader de Mic/Aux a 0 dB.
+
+**Medición en vivo con la voz real:** pico de entrada −41,7 dBFS → salida −9,5 dBFS; LUFS −13,5 / −15,5 / −20,0;
+sin saturación.
+
+**Cierres de OBS:** la sesión de prueba v1 (18:42) y la sesión del creador (18:50–19:22, 32 min) cerraron sin
+archivo de fallo y con 0 fugas. Con los tres fallos anteriores, sigue sin ser evidencia suficiente para PRO Vertical.
