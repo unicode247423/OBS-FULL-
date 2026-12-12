@@ -27,6 +27,7 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <graphics/matrix4.h>
+#include <graphics/vec4.h>
 #include <media-io/video-io.h>
 #include <util/darray.h>
 #include <util/dstr.h>
@@ -118,9 +119,7 @@ static struct {
 	char server[256];
 	char str_err[160];
 	/* vista previa */
-	video_t *pv_video;
 	volatile bool pv_stopping;
-	int pv_w, pv_h;
 	uint64_t pv_until, pv_last;
 	bool pv_on;
 	/* mensajes y guardado */
@@ -942,67 +941,172 @@ static void vc_jpg_write(void *ctx, void *data, int size)
 	fwrite(data, 1, (size_t)size, (FILE *)ctx);
 }
 
-static void vc_preview_frame(void *param, struct video_data *frame)
+/* Vista previa para el panel: se DIBUJA el lienzo (obs_canvas_render) en una textura pequeña dentro del hilo de
+ * gráficos, igual que la ventana flotante. Antes se pedían fotogramas a la salida de vídeo del lienzo, pero OBS solo
+ * genera esos fotogramas mientras algo codifica el lienzo, así que el panel quedaba en negro. La compresión JPEG se
+ * hace en un hilo aparte para no frenar el render de OBS. */
+static struct {
+	gs_texrender_t *tr;
+	gs_stagesurf_t *stage;
+	bool staged;
+	int w, h;
+	uint8_t *buf; /* RGBA compacto, w*h*4 */
+	bool ready;
+	pthread_mutex_t mx;
+	os_sem_t *sem;
+	pthread_t thr;
+	bool thr_on;
+	volatile bool quit;
+	bool cb_on;
+} PV;
+
+static void *vc_pv_thread(void *p)
+{
+	(void)p;
+	os_set_thread_name("aivc-vertical-preview");
+	while (os_sem_wait(PV.sem) == 0 && !PV.quit) {
+		pthread_mutex_lock(&PV.mx);
+		if (!PV.ready || !PV.buf) {
+			pthread_mutex_unlock(&PV.mx);
+			continue;
+		}
+		int w = PV.w, h = PV.h;
+		uint8_t *copy = bmemdup(PV.buf, (size_t)w * h * 4);
+		PV.ready = false;
+		pthread_mutex_unlock(&PV.mx);
+		char *tmp = aivc_shared_path("vcanvas_preview.jpg.tmp");
+		char *dst = aivc_shared_path("vcanvas_preview.jpg");
+		FILE *f = tmp ? os_fopen(tmp, "wb") : NULL;
+		if (f) {
+			for (size_t i = 3; i < (size_t)w * h * 4; i += 4)
+				copy[i] = 255;
+			stbi_write_jpg_to_func(vc_jpg_write, f, w, h, 4, copy, 78);
+			fclose(f);
+			os_rename(tmp, dst);
+		}
+		bfree(tmp);
+		bfree(dst);
+		bfree(copy);
+	}
+	return NULL;
+}
+
+/* hilo de gráficos (callback del render principal) */
+static void vc_pv_render(void *param, uint32_t cx, uint32_t cy)
 {
 	(void)param;
+	(void)cx;
+	(void)cy;
+	if (!VC.pv_on)
+		return;
+	/* 1) el fotograma del ciclo anterior ya está en memoria de la CPU: copiarlo sin esperar a la GPU */
+	if (PV.staged && PV.stage) {
+		uint8_t *d = NULL;
+		uint32_t ls = 0;
+		if (gs_stagesurface_map(PV.stage, &d, &ls)) {
+			pthread_mutex_lock(&PV.mx);
+			size_t row = (size_t)PV.w * 4;
+			if (!PV.buf)
+				PV.buf = bmalloc(row * PV.h);
+			for (int y = 0; y < PV.h; y++)
+				memcpy(PV.buf + row * y, d + (size_t)ls * y, row);
+			PV.ready = true;
+			pthread_mutex_unlock(&PV.mx);
+			gs_stagesurface_unmap(PV.stage);
+			os_sem_post(PV.sem);
+		}
+		PV.staged = false;
+	}
 	uint64_t now = os_gettime_ns();
-	if (now - VC.pv_last < 66000000ULL) /* ~15 fotogramas por segundo: vista previa fluida en el panel */
+	if (now - VC.pv_last < 66000000ULL) /* ~15 fotogramas por segundo */
 		return;
 	VC.pv_last = now;
-	int w = VC.pv_w, h = VC.pv_h;
-	if (w <= 0 || h <= 0)
+	pthread_mutex_lock(&VC.mx);
+	obs_canvas_t *c = VC.canvas ? CA.ref(VC.canvas) : NULL;
+	pthread_mutex_unlock(&VC.mx);
+	struct obs_video_info ovi;
+	if (!c || (!CA.render && !CA.render_tex) || !CA.get_vi(c, &ovi) || !ovi.base_width || !ovi.base_height) {
+		if (c)
+			CA.release(c);
 		return;
-	char *p = aivc_shared_path("vcanvas_preview.jpg.tmp");
-	char *dst = aivc_shared_path("vcanvas_preview.jpg");
-	FILE *f = p ? os_fopen(p, "wb") : NULL;
-	if (f) {
-		/* RGBA con relleno de línea: stb acepta el paso de línea implícito, así que se compacta si hace falta */
-		uint8_t *rgba = frame->data[0];
-		int ls = (int)frame->linesize[0];
-		uint8_t *tight = NULL;
-		if (ls != w * 4) {
-			tight = bmalloc((size_t)w * h * 4);
-			for (int y = 0; y < h; y++)
-				memcpy(tight + (size_t)y * w * 4, rgba + (size_t)y * ls, (size_t)w * 4);
-			rgba = tight;
-		}
-		stbi_write_jpg_to_func(vc_jpg_write, f, w, h, 4, rgba, 78);
-		bfree(tight);
-		fclose(f);
-		os_rename(p, dst);
 	}
-	bfree(p);
-	bfree(dst);
+	int w = 360, h = (int)((double)ovi.base_height * 360.0 / (double)ovi.base_width);
+	if (h < 2)
+		h = 2;
+	if (!PV.tr)
+		PV.tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	if (!PV.stage || PV.w != w || PV.h != h) {
+		gs_stagesurface_destroy(PV.stage);
+		PV.stage = gs_stagesurface_create((uint32_t)w, (uint32_t)h, GS_RGBA);
+		pthread_mutex_lock(&PV.mx);
+		bfree(PV.buf);
+		PV.buf = NULL;
+		PV.ready = false;
+		PV.w = w;
+		PV.h = h;
+		pthread_mutex_unlock(&PV.mx);
+	}
+	gs_texrender_reset(PV.tr);
+	if (PV.stage && gs_texrender_begin(PV.tr, (uint32_t)w, (uint32_t)h)) {
+		struct vec4 clr;
+		vec4_zero(&clr);
+		gs_clear(GS_CLEAR_COLOR, &clr, 0.0f, 0);
+		gs_ortho(0.0f, (float)ovi.base_width, 0.0f, (float)ovi.base_height, -100.0f, 100.0f);
+		gs_blend_state_push();
+		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+		if (CA.render)
+			CA.render(c);
+		else
+			CA.render_tex(c);
+		gs_blend_state_pop();
+		gs_texrender_end(PV.tr);
+		gs_stage_texture(PV.stage, gs_texrender_get_texture(PV.tr));
+		PV.staged = true;
+	}
+	CA.release(c);
 }
 
 static void vc_preview_start(void)
 {
 	if (VC.pv_on || !VC.canvas)
 		return;
-	video_t *v = CA.video(VC.canvas);
-	const struct video_output_info *vi = v ? video_output_get_info(v) : NULL;
-	if (!vi)
-		return;
-	struct video_scale_info conv = {0};
-	conv.format = VIDEO_FORMAT_RGBA;
-	conv.width = 360;
-	conv.height = (uint32_t)((double)vi->height * 360.0 / (double)(vi->width ? vi->width : 1));
-	conv.range = VIDEO_RANGE_FULL;
-	conv.colorspace = VIDEO_CS_709;
-	VC.pv_video = v;
-	VC.pv_w = (int)conv.width;
-	VC.pv_h = (int)conv.height;
-	if (video_output_connect(v, &conv, vc_preview_frame, NULL))
-		VC.pv_on = true;
+	if (!PV.sem) {
+		pthread_mutex_init(&PV.mx, NULL);
+		os_sem_init(&PV.sem, 0);
+	}
+	if (!PV.thr_on) {
+		PV.quit = false;
+		PV.thr_on = pthread_create(&PV.thr, NULL, vc_pv_thread, NULL) == 0;
+	}
+	VC.pv_on = true;
+	if (!PV.cb_on) {
+		obs_add_main_render_callback(vc_pv_render, NULL);
+		PV.cb_on = true;
+	}
 }
 
+/* hilo de la interfaz */
 static void vc_preview_stop(void)
 {
 	VC.pv_stopping = false;
-	if (VC.pv_on && VC.pv_video)
-		video_output_disconnect(VC.pv_video, vc_preview_frame, NULL);
 	VC.pv_on = false;
-	VC.pv_video = NULL;
+	if (PV.cb_on) {
+		obs_remove_main_render_callback(vc_pv_render, NULL);
+		PV.cb_on = false;
+	}
+	if (PV.thr_on) {
+		PV.quit = true;
+		os_sem_post(PV.sem);
+		pthread_join(PV.thr, NULL);
+		PV.thr_on = false;
+	}
+	obs_enter_graphics();
+	gs_texrender_destroy(PV.tr);
+	gs_stagesurface_destroy(PV.stage);
+	PV.tr = NULL;
+	PV.stage = NULL;
+	PV.staged = false;
+	obs_leave_graphics();
 }
 
 static void vc_preview_stop_task(void *p)
