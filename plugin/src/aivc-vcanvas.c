@@ -65,6 +65,8 @@ static struct {
 	const char *(*name)(const obs_canvas_t *);
 	bool (*get_vi)(const obs_canvas_t *, struct obs_video_info *);
 	bool (*reset)(obs_canvas_t *, struct obs_video_info *);
+	bool (*has_video)(obs_canvas_t *);
+	bool (*removed)(obs_canvas_t *);
 	obs_canvas_t *(*ref)(obs_canvas_t *);
 	void (*release)(obs_canvas_t *);
 	void (*bounds_crop)(obs_sceneitem_t *, bool);
@@ -88,6 +90,8 @@ static void ca_resolve(void)
 	R(o, name, "obs_canvas_get_name");
 	R(o, get_vi, "obs_canvas_get_video_info");
 	R(o, reset, "obs_canvas_reset_video");
+	R(o, has_video, "obs_canvas_has_video");
+	R(o, removed, "obs_canvas_removed");
 	R(o, ref, "obs_canvas_get_ref");
 	R(o, release, "obs_canvas_release");
 	R(o, bounds_crop, "obs_sceneitem_set_bounds_crop");
@@ -443,11 +447,13 @@ static void vc_draw(void *param, uint32_t cx, uint32_t cy)
 	gs_projection_push();
 	gs_ortho(0.0f, W, 0.0f, H, -100.0f, 100.0f);
 	gs_set_viewport(((int)cx - vw) / 2, ((int)cy - vh) / 2, vw, vh);
+	const bool prev_srgb = gs_set_linear_srgb(true);
 	/* como hace Aitum: dibujar las escenas del lienzo directamente (su textura solo existe mientras algo lo codifica) */
 	if (CA.render)
 		CA.render(c);
 	else
 		CA.render_tex(c);
+	gs_set_linear_srgb(prev_srgb);
 	gs_projection_pop();
 	gs_viewport_pop();
 }
@@ -625,7 +631,7 @@ static obs_canvas_t *vc_find_existing(void)
 	obs_canvas_t *found = NULL;
 	for (size_t i = 0; i < l.canvases.num; i++) {
 		obs_canvas_t *c = l.canvases.array[i];
-		if (!found && c && strcmp(CA.name(c), VC_NAME) == 0)
+		if (!found && c && strcmp(CA.name(c), VC_NAME) == 0 && !(CA.removed && CA.removed(c)))
 			found = CA.ref(c);
 		CA.release(c);
 	}
@@ -656,6 +662,24 @@ static bool vc_attach(void)
 			vc_msg(false, "OBS no pudo crear el lienzo vertical");
 			return false;
 		}
+	}
+	/* como Aitum: el lienzo que OBS restaura desde la colección de escenas llega SIN vídeo; hay que encenderlo,
+	 * si no, no hay nada que dibujar (ventana y panel en negro) */
+	if (CA.has_video && !CA.has_video(c)) {
+		struct obs_video_info ovi;
+		if (obs_get_video_info(&ovi)) {
+			ovi.base_width = ovi.output_width = (uint32_t)VC.w;
+			ovi.base_height = ovi.output_height = (uint32_t)VC.h;
+			bool okv = CA.reset && CA.reset(c, &ovi);
+			blog(okv ? LOG_INFO : LOG_WARNING, "[ai-viral-clips] Lienzo vertical: vídeo %dx%d %s", VC.w, VC.h,
+			     okv ? "encendido" : "NO se pudo encender");
+		}
+	}
+	{
+		struct obs_video_info cv;
+		bool gv = CA.get_vi(c, &cv);
+		blog(LOG_INFO, "[ai-viral-clips] Lienzo vertical: conectado (vídeo %s %ux%u)", gv ? "sí" : "no",
+		     gv ? cv.base_width : 0, gv ? cv.base_height : 0);
 	}
 	pthread_mutex_lock(&VC.mx);
 	VC.canvas = c;
@@ -1054,10 +1078,12 @@ static void vc_pv_render(void *param, uint32_t cx, uint32_t cy)
 		gs_ortho(0.0f, (float)ovi.base_width, 0.0f, (float)ovi.base_height, -100.0f, 100.0f);
 		gs_blend_state_push();
 		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+		const bool prev_srgb = gs_set_linear_srgb(true);
 		if (CA.render)
 			CA.render(c);
 		else
 			CA.render_tex(c);
+		gs_set_linear_srgb(prev_srgb);
 		gs_blend_state_pop();
 		gs_texrender_end(PV.tr);
 		gs_stage_texture(PV.stage, gs_texrender_get_texture(PV.tr));
