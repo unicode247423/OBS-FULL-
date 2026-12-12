@@ -28,7 +28,7 @@ set_target_properties(ai-viral-clips PROPERTIES PREFIX "" C_STANDARD 11 C_STANDA
   MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")   # /MD: el mismo CRT (UCRT) que libobs
 target_include_directories(ai-viral-clips PRIVATE
   "${CMAKE_BINARY_DIR}/inc" "${OBS_SOURCE_DIR}/libobs" "${OBS_SOURCE_DIR}/frontend/api" "${OBS_SOURCE_DIR}/deps/w32-pthreads")
-target_compile_definitions(ai-viral-clips PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+target_compile_definitions(ai-viral-clips PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS NOMINMAX)
 target_compile_options(ai-viral-clips PRIVATE /utf-8 /W3 "$<$<COMPILE_LANGUAGE:C>:/FI${CMAKE_CURRENT_SOURCE_DIR}/compat/aivc-msvc-compat.h>" "$<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus;/permissive->")
 target_link_libraries(ai-viral-clips PRIVATE
   "${OBS_IMPLIB_DIR}/obs.lib" "${OBS_IMPLIB_DIR}/obs-frontend-api.lib" "${OBS_IMPLIB_DIR}/w32-pthreads.lib"
