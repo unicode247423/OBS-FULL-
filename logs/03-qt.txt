@@ -1,0 +1,24 @@
+macos-deps-2026-07-15-arm64-dSYMs.tar.xz
+macos-deps-2026-07-15-arm64.tar.xz
+macos-deps-2026-07-15-universal-dSYMs.tar.xz
+macos-deps-2026-07-15-universal.tar.xz
+macos-deps-2026-07-15-x86_64-dSYMs.tar.xz
+macos-deps-2026-07-15-x86_64.tar.xz
+macos-deps-qt6-2026-07-15-arm64-dSYMs.tar.xz
+macos-deps-qt6-2026-07-15-arm64.tar.xz
+macos-deps-qt6-2026-07-15-universal-dSYMs.tar.xz
+macos-deps-qt6-2026-07-15-universal.tar.xz
+macos-deps-qt6-2026-07-15-x86_64-dSYMs.tar.xz
+macos-deps-qt6-2026-07-15-x86_64.tar.xz
+windows-deps-2026-07-15-arm64.zip
+windows-deps-2026-07-15-x64.zip
+windows-deps-2026-07-15-x86.zip
+windows-deps-qt6-2026-07-15-arm64-Debug.zip
+windows-deps-qt6-2026-07-15-arm64-PDBs.zip
+windows-deps-qt6-2026-07-15-arm64-RelWithDebInfo.zip
+windows-deps-qt6-2026-07-15-arm64.zip
+windows-deps-qt6-2026-07-15-x64-Debug.zip
+windows-deps-qt6-2026-07-15-x64-PDBs.zip
+windows-deps-qt6-2026-07-15-x64-RelWithDebInfo.zip
+windows-deps-qt6-2026-07-15-x64.zip
+windows-deps-qt6-2026-07-15-x64.zip  SHA256 7c7f985711d80467bdc1795b6592275a27d5b0e5a2c7a61db1f2c1d08d6a5579  esperado 7c7f985711d80467bdc1795b6592275a27d5b0e5a2c7a61db1f2c1d08d6a5579

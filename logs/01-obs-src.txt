@@ -1,0 +1,35 @@
+Cloning into 'obs-src'...
+warning: refs/tags/32.2.2 fc546137470c0f4a5f1493b6e7815545ee1b170b is not a commit!
+Note: switching to 'ba2f32bdf791005443988a4955e963663e16b1ed'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+ba2f32bdf791005443988a4955e963663e16b1ed
+
+                  "version": "2026-07-15",
+                      "windows-x64": "6f90e9598fa10cff5ad23cdcfae49b87868c07bf896b02cd464582b4ce2f2ba9",
+                  "version": "2026-07-15",
+                      "windows-x64": "7c7f985711d80467bdc1795b6592275a27d5b0e5a2c7a61db1f2c1d08d6a5579",
+                      "windows-x64": "471d0b2191c424a520a51d064f3741084f117e1ff6ee5af1d16aabcdbacc6659",
+                  "version": "6533",
+                      "windows-x64": "922efbda1f2f8be9e5b2754d878a14d90afc81f04e94fc9101a7513e2b5cecc1",
+                      "windows-x64": 2
+                  "version": "2.9.2",
+      "name": "windows-x64",
+      "inherits": ["windows-x64"],
+      "name": "windows-x64",
+      "configurePreset": "windows-x64",
+
