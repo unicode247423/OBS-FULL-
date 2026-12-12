@@ -32,10 +32,12 @@ extern "C" {
 #include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWindow>
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <QSignalBlocker>
@@ -494,11 +496,10 @@ static QString fmtTime(uint64_t ns)
 				 (unsigned long long)(s % 60));
 }
 
-class PvPreviewDock : public QWidget {
+class PvPreviewPane : public QWidget {
 public:
-	PvPreviewDock()
+	PvPreviewPane()
 	{
-		setObjectName(QStringLiteral("proVerticalPreview"));
 		auto *v = new QVBoxLayout(this);
 		v->setContentsMargins(4, 4, 4, 4);
 		v->setSpacing(4);
@@ -567,11 +568,10 @@ private:
 
 // ---------------------------------------------------------------- panel «Escenas verticales»
 
-class PvScenesDock : public QWidget {
+class PvScenesPane : public QWidget {
 public:
-	PvScenesDock()
+	PvScenesPane()
 	{
-		setObjectName(QStringLiteral("proVerticalScenes"));
 		auto *v = new QVBoxLayout(this);
 		v->setContentsMargins(4, 4, 4, 4);
 		list = new QListWidget(this);
@@ -720,11 +720,10 @@ private:
 
 // ---------------------------------------------------------------- panel «Fuentes verticales»
 
-class PvSourcesDock : public QWidget {
+class PvSourcesPane : public QWidget {
 public:
-	PvSourcesDock()
+	PvSourcesPane()
 	{
-		setObjectName(QStringLiteral("proVerticalSources"));
 		auto *v = new QVBoxLayout(this);
 		v->setContentsMargins(4, 4, 4, 4);
 		list = new QListWidget(this);
@@ -738,7 +737,6 @@ public:
 			return b;
 		};
 		add = mk(QStringLiteral("+"), QStringLiteral("Añadir fuente (las existentes se comparten sin abrir otra captura)"));
-		add->setPopupMode(QToolButton::InstantPopup);
 		auto *del = mk(QStringLiteral("−"), QStringLiteral("Quitar de esta escena vertical (la fuente no se borra)"));
 		auto *props = mk(QStringLiteral("⚙"), QStringLiteral("Propiedades"));
 		auto *filt = mk(QStringLiteral("⧉"), QStringLiteral("Filtros"));
@@ -750,9 +748,7 @@ public:
 		bar->addStretch(1);
 		v->addLayout(bar);
 
-		auto *addMenu = new QMenu(add);
-		add->setMenu(addMenu);
-		connect(addMenu, &QMenu::aboutToShow, this, [this, addMenu] { fillAddMenu(addMenu); });
+		connect(add, &QToolButton::clicked, this, [this] { addDialog(); });
 		auto *layMenu = new QMenu(lay);
 		const char *ids[][2] = {{"fill", "Llenar 9:16"}, {"fit", "Ajustar"}, {"top3", "Cámara arriba (⅓)"},
 					{"bottom23", "Juego abajo (⅔)"}, {"top", "Mitad de arriba"}, {"bottom", "Mitad de abajo"},
@@ -873,66 +869,157 @@ private:
 		pv_touch();
 	}
 
-	void fillAddMenu(QMenu *m)
+	// Ventana para añadir: buscador + lista (cámaras primero). Las existentes se COMPARTEN (no se abre otra captura).
+	void addDialog()
 	{
-		m->clear();
 		if (!pv_ready())
 			return;
-		QMenu *ex = m->addMenu(QStringLiteral("Fuente existente (compartida)"));
-		struct S {
-			std::vector<std::string> names;
-		} s;
+		struct Src {
+			std::string name, id;
+			bool cam;
+		};
+		std::vector<Src> srcs;
 		obs_enum_sources(
 			[](void *p, obs_source_t *src) {
 				uint32_t f = obs_source_get_output_flags(src);
-				if (f & OBS_SOURCE_VIDEO || f & OBS_SOURCE_AUDIO)
-					static_cast<S *>(p)->names.push_back(obs_source_get_name(src));
+				if (!(f & OBS_SOURCE_VIDEO) && !(f & OBS_SOURCE_AUDIO))
+					return true;
+				const char *id = obs_source_get_unversioned_id(src);
+				bool cam = id && (strcmp(id, "dshow_input") == 0 || strcmp(id, "av_capture_input") == 0 ||
+						  strcmp(id, "v4l2_input") == 0);
+				static_cast<std::vector<Src> *>(p)->push_back({obs_source_get_name(src), id ? id : "", cam});
 				return true;
 			},
-			&s);
-		for (auto &n : s.names) {
-			std::string nm = n;
-			ex->addAction(qs(nm.c_str()), this, [nm] {
-				obs_source_t *src = obs_get_source_by_name(nm.c_str());
-				if (src) {
-					const char *id = obs_source_get_unversioned_id(src);
-					bool cam = id && strcmp(id, "dshow_input") == 0;
-					pv_add_source(pv_current_scene(), src, cam ? "top3" : "fit");
-					obs_source_release(src);
-				}
-			});
+			&srcs);
+		std::stable_sort(srcs.begin(), srcs.end(), [](const Src &a, const Src &b) {
+			if (a.cam != b.cam)
+				return a.cam;
+			return QString::localeAwareCompare(qs(a.name.c_str()), qs(b.name.c_str())) < 0;
+		});
+		QDialog d(this);
+		d.setWindowTitle(QStringLiteral("Añadir fuente al vertical"));
+		d.resize(420, 460);
+		auto *v = new QVBoxLayout(&d);
+		auto *hint = new QLabel(QStringLiteral("Las fuentes que ya tienes se comparten: la cámara o el juego no se abren dos veces."), &d);
+		hint->setWordWrap(true);
+		hint->setStyleSheet(QStringLiteral("color:#9aa0a6"));
+		v->addWidget(hint);
+		auto *search = new QLineEdit(&d);
+		search->setPlaceholderText(QStringLiteral("Buscar…"));
+		search->setClearButtonEnabled(true);
+		v->addWidget(search);
+		auto *lst = new QListWidget(&d);
+		for (auto &sr : srcs) {
+			const char *disp = obs_source_get_display_name(sr.id.c_str());
+			auto *li = new QListWidgetItem((sr.cam ? QStringLiteral("📷  ") : QStringLiteral("      ")) + qs(sr.name.c_str()) +
+							       QStringLiteral("   —   ") + qs(disp ? disp : sr.id.c_str()),
+						       lst);
+			li->setData(Qt::UserRole, qs(sr.name.c_str()));
 		}
-		QMenu *nw = m->addMenu(QStringLiteral("Nueva fuente"));
+		if (lst->count())
+			lst->setCurrentRow(0);
+		v->addWidget(lst, 1);
+		auto *where = new QComboBox(&d);
+		const char *lays[][2] = {{"auto", "Colocación automática (cámara arriba ⅓, lo demás ajustado)"}, {"fill", "Llenar 9:16"},
+					 {"fit", "Ajustar"}, {"top3", "Arriba ⅓"}, {"bottom23", "Abajo ⅔"}, {"top", "Mitad de arriba"},
+					 {"bottom", "Mitad de abajo"}, {"pip_tr", "Esquina ↗"}, {"pip_br", "Esquina ↘"}};
+		for (auto &l : lays)
+			where->addItem(qs(l[1]), qs(l[0]));
+		v->addWidget(where);
+		auto *row = new QHBoxLayout;
+		auto *nw = new QPushButton(QStringLiteral("Nueva fuente…"), &d);
+		auto *ok = new QPushButton(QStringLiteral("Añadir"), &d);
+		auto *cancel = new QPushButton(QStringLiteral("Cancelar"), &d);
+		ok->setDefault(true);
+		row->addWidget(nw);
+		row->addStretch(1);
+		row->addWidget(cancel);
+		row->addWidget(ok);
+		v->addLayout(row);
+		connect(search, &QLineEdit::textChanged, &d, [lst](const QString &t) {
+			for (int i = 0; i < lst->count(); i++)
+				lst->item(i)->setHidden(!t.isEmpty() && !lst->item(i)->text().contains(t, Qt::CaseInsensitive));
+		});
+		connect(cancel, &QPushButton::clicked, &d, &QDialog::reject);
+		connect(ok, &QPushButton::clicked, &d, &QDialog::accept);
+		connect(lst, &QListWidget::itemDoubleClicked, &d, &QDialog::accept);
+		bool wantNew = false;
+		connect(nw, &QPushButton::clicked, &d, [&] {
+			wantNew = true;
+			d.reject();
+		});
+		int r = d.exec();
+		if (wantNew) {
+			newSourceDialog();
+			return;
+		}
+		auto *li = lst->currentItem();
+		if (r != QDialog::Accepted || !li || li->isHidden())
+			return;
+		std::string name = li->data(Qt::UserRole).toString().toUtf8().constData();
+		std::string how = where->currentData().toString().toUtf8().constData();
+		obs_source_t *src = obs_get_source_by_name(name.c_str());
+		if (!src)
+			return;
+		if (how == "auto") {
+			const char *id = obs_source_get_unversioned_id(src);
+			how = id && strcmp(id, "dshow_input") == 0 ? "top3" : "fit";
+		}
+		obs_sceneitem_t *it = pv_add_source(pv_current_scene(), src, how.c_str());
+		obs_source_release(src);
+		if (it) {
+			pv_touch();
+			if (g_display)
+				g_display->select(obs_sceneitem_get_id(it));
+		}
+	}
+
+	void newSourceDialog()
+	{
+		QDialog d(this);
+		d.setWindowTitle(QStringLiteral("Nueva fuente vertical"));
+		auto *f = new QFormLayout(&d);
+		auto *type = new QComboBox(&d);
 		const char *id = nullptr;
+		std::vector<std::pair<QString, QString>> types;
 		for (size_t i = 0; obs_enum_input_types(i, &id); i++) {
 			uint32_t caps = obs_get_source_output_flags(id);
 			if (caps & OBS_SOURCE_CAP_DISABLED || caps & OBS_SOURCE_DEPRECATED)
 				continue;
-			std::string tid = id;
 			const char *disp = obs_source_get_display_name(id);
-			nw->addAction(qs(disp ? disp : id), this, [this, tid, disp] {
-				bool ok = false;
-				QString n = QInputDialog::getText(this, QStringLiteral("Nueva fuente"), QStringLiteral("Nombre"), QLineEdit::Normal,
-								  qs(disp), &ok);
-				if (!ok || n.trimmed().isEmpty())
-					return;
-				QString base = n.trimmed(), name = base;
-				for (int k = 2; true; k++) {
-					obs_source_t *ex2 = obs_get_source_by_name(name.toUtf8().constData());
-					if (!ex2)
-						break;
-					obs_source_release(ex2);
-					name = QStringLiteral("%1 %2").arg(base).arg(k);
-				}
-				obs_source_t *src = obs_source_create(tid.c_str(), name.toUtf8().constData(), nullptr, nullptr);
-				if (!src)
-					return;
-				obs_sceneitem_t *it = pv_add_source(pv_current_scene(), src, "fit");
-				obs_source_release(src);
-				if (it)
-					obs_frontend_open_source_properties(obs_sceneitem_get_source(it));
-			});
+			types.push_back({qs(disp ? disp : id), qs(id)});
 		}
+		std::sort(types.begin(), types.end(), [](auto &a, auto &b) { return QString::localeAwareCompare(a.first, b.first) < 0; });
+		for (auto &t : types)
+			type->addItem(t.first, t.second);
+		auto *name = new QLineEdit(&d);
+		auto syncName = [type, name] { name->setText(type->currentText()); };
+		connect(type, qOverload<int>(&QComboBox::currentIndexChanged), &d, syncName);
+		syncName();
+		f->addRow(QStringLiteral("Tipo"), type);
+		f->addRow(QStringLiteral("Nombre"), name);
+		auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &d);
+		connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+		connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+		f->addRow(bb);
+		if (d.exec() != QDialog::Accepted || name->text().trimmed().isEmpty())
+			return;
+		QString base = name->text().trimmed(), nm = base;
+		for (int k = 2; true; k++) {
+			obs_source_t *ex = obs_get_source_by_name(nm.toUtf8().constData());
+			if (!ex)
+				break;
+			obs_source_release(ex);
+			nm = QStringLiteral("%1 %2").arg(base).arg(k);
+		}
+		std::string tid = type->currentData().toString().toUtf8().constData();
+		obs_source_t *src = obs_source_create(tid.c_str(), nm.toUtf8().constData(), nullptr, nullptr);
+		if (!src)
+			return;
+		obs_sceneitem_t *it = pv_add_source(pv_current_scene(), src, tid == "dshow_input" ? "top3" : "fit");
+		obs_source_release(src);
+		if (it)
+			obs_frontend_open_source_properties(obs_sceneitem_get_source(it));
 	}
 
 	void refresh()
@@ -977,11 +1064,10 @@ private:
 
 // ---------------------------------------------------------------- panel «Transiciones verticales»
 
-class PvTransitionsDock : public QWidget {
+class PvTransitionsPane : public QWidget {
 public:
-	PvTransitionsDock()
+	PvTransitionsPane()
 	{
-		setObjectName(QStringLiteral("proVerticalTransitions"));
 		auto *f = new QFormLayout(this);
 		f->setContentsMargins(6, 6, 6, 6);
 		combo = new QComboBox(this);
@@ -1030,14 +1116,49 @@ private:
 
 // ---------------------------------------------------------------- registro
 
+// Un solo panel de OBS («PRO Vertical») con todo dentro: vista previa y controles arriba; escenas, fuentes y
+// transiciones verticales abajo. Se puede acoplar donde quieras o dejar flotando, como cualquier panel de OBS.
+static QWidget *column(const QString &title, QWidget *body, QWidget *parent)
+{
+	auto *w = new QWidget(parent);
+	auto *v = new QVBoxLayout(w);
+	v->setContentsMargins(0, 0, 0, 0);
+	v->setSpacing(2);
+	auto *t = new QLabel(title, w);
+	t->setStyleSheet(QStringLiteral("font-weight:600;padding:2px 4px;border-bottom:2px solid #ff7a1a"));
+	v->addWidget(t);
+	v->addWidget(body, 1);
+	return w;
+}
+
+class PvMainPanel : public QWidget {
+public:
+	PvMainPanel()
+	{
+		setObjectName(QStringLiteral("proVertical"));
+		auto *v = new QVBoxLayout(this);
+		v->setContentsMargins(0, 0, 0, 0);
+		auto *split = new QSplitter(Qt::Vertical, this);
+		split->addWidget(new PvPreviewPane());
+		auto *bottom = new QSplitter(Qt::Horizontal, split);
+		bottom->addWidget(column(QStringLiteral("Escenas verticales"), new PvScenesPane(), bottom));
+		bottom->addWidget(column(QStringLiteral("Fuentes verticales"), new PvSourcesPane(), bottom));
+		bottom->addWidget(column(QStringLiteral("Transiciones"), new PvTransitionsPane(), bottom));
+		bottom->setStretchFactor(0, 1);
+		bottom->setStretchFactor(1, 2);
+		bottom->setStretchFactor(2, 1);
+		split->addWidget(bottom);
+		split->setStretchFactor(0, 3);
+		split->setStretchFactor(1, 1);
+		v->addWidget(split);
+		setMinimumWidth(360);
+	}
+};
+
 extern "C" void pv_ui_init(void)
 {
-	// el orden importa: la vista previa primero (las fuentes conectan su selección con ella)
-	obs_frontend_add_dock_by_id("pro-vertical-preview", "PRO Vertical", new PvPreviewDock());
-	obs_frontend_add_dock_by_id("pro-vertical-scenes", "Escenas verticales", new PvScenesDock());
-	obs_frontend_add_dock_by_id("pro-vertical-sources", "Fuentes verticales", new PvSourcesDock());
-	obs_frontend_add_dock_by_id("pro-vertical-transitions", "Transiciones verticales", new PvTransitionsDock());
-	blog(LOG_INFO, "[ai-viral-clips] PRO Vertical: paneles registrados (vista previa, escenas, fuentes, transiciones)");
+	obs_frontend_add_dock_by_id("pro-vertical", "PRO Vertical", new PvMainPanel());
+	blog(LOG_INFO, "[ai-viral-clips] PRO Vertical: panel único registrado (vista previa, escenas, fuentes, transiciones)");
 }
 
 extern "C" void pv_ui_event(enum obs_frontend_event event)
