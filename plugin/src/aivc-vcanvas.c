@@ -132,6 +132,7 @@ static struct {
 	obs_display_t *disp;
 	bool win_open;
 	int win_x, win_y, win_w, win_h;
+	bool exited;
 } VC = {.w = 1080, .h = 1920, .trans_ms = 300, .rec_kbps = 12000, .str_kbps = 6000};
 
 static void vc_msg(bool ok, const char *fmt, ...)
@@ -1552,11 +1553,25 @@ void aivc_vcanvas_event(enum obs_frontend_event e)
 			vc_str_stop();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		/* OBS empieza a cerrarse: soltar TODO aquí, antes de que libere sus lienzos y fuentes
+		   (si se suelta después, OBS avisa de «Double destroy») */
 		if (VC.canvas)
 			vc_save_now();
 		vc_window_destroy();
-		vc_outputs_release();
 		vc_preview_stop();
+		vc_outputs_release();
+		if (VC.canvas) {
+			pthread_mutex_lock(&VC.mx);
+			obs_canvas_t *c = VC.canvas;
+			VC.canvas = NULL;
+			pthread_mutex_unlock(&VC.mx);
+			CA.set_channel(c, 0, NULL);
+			CA.release(c);
+		}
+		obs_source_release(VC.trans);
+		VC.trans = NULL;
+		obs_frontend_remove_save_callback(vc_frontend_save, NULL);
+		VC.exited = true;
 		break;
 	default:
 		break;
@@ -1600,15 +1615,17 @@ void aivc_vcanvas_init(void)
 
 void aivc_vcanvas_unload(void)
 {
-	obs_frontend_remove_save_callback(vc_frontend_save, NULL);
-	vc_preview_stop();
-	vc_window_destroy();
-	vc_outputs_release();
-	if (VC.canvas) {
-		CA.release(VC.canvas);
-		VC.canvas = NULL;
+	if (!VC.exited) { /* descarga sin pasar por el cierre normal de OBS */
+		obs_frontend_remove_save_callback(vc_frontend_save, NULL);
+		vc_preview_stop();
+		vc_window_destroy();
+		vc_outputs_release();
+		if (VC.canvas) {
+			CA.release(VC.canvas);
+			VC.canvas = NULL;
+		}
+		obs_source_release(VC.trans);
+		VC.trans = NULL;
 	}
-	obs_source_release(VC.trans);
-	VC.trans = NULL;
 	pthread_mutex_destroy(&VC.mx);
 }
