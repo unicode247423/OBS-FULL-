@@ -754,6 +754,12 @@ void pv_core_event(enum obs_frontend_event event)
 		if (PV.canvas && obs_canvas_removed(PV.canvas))
 			pv_detach();
 		break;
+	case OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN:
+		/* inicio del cierre de OBS: retirar y soltar el lienzo vertical mientras todas las fuentes siguen vivas,
+		 * antes de ClearSceneData (donde ocurrían los fallos de render_convert_plane) */
+		pv_detach_ex(true);
+		PV.exited = true;
+		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		pv_detach_ex(true);
 		PV.exited = true;

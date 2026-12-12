@@ -23,7 +23,11 @@ add_library(ai-viral-clips MODULE
   "${REPO}/plugin/src/aivc-reaction.c"
   "${REPO}/plugin/src/pv-core.c"         # PRO Vertical: motor del segundo lienzo
   "${REPO}/plugin/src/pv-outputs.c"      # PRO Vertical: grabación y transmisión vertical
-  "${REPO}/plugin/ui/pv-ui.cpp")         # PRO Vertical: paneles Qt nativos
+  "${REPO}/plugin/ui/pv-ui.cpp"          # PRO Vertical: paneles Qt nativos
+  "${REPO}/plugin/audio/aas-dsp.cpp"     # AI Audio Studio: motor DSP propio
+  "${REPO}/plugin/audio/aas-engine-win.cpp" # AI Audio Studio: dispositivos y sesiones por aplicación (Core Audio)
+  "${REPO}/plugin/audio/aas-filter.cpp"  # AI Audio Studio: filtro de canal de OBS
+  "${REPO}/plugin/audio/aas-ui.cpp")     # AI Audio Studio: panel nativo y acciones de JARVIS
 set_target_properties(ai-viral-clips PROPERTIES PREFIX "" C_STANDARD 11 C_STANDARD_REQUIRED ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON
   MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")   # /MD: el mismo CRT (UCRT) que libobs
 target_include_directories(ai-viral-clips PRIVATE
@@ -33,7 +37,7 @@ target_compile_options(ai-viral-clips PRIVATE /utf-8 /W3 "$<$<COMPILE_LANGUAGE:C
 target_link_libraries(ai-viral-clips PRIVATE
   "${OBS_IMPLIB_DIR}/obs.lib" "${OBS_IMPLIB_DIR}/obs-frontend-api.lib" "${OBS_IMPLIB_DIR}/w32-pthreads.lib"
   Qt6::Core Qt6::Widgets
-  shell32 winmm ole32 uuid gdi32 crypt32 user32 advapi32)
+  shell32 winmm ole32 uuid gdi32 crypt32 user32 advapi32 version)
 
 # ---- prueba de Qt6 (NO se instala): cabeceras + moc + enlace con el Qt de obs-deps de OBS 32.2.2
 set(CMAKE_AUTOMOC ON)
@@ -41,3 +45,13 @@ add_library(aivc-qt-smoke SHARED qt-smoke/qt-smoke.cpp qt-smoke/qt-smoke.hpp)
 set_target_properties(aivc-qt-smoke PROPERTIES AUTOMOC ON CXX_STANDARD 17)
 target_link_libraries(aivc-qt-smoke PRIVATE Qt6::Core Qt6::Widgets)
 message(STATUS "Qt6 encontrado: ${Qt6_VERSION} en ${Qt6_DIR}")
+
+# ---- AI Audio Studio: pruebas automáticas del DSP y sonda de solo lectura del motor (NO se instalan en OBS)
+add_executable(aas-dsp-test "${REPO}/tests/audio/aas-dsp-test.cpp" "${REPO}/plugin/audio/aas-dsp.cpp")
+set_target_properties(aas-dsp-test PROPERTIES CXX_STANDARD 17 MSVC_RUNTIME_LIBRARY "MultiThreaded")
+target_compile_options(aas-dsp-test PRIVATE /utf-8 /W3)
+add_executable(aas-probe "${REPO}/tests/audio/aas-probe.cpp" "${REPO}/plugin/audio/aas-engine-win.cpp")
+set_target_properties(aas-probe PROPERTIES CXX_STANDARD 17 MSVC_RUNTIME_LIBRARY "MultiThreaded")
+target_compile_definitions(aas-probe PRIVATE NOMINMAX)
+target_compile_options(aas-probe PRIVATE /utf-8 /W3)
+target_link_libraries(aas-probe PRIVATE ole32 uuid version)

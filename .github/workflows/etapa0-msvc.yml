@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later — PRO para OBS Studio (Nathanael Diaz)
 # Etapa 0: compilar el plugin actual (sin cambios en su código) con Visual Studio contra OBS 32.2.2 y su Qt6.
 # Solo se ejecuta en la rama etapa0-msvc. No publica nada: deja un artefacto con el .dll y los registros.
-name: MSVC + Qt6 (OBS 32.2.2) · etapa0 / pro-vertical
+name: MSVC + Qt6 (OBS 32.2.2) · etapa0 / pro-vertical / ai-audio-studio
 on:
   push:
-    branches: [etapa0-msvc, pro-vertical]
+    branches: [etapa0-msvc, pro-vertical, ai-audio-studio]
   workflow_dispatch:
 permissions:
-  contents: write   # autorizado por el creador (2026-12-12): SOLO para publicar el resultado en la rama pro-vertical-resultados
+  contents: write   # autorizado por el creador (2026-12-12): SOLO para publicar el resultado en las ramas <rama>-resultados (pro-vertical, ai-audio-studio)
 jobs:
   build:
     runs-on: windows-2022
@@ -83,6 +83,19 @@ jobs:
           Get-ChildItem build -Recurse -Filter ai-viral-clips.pdb | Copy-Item -Destination out/
           Get-ChildItem build -Recurse -Filter aivc-qt-smoke.dll | Copy-Item -Destination out/
           dumpbin /nologo /dependents out/aivc-qt-smoke.dll | Tee-Object logs/09-qt-smoke.txt
+          Get-ChildItem build -Recurse -Filter aas-probe.exe | Copy-Item -Destination out/
+
+      - name: Pruebas del DSP de AI Audio Studio
+        run: |
+          $t = Get-ChildItem build -Recurse -Filter aas-dsp-test.exe | Select-Object -First 1
+          & $t.FullName 2>&1 | Tee-Object logs/10-aas-dsp-test.txt
+          if ($LASTEXITCODE -ne 0) { throw "Pruebas DSP fallidas ($LASTEXITCODE)" }
+
+      - name: Sonda del motor de audio (solo lectura; el runner puede no tener audio)
+        continue-on-error: true
+        run: |
+          & out/aas-probe.exe 2 2>&1 | Tee-Object logs/11-aas-probe-runner.txt
+          "código de salida: $LASTEXITCODE" | Tee-Object -Append logs/11-aas-probe-runner.txt
 
       - name: Artefacto
         if: always()
@@ -95,23 +108,23 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Publicar el resultado en la rama pro-vertical-resultados
-        if: always() && github.ref_name == 'pro-vertical'
+      - name: Publicar el resultado en la rama <rama>-resultados
+        if: always() && (github.ref_name == 'pro-vertical' || github.ref_name == 'ai-audio-studio')
         run: |
           $src = "$PWD"
           $tmp = Join-Path $env:RUNNER_TEMP 'res'
           New-Item -ItemType Directory -Force $tmp | Out-Null
           Set-Location $tmp
-          git init -q -b pro-vertical-resultados
+          git init -q -b "$env:GITHUB_REF_NAME-resultados"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           New-Item -ItemType Directory -Force out, logs | Out-Null
-          if (Test-Path "$src/out") { Copy-Item "$src/out/ai-viral-clips.dll", "$src/out/ai-viral-clips.pdb" out/ -ErrorAction SilentlyContinue }
+          if (Test-Path "$src/out") { Copy-Item "$src/out/ai-viral-clips.dll", "$src/out/ai-viral-clips.pdb", "$src/out/aas-probe.exe" out/ -ErrorAction SilentlyContinue }
           Copy-Item "$src/logs/*" logs/
           $lines = @("run $env:GITHUB_RUN_ID", "commit $env:GITHUB_SHA", "fecha $(Get-Date -Format o)")
           Get-ChildItem out -File | ForEach-Object { $lines += "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  out/$($_.Name)" }
           $lines | Set-Content RESULTADO.txt
           git add -A
-          git commit -qm "Resultado pro-vertical · run $env:GITHUB_RUN_ID · $env:GITHUB_SHA"
+          git commit -qm "Resultado $env:GITHUB_REF_NAME · run $env:GITHUB_RUN_ID · $env:GITHUB_SHA"
           $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GH_TOKEN"))
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push -f "https://github.com/$env:GITHUB_REPOSITORY.git" HEAD:pro-vertical-resultados
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push -f "https://github.com/$env:GITHUB_REPOSITORY.git" "HEAD:$env:GITHUB_REF_NAME-resultados"

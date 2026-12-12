@@ -1273,7 +1273,9 @@ extern "C" void pv_ui_init(void)
 
 extern "C" void pv_ui_event(enum obs_frontend_event event)
 {
-	if (event == OBS_FRONTEND_EVENT_EXIT) {
+	/* SCRIPTING_SHUTDOWN llega al empezar el cierre, antes de que OBS borre escenas y lienzos (ClearSceneData):
+	 * la vista previa deja de dibujar ya. Los fallos al cerrar del 2026-12-12 ocurrían dentro de ClearSceneData. */
+	if (event == OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN || event == OBS_FRONTEND_EVENT_EXIT) {
 		g_exiting = true;
 		if (g_display)
 			g_display->destroyDisplay(); // antes de soltar el lienzo y de que OBS cierre los gráficos

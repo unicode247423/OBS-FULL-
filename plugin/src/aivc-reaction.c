@@ -30,6 +30,7 @@
 #include <windows.h>
 #endif
 #include "aivc-capture.h"
+#include "../audio/aas-obs.h" /* AI Audio Studio: acciones de audio de JARVIS */
 #include "../../shared/protocol/aivc_vision.h"
 
 #define blog_r(level, fmt, ...) blog(level, "[ai-viral-clips] " fmt, ##__VA_ARGS__)

@@ -843,6 +843,14 @@ static obs_sceneitem_t *jv_item(const char *name, obs_source_t **cs_out)
 static bool jv_run_extra(uint32_t id, const char *a, float lat)
 {
 	char why[128];
+	{ /* AI Audio Studio: volumen y silencio por aplicación de Windows, presets de canal, saturación */
+		bool aok = false;
+		char awhy[512];
+		if (aas_jarvis_action(a, &aok, awhy, sizeof(awhy))) {
+			jv_log(id, NULL, "audio", a, aok ? JVS_OK : JVS_FAIL, awhy, lat);
+			return true;
+		}
+	}
 	if (strncmp(a, "volume:", 7) == 0) {
 		char name[128];
 		snprintf(name, sizeof(name), "%s", a + 7);
