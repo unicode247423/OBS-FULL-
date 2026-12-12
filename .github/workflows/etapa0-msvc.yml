@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: GPL-2.0-or-later — PRO para OBS Studio (Nathanael Diaz)
+# Etapa 0: compilar el plugin actual (sin cambios en su código) con Visual Studio contra OBS 32.2.2 y su Qt6.
+# Solo se ejecuta en la rama etapa0-msvc. No publica nada: deja un artefacto con el .dll y los registros.
+name: Etapa 0 · MSVC + Qt6 (OBS 32.2.2)
+on:
+  push:
+    branches: [etapa0-msvc]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      OBS_TAG: '32.2.2'
+      DEPS_VERSION: '2026-07-15'
+      QT_SHA256: '7c7f985711d80467bdc1795b6592275a27d5b0e5a2c7a61db1f2c1d08d6a5579'   # CMakePresets.json de OBS 32.2.2, qt6 windows-x64
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Registro
+        run: New-Item -ItemType Directory -Force logs | Out-Null
+
+      - name: Código de OBS 32.2.2 (solo cabeceras; sin submódulos)
+        run: |
+          git clone --depth 1 --branch $env:OBS_TAG https://github.com/obsproject/obs-studio.git obs-src 2>&1 | Tee-Object logs/01-obs-src.txt
+          git -C obs-src rev-parse HEAD | Tee-Object -Append logs/01-obs-src.txt
+          foreach ($p in 'libobs/obs-module.h','frontend/api/obs-frontend-api.h','deps/w32-pthreads/pthread.h') { if (-not (Test-Path "obs-src/$p")) { throw "Falta obs-src/$p" } }
+          Get-Content obs-src/CMakePresets.json | Select-String -Pattern '"version": "|windows-x64' | Tee-Object -Append logs/01-obs-src.txt
+
+      - name: Binarios oficiales de OBS 32.2.2 (para las bibliotecas de importación)
+        run: |
+          gh release view $env:OBS_TAG -R obsproject/obs-studio --json assets --jq '.assets[] | .name + "  " + (.size|tostring) + "  " + (.digest // "")' | Tee-Object logs/02-obs-bin.txt
+          gh release download $env:OBS_TAG -R obsproject/obs-studio -p '*Windows-x64.zip' -D obs-bin-zip
+          Get-ChildItem obs-bin-zip | ForEach-Object { "$($_.Name)  SHA256 $((Get-FileHash $_.FullName).Hash)" } | Tee-Object -Append logs/02-obs-bin.txt
+          Expand-Archive (Get-ChildItem obs-bin-zip/*.zip | Select-Object -First 1).FullName obs-bin
+          $bin = (Get-ChildItem obs-bin -Recurse -Filter obs.dll | Where-Object { $_.DirectoryName -like '*bin*64bit*' } | Select-Object -First 1).DirectoryName
+          "OBS_BIN=$bin" | Tee-Object -Append logs/02-obs-bin.txt
+          "OBS_BIN=$bin" >> $env:GITHUB_ENV
+
+      - name: Qt6 de obs-deps (el mismo que usa OBS 32.2.2), con comprobación SHA-256
+        run: |
+          gh release view $env:DEPS_VERSION -R obsproject/obs-deps --json assets --jq '.assets[].name' | Tee-Object logs/03-qt.txt
+          gh release download $env:DEPS_VERSION -R obsproject/obs-deps -p "windows-deps-qt6-$($env:DEPS_VERSION)-x64.zip" -D qt-zip
+          $z = (Get-ChildItem qt-zip/*.zip | Select-Object -First 1).FullName
+          $h = (Get-FileHash $z -Algorithm SHA256).Hash.ToLower()
+          "$((Split-Path $z -Leaf))  SHA256 $h  esperado $env:QT_SHA256" | Tee-Object -Append logs/03-qt.txt
+          if ($h -ne $env:QT_SHA256) { throw 'El SHA-256 de Qt6 no coincide con el de OBS 32.2.2' }
+          Expand-Archive $z qt6
+
+      - name: Entorno de Visual Studio 2022
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Get-ChildItem env: | Where-Object { $_.Name -in 'PATH','INCLUDE','LIB','LIBPATH','VCToolsVersion','WindowsSDKVersion' } | ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
+          "VS: $vs  VCTools: $env:VCToolsVersion  SDK: $env:WindowsSDKVersion" | Tee-Object logs/04-vs.txt
+          cl 2>&1 | Select-Object -First 1 | Tee-Object -Append logs/04-vs.txt
+
+      - name: Bibliotecas de importación desde los .dll de OBS 32.2.2
+        run: ./msvc/scripts/make-implibs.ps1 -BinDir $env:OBS_BIN -OutDir implib 2>&1 | Tee-Object logs/05-implibs.txt
+
+      - name: Configurar (CMake)
+        run: cmake -S msvc -B build -G "Visual Studio 17 2022" -A x64 "-DOBS_SOURCE_DIR=$PWD/obs-src" "-DOBS_IMPLIB_DIR=$PWD/implib" "-DCMAKE_PREFIX_PATH=$PWD/qt6" 2>&1 | Tee-Object logs/06-configure.txt
+
+      - name: Compilar
+        run: |
+          cmake --build build --config RelWithDebInfo -- /v:normal /fl /flp:logfile=logs/07-build-msbuild.txt 2>&1 | Tee-Object logs/07-build.txt
+          if ($LASTEXITCODE -ne 0) { throw "La compilación falló ($LASTEXITCODE)" }
+
+      - name: Inspeccionar el .dll
+        run: |
+          $d = Get-ChildItem build -Recurse -Filter ai-viral-clips.dll | Select-Object -First 1
+          "$($d.FullName)  $($d.Length) bytes  SHA256 $((Get-FileHash $d.FullName).Hash)" | Tee-Object logs/08-dll.txt
+          dumpbin /nologo /dependents $d.FullName | Tee-Object -Append logs/08-dll.txt
+          dumpbin /nologo /exports $d.FullName | Tee-Object -Append logs/08-dll.txt
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item $d.FullName out/
+          Get-ChildItem build -Recurse -Filter ai-viral-clips.pdb | Copy-Item -Destination out/
+          Get-ChildItem build -Recurse -Filter aivc-qt-smoke.dll | Copy-Item -Destination out/
+          dumpbin /nologo /dependents out/aivc-qt-smoke.dll | Tee-Object logs/09-qt-smoke.txt
+
+      - name: Artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: etapa0-msvc
+          path: |
+            out/
+            logs/
+          if-no-files-found: warn
+          retention-days: 30
