@@ -30,7 +30,6 @@
 #include <windows.h>
 #endif
 #include "aivc-capture.h"
-#include "aivc-vcanvas.h"
 #include "../../shared/protocol/aivc_vision.h"
 
 #define blog_r(level, fmt, ...) blog(level, "[ai-viral-clips] " fmt, ##__VA_ARGS__)
@@ -1099,7 +1098,7 @@ static void handle_cmds(obs_sceneitem_t *cam)
 			break;
 		case AIVC_C_VCANVAS:
 			c.text[sizeof(c.text) - 1] = 0;
-			aivc_vcanvas_command(c.text);
+			/* lienzo vertical aparte: retirado en 0.12.1 */
 			break;
 		case AIVC_C_JARVIS_SIMULATE:
 			c.text[sizeof(c.text) - 1] = 0;

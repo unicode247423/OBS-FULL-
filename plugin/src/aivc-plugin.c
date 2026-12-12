@@ -24,7 +24,6 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include "aivc-capture.h"
-#include "aivc-vcanvas.h"
 #include <util/platform.h>
 #include <util/dstr.h>
 #include <util/threading.h>
@@ -41,7 +40,7 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ai-viral-clips", "en-US")
 
-#define PLUGIN_VERSION "0.12.0"
+#define PLUGIN_VERSION "0.12.1"
 #define STUDIO_URL "http://127.0.0.1:17860/"
 #define CONTROL_ID "aivc_control"
 #define T(x) obs_module_text(x)
@@ -880,7 +879,6 @@ static void tick_cb(void *param, float seconds)
 {
 	UNUSED_PARAMETER(param);
 	aivc_capture_tick(seconds);
-	aivc_vcanvas_tick(seconds);
 	if (!g)
 		return;
 	link_tick(seconds);
@@ -1301,7 +1299,6 @@ static void save_hotkey(void)
 
 static void frontend_event_cb(enum obs_frontend_event event, void *data)
 {
-	aivc_vcanvas_event(event);
 	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING || event == OBS_FRONTEND_EVENT_RECORDING_STOPPED ||
 	    event == OBS_FRONTEND_EVENT_PROFILE_CHANGED || event == OBS_FRONTEND_EVENT_RECORDING_STARTED)
 		rec_paths_update();
@@ -1369,7 +1366,6 @@ bool obs_module_load(void)
 	aivc_capture_register();
 	aivc_reaction_register(); /* AI Reaction Studio (gestos y director; la IA corre en aivc-vision) */
 	aivc_keep_awake();
-	aivc_vcanvas_init();
 	hotkey_save = obs_hotkey_register_frontend("aivc.save_clip", T("Hotkey.SaveClip"), hotkey_save_cb, NULL);
 	obs_frontend_add_tools_menu_item("PRO para OBS Studio", tools_menu_cb, NULL);
 	obs_frontend_add_tools_menu_item(T("Menu.Studio"), studio_menu_cb, NULL);
@@ -1385,7 +1381,6 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
-	aivc_vcanvas_unload();
 	aivc_reaction_unload();
 	if (!g)
 		return;

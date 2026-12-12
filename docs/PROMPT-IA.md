@@ -18,8 +18,8 @@ Qué hace:
   cara, gestos), transcripción con whisper.cpp y edición automática a 9:16 con subtítulos, cortes, zooms y efectos.
 - **Producción en vivo** (Director en Vivo): cambia de escena según la voz, el audio del juego y la cara; intro,
   transiciones propias, memes, sonidos y cierre dentro de la grabación o el directo.
-- **Lienzo vertical 9:16** a la vez que el horizontal (API de lienzos de OBS 31.1+), con escenas propias, vista previa
-  flotante, grabación y directo verticales.
+- **Marco vertical 9:16** opcional: una colección de escenas vertical aparte («AIVC Vertical») en Producción en vivo.
+  (El lienzo vertical simultáneo de 0.12.0 se retiró en 0.12.1; ver `docs/changelog.md` para lo aprendido.)
 - **Render PRO**: mejora una grabación o un clip bajo demanda (voz, volumen −14 LUFS, luz, color, ruido, nitidez,
   reescalado, NVENC/AMF/QSV/x264).
 - **Espacio**: uso de disco por tipo de vídeo, borrado a la Papelera o definitivo, limpieza automática opcional.
@@ -57,7 +57,7 @@ Cuatro programas que se comunican **sin enlazarse entre sí**:
 
 ```
 OBS Studio ──carga──► ai-viral-clips.dll (plugin, C11, GPL-2.0)
-                         │  búfer, detección, Director en Vivo, lienzo vertical, JARVIS (acciones en OBS)
+                         │  búfer, detección, Director en Vivo, JARVIS (acciones en OBS)
                          │
         memoria compartida (órdenes)  +  archivos JSON de estado (%LOCALAPPDATA%\AIViralClips)
                          │
@@ -72,7 +72,7 @@ aivc-studio.exe ◄────────┘  Panel del Creador: servidor HTTP
   El plugin las procesa en `plugin/src/aivc-reaction.c` y ejecuta lo que toca la interfaz de OBS en el hilo de la
   interfaz (`obs_queue_task(OBS_TASK_UI, …)`).
 - **Estado plugin → panel**: JSON en la carpeta de datos (`obs_status.json`, `live_state.json`, `live_events.json`,
-  `vcanvas_state.json`, `vcanvas_preview.jpg`…), escritos de forma atómica (`*_safe`) cada segundo.
+  …), escritos de forma atómica (`*_safe`) cada segundo.
 - **Configuración del Director**: `reaction_studio.json` (el panel la escribe y envía `reload`).
 - **Capa en vivo**: una fuente de navegador transparente (`studio/web/live-overlay.html`) que muestra intro,
   transiciones, memes y reproduce sonidos; su audio va a OBS, así que entra en la grabación.
@@ -84,11 +84,10 @@ aivc-studio.exe ◄────────┘  Panel del Creador: servidor HTTP
 | `plugin/src/aivc-plugin.c` | Entrada del plugin: búfer (`aivc_ring`), detectores de audio, captura continua, menú, eventos de OBS, `obs_status.json`. |
 | `plugin/src/aivc-reaction.c` | Reaction Studio, visión por cámara, cola de órdenes del panel; incluye `aivc-moments`, `aivc-jarvis`, `aivc-voice`, `aivc-live` (`*.inc.c`). |
 | `plugin/src/aivc-live.inc.c` | Director en Vivo (usa la lógica pura de `shared/live/aivc_live_logic.h`), efectos de producción. |
-| `plugin/src/aivc-vcanvas.c` | Lienzo vertical: lienzo de OBS, escenas, transición, ventana flotante (`obs_display`), grabación/directo vertical, vista previa JPEG. |
 | `plugin/src/aivc-capture.c` | Ocultar OBS de la captura (solo la ventana principal), encuadre automático, YouTube por enlace. |
 | `plugin/src/aivc-dock.c` | Registra el panel acoplable (panel de navegador de OBS) que abre el Panel del Creador. |
 | `studio/src/studio.cpp` | Servidor del panel: clips, biblioteca, publicación, JARVIS, Director, rutas `/api/*`. |
-| `studio/src/studio_pro.inc.cpp` | Render PRO, Espacio, aviso al terminar de grabar, lienzo vertical (rutas), Soporte y versión. |
+| `studio/src/studio_pro.inc.cpp` | Render PRO, Espacio, aviso al terminar de grabar, Soporte y versión. |
 | `studio/web/` | Interfaz (HTML/CSS/JS sin dependencias, salvo three.js para el estudio 3D). |
 | `engine/src/main.cpp` | Motor: análisis, detección de momentos, cortes, subtítulos, exportación. |
 | `engine/src/master.hpp` | Render PRO adaptativo (analiza 8 fotogramas y corrige solo lo necesario). |
@@ -137,12 +136,10 @@ TOOLS=… MODELS=… ORT=… LICENSES=… bash packaging/windows/build-installer
 
 ## 8. Ideas para el futuro (por orden de valor para los creadores)
 
-1. Director en Vivo también en el lienzo vertical (cambiar escenas verticales según la voz y el juego).
-2. Editar fuentes arrastrando directamente en la ventana flotante vertical, no solo en el panel.
-3. Clips verticales que reutilicen la composición del lienzo vertical en lugar de recortar el horizontal.
-4. Subtítulos en directo en la capa en vivo (whisper en streaming).
-5. Traducción de la interfaz a inglés y portugués.
-6. Medición continua de rendimiento (CPU/GPU/latencia) visible en el panel.
+1. Un lienzo vertical simultáneo que funcione de verdad (ver lo aprendido en 0.12.1 del changelog).
+2. Subtítulos en directo en la capa en vivo (whisper en streaming).
+3. Traducción de la interfaz a inglés y portugués.
+4. Medición continua de rendimiento (CPU/GPU/latencia) visible en el panel.
 7. Pruebas automáticas del plugin con un OBS sin interfaz en CI.
 
 ## 9. Cómo trabajar en una tarea

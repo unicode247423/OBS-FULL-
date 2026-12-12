@@ -46,7 +46,7 @@
 
 namespace fs = std::filesystem;
 
-static const char *STUDIO_VERSION = "0.12.0";
+static const char *STUDIO_VERSION = "0.12.1";
 static int g_port = 17860;
 static fs::path g_clips_root; // carpeta de clips (contiene clips/, raw/)
 static fs::path g_engine;

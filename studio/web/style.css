@@ -486,10 +486,3 @@ body.dock .ia-grid{grid-template-columns:1fr}
 .ab-pay { border: 1px solid rgba(124,92,255,.35); }
 
 /* Panel acoplado «Vertical 9:16» dentro de OBS */
-body.dockv .rail { display: none !important; }
-body.dockv { display: block !important; }
-body.dockv main { padding: 10px; margin: 0; height: 100vh; box-sizing: border-box; }
-body.dockv #v-vertical header.top { display: none; }
-body.dockv .vc-grid { grid-template-columns: 1fr; gap: 12px; }
-body.dockv .vc-stage { max-width: 420px; margin: 0 auto; }
-body.dockv .card { padding: 12px; }

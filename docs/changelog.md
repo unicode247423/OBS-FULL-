@@ -1,4 +1,11 @@
 # Registro de cambios
+## 0.12.1 · Se retira el lienzo vertical aparte; vuelve el marco vertical 9:16 — 2026-12-12
+- **Retirado el lienzo vertical simultáneo** de 0.12.0 (`aivc-vcanvas.c`, sección y panel acoplable «Vertical 9:16», ventana flotante, rutas `/api/vcanvas/*`). En pruebas reales seguía dando imagen en negro con varias fuentes y no compensaba el tiempo; decisión del creador.
+- **Vuelve el «Marco vertical 9:16»** de 0.11 en Producción en vivo: una colección de escenas vertical aparte («AIVC Vertical») que se usa solo si se quiere.
+- El plugin quita solo el panel «Vertical 9:16» de OBS si quedó registrado. Las escenas verticales que se hubieran creado quedan guardadas en la colección de OBS sin usarse; no se borra nada.
+- Se conservan de 0.12.0: el nombre «PRO para OBS Studio», Soporte y versión, y la corrección de «Ocultar OBS de la captura».
+- Aprendido (para quien lo retome): un lienzo de OBS restaurado desde la colección llega sin vídeo (`obs_canvas_has_video`), su transición necesita `obs_source_inc_showing/inc_active`, y las fuentes colocadas mientras el lienzo no tenía vídeo se guardan con tamaño 0 porque OBS 31+ guarda posiciones relativas al lienzo. Nunca mezclar `os_fopen` (CRT de libobs) con `fwrite/fclose` del CRT del plugin.
+
 ## 0.12.0 · PRO para OBS Studio: nuevo nombre, lienzo vertical 9:16 a la vez que el horizontal — 2026-12-12 (en laboratorio)
 - **Nuevo nombre visible: «PRO para OBS Studio»** (antes «AI Viral Clips»). Los nombres internos (`ai-viral-clips.dll`, carpeta `AIViralClips`, fuentes «AIVC…») no cambian para no romper instalaciones ni escenas. El instalador quita los accesos con el nombre antiguo.
 - **Soporte y versión** en el panel: versión del panel, del plugin y de OBS; mensaje del creador (Nathanael Diaz, República Dominicana); donaciones por PayPal a numero2474@gmail.com con botón para copiar; informe de soporte para copiar; enlaces a GitHub, problemas, licencia y carpeta de registros (solo direcciones fijas).
