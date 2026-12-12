@@ -220,7 +220,7 @@ protected:
 		float dx = cx - startX, dy = cy - startY;
 		uint32_t W, H;
 		pv_canvas_size(&W, &H);
-		const float snap = 14.0f / std::max(scaleK, 0.01f) * 0.5f;
+		const float snap = 7.0f / std::max(scaleK.load(), 0.01f);
 		if (mode == Move) {
 			// ajuste: bordes del elemento a bordes y centro del lienzo
 			float nx0 = bx0 + dx, nx1 = bx1 + dx, ny0 = by0 + dy, ny1 = by1 + dy;
