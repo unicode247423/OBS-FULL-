@@ -4,7 +4,7 @@
 name: MSVC + Qt6 (OBS 32.2.2) · etapa0 / pro-vertical / ai-audio-studio
 on:
   push:
-    branches: [etapa0-msvc, pro-vertical, ai-audio-studio]
+    branches: [etapa0-msvc, pro-vertical, ai-audio-studio, pro-monitor]
   workflow_dispatch:
 permissions:
   contents: write   # autorizado por el creador (2026-12-12): SOLO para publicar el resultado en las ramas <rama>-resultados (pro-vertical, ai-audio-studio)
@@ -109,7 +109,7 @@ jobs:
           retention-days: 30
 
       - name: Publicar el resultado en la rama <rama>-resultados
-        if: always() && (github.ref_name == 'pro-vertical' || github.ref_name == 'ai-audio-studio')
+        if: always() && (github.ref_name == 'pro-vertical' || github.ref_name == 'ai-audio-studio' || github.ref_name == 'pro-monitor')
         run: |
           $src = "$PWD"
           $tmp = Join-Path $env:RUNNER_TEMP 'res'

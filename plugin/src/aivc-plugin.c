@@ -27,6 +27,7 @@
 #include "pv-core.h"
 #include "../ui/pv-ui.h"
 #include "../audio/aas-obs.h"
+#include "../monitor/pm-obs.h"
 #include <util/platform.h>
 #include <util/dstr.h>
 #include <util/threading.h>
@@ -1307,6 +1308,7 @@ static void frontend_event_cb(enum obs_frontend_event event, void *data)
 	pv_ui_event(event);
 	pv_core_event(event);
 	aas_event(event);
+	pm_event(event);
 	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING || event == OBS_FRONTEND_EVENT_RECORDING_STOPPED ||
 	    event == OBS_FRONTEND_EVENT_PROFILE_CHANGED || event == OBS_FRONTEND_EVENT_RECORDING_STARTED)
 		rec_paths_update();
@@ -1382,6 +1384,7 @@ bool obs_module_load(void)
 	pv_core_init();       /* PRO Vertical: segundo lienzo 1080x1920 (apagado hasta que el creador lo active) */
 	pv_ui_init();         /* sus paneles nativos: vista previa, escenas, fuentes y transiciones verticales */
 	aas_init();           /* AI Audio Studio: mezclador por aplicación, DSP de canal y su panel */
+	pm_init();            /* Monitor PRO: telemetría de AI Game Booster junto a la vista previa y en su panel */
 	obs_frontend_add_event_callback(frontend_event_cb, NULL);
 	obs_add_tick_callback(tick_cb, NULL);
 
@@ -1392,6 +1395,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	pm_unload();
 	aas_unload();
 	pv_core_unload();
 	aivc_reaction_unload();
