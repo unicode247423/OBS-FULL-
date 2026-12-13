@@ -70,7 +70,7 @@ jobs:
           # Debe ser la versión MÁS NUEVA del runtime (>= 14.40, la del compilador): con un msvcp140 de VS2019 (14.29)
           # los std::mutex compilados con VS2022 fallan con 0xC0000005 dentro de MSVCP140.dll.
           $cands = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter msvcp140.dll -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC14\d\.CRT\\' -and $_.FullName -notmatch 'onecore|debug' }
+            Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC14\d\.CRT\\' -and $_.FullName -notmatch 'onecore|debug|spectre' }
           $crt = $cands | Sort-Object { [version]$_.VersionInfo.ProductVersion } -Descending | Select-Object -First 1
           if (-not $crt) { throw "no encontré el runtime de Visual C++ x64" }
           $v = [version]$crt.VersionInfo.ProductVersion

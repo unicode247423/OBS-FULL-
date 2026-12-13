@@ -39,6 +39,8 @@ static QString val(const Reading &r, int dec = 0)
 {
 	if (!r.ok())
 		return "—";
+	if (r.unit == "P") // estado de rendimiento: P0, P2, P8…
+		return "P" + QString::number((int)r.value);
 	return QString::number(r.value, 'f', dec) + " " + qs(r.unit);
 }
 static QString tip(const Reading &r)

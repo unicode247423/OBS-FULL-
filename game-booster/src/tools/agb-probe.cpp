@@ -32,7 +32,10 @@ static std::string show(const Reading &r)
 	if (!r.ok())
 		return "no disponible (" + r.note + ")";
 	char b[64];
-	snprintf(b, sizeof b, "%.1f %s", r.value, r.unit.c_str());
+	if (r.unit == "P")
+		snprintf(b, sizeof b, "P%d", (int)r.value);
+	else
+		snprintf(b, sizeof b, "%.1f %s", r.value, r.unit.c_str());
 	return std::string(b) + " [" + r.source + "]";
 }
 
