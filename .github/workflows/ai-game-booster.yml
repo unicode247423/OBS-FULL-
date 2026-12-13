@@ -1,0 +1,94 @@
+# AI Game Booster — compilación MSVC + Qt6, pruebas y paquete portátil. Copyright (C) 2026 Nathanael Diaz.
+# Solo se ejecuta en la rama ai-game-booster. Publica el resultado en la rama ai-game-booster-resultados
+# (mismo mecanismo autorizado por el creador para pro-vertical y ai-audio-studio). No publica versiones.
+name: AI Game Booster · MSVC + Qt6
+on:
+  push:
+    branches: [ai-game-booster]
+    paths: ['game-booster/**', '.github/workflows/ai-game-booster.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      DEPS_VERSION: '2026-07-15'
+      QT_SHA256: '7c7f985711d80467bdc1795b6592275a27d5b0e5a2c7a61db1f2c1d08d6a5579'
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Registro
+        run: New-Item -ItemType Directory -Force logs | Out-Null
+      - name: Qt6 (obs-deps, comprobación SHA-256)
+        run: |
+          gh release download $env:DEPS_VERSION -R obsproject/obs-deps -p "windows-deps-qt6-$($env:DEPS_VERSION)-x64.zip" -D qt-zip
+          $z = (Get-ChildItem qt-zip/*.zip | Select-Object -First 1).FullName
+          $h = (Get-FileHash $z -Algorithm SHA256).Hash.ToLower()
+          "$((Split-Path $z -Leaf))  SHA256 $h" | Tee-Object logs/01-qt.txt
+          if ($h -ne $env:QT_SHA256) { throw 'El SHA-256 de Qt6 no coincide' }
+          Expand-Archive $z qt6
+      - name: Entorno de Visual Studio 2022
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Get-ChildItem env: | Where-Object { $_.Name -in 'PATH','INCLUDE','LIB','LIBPATH','VCToolsVersion','WindowsSDKVersion' } | ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
+          "VCTools $env:VCToolsVersion · SDK $env:WindowsSDKVersion" | Tee-Object logs/02-vs.txt
+      - name: Configurar y compilar
+        run: |
+          cmake -S game-booster -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$PWD/qt6" 2>&1 | Tee-Object logs/03-configure.txt
+          cmake --build build --config Release 2>&1 | Tee-Object logs/04-build.txt
+          if ($LASTEXITCODE -ne 0) { throw "La compilación falló" }
+      - name: Pruebas automáticas
+        run: |
+          & build/Release/agb-tests.exe 2>&1 | Tee-Object logs/05-tests.txt
+          if ($LASTEXITCODE -ne 0) { throw "Pruebas fallidas" }
+      - name: Sonda de solo lectura en el servidor (sin GPU real)
+        continue-on-error: true
+        run: |
+          & build/Release/agb-probe.exe 3 logs/06-probe-runner.json 2>&1 | Tee-Object logs/06-probe-runner.txt
+      - name: Paquete portátil (app + Qt + sonda)
+        run: |
+          New-Item -ItemType Directory -Force pkg/AIGameBooster | Out-Null
+          Copy-Item build/Release/AIGameBooster.exe, build/Release/agb-probe.exe pkg/AIGameBooster/
+          $wdq = Get-ChildItem qt6 -Recurse -Filter windeployqt*.exe | Select-Object -First 1
+          if ($wdq) {
+            & $wdq.FullName --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-compiler-runtime pkg/AIGameBooster/AIGameBooster.exe 2>&1 | Tee-Object logs/07-deploy.txt
+          } else {
+            "windeployqt no está en obs-deps: copia manual" | Tee-Object logs/07-deploy.txt
+            foreach ($d in 'Qt6Core','Qt6Gui','Qt6Widgets') { Copy-Item (Get-ChildItem qt6 -Recurse -Filter "$d.dll" | Select-Object -First 1).FullName pkg/AIGameBooster/ }
+            New-Item -ItemType Directory -Force pkg/AIGameBooster/platforms, pkg/AIGameBooster/styles | Out-Null
+            Copy-Item (Get-ChildItem qt6 -Recurse -Filter qwindows.dll | Select-Object -First 1).FullName pkg/AIGameBooster/platforms/
+            $st = Get-ChildItem qt6 -Recurse -Filter qmodernwindowsstyle.dll | Select-Object -First 1
+            if ($st) { Copy-Item $st.FullName pkg/AIGameBooster/styles/ }
+          }
+          # el runtime de Visual C++ va junto al exe (la app no instala nada en el sistema)
+          $crt = Get-ChildItem "$env:VCToolsRedistDir" -Recurse -Filter msvcp140.dll -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'x64' -and $_.FullName -notmatch 'onecore|debug' } | Select-Object -First 1
+          if (-not $crt) { $crt = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter msvcp140.dll -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\Microsoft.VC14' -and $_.FullName -notmatch 'onecore|debug' } | Select-Object -First 1 }
+          if ($crt) { Get-ChildItem $crt.DirectoryName -Filter *.dll | Copy-Item -Destination pkg/AIGameBooster/ }
+          Get-ChildItem pkg/AIGameBooster -Recurse -File | ForEach-Object { "$($_.Length)  $($_.FullName.Substring((Resolve-Path pkg).Path.Length))" } | Tee-Object logs/08-pkg.txt
+          Compress-Archive -Path pkg/AIGameBooster -DestinationPath AIGameBooster-portable.zip
+      - name: Publicar el resultado en ai-game-booster-resultados
+        if: always()
+        run: |
+          $src = "$PWD"
+          $tmp = Join-Path $env:RUNNER_TEMP 'res'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Set-Location $tmp
+          git init -q -b ai-game-booster-resultados
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          New-Item -ItemType Directory -Force out, logs | Out-Null
+          if (Test-Path "$src/AIGameBooster-portable.zip") { Copy-Item "$src/AIGameBooster-portable.zip" out/ }
+          Copy-Item "$src/logs/*" logs/
+          $lines = @("run $env:GITHUB_RUN_ID", "commit $env:GITHUB_SHA", "fecha $(Get-Date -Format o)")
+          Get-ChildItem out -File | ForEach-Object { $lines += "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  out/$($_.Name)" }
+          $lines | Set-Content RESULTADO.txt
+          git add -A
+          git commit -qm "Resultado ai-game-booster · run $env:GITHUB_RUN_ID · $env:GITHUB_SHA"
+          $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GH_TOKEN"))
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push -f "https://github.com/$env:GITHUB_REPOSITORY.git" "HEAD:ai-game-booster-resultados"
