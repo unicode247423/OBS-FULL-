@@ -36,6 +36,8 @@ std::string to_json(const Snapshot &s, const std::vector<AdapterStatus> &adapter
 
 // registro en %LOCALAPPDATA%\AIGameBooster\logs\agb-AAAAMMDD.log
 void log_line(const std::string &level, const std::string &msg);
+void set_trace(bool on);           // imprime en la consola cada paso de los motores (diagnóstico)
+void trace(const char *step);
 std::string log_dir();
 
 } // namespace agb

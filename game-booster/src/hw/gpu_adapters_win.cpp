@@ -6,6 +6,7 @@
 // NVIDIAAdapter:     NVML (nvml.dll, incluida con el controlador de NVIDIA). Solo lectura en esta fase.
 // AMDAdapter/IntelAdapter: ADLX e IGCL todavía no integrados; lo dicen así y la GPU queda con la telemetría genérica.
 #include "adapters.h"
+#include "../core/telemetry.h"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -224,6 +225,7 @@ public:
 			status_ = "nvml.dll incompleta";
 			return;
 		}
+		trace("NVML: init");
 		int r = nvmlInit_v2();
 		if (r != 0) {
 			status_ = "nvmlInit falló (código " + std::to_string(r) + ")";
@@ -258,6 +260,7 @@ public:
 			if (nvmlDeviceGetHandleByIndex_v2(i, &d) != 0)
 				continue;
 			// localizar la GPU que ya enumeró DXGI (mismo fabricante e id de dispositivo); si no, añadirla
+			trace("NVML: PCI");
 			unsigned devid = 0;
 			nvmlPciInfo_t pci = {};
 			if (nvmlDeviceGetPciInfo_v3 && nvmlDeviceGetPciInfo_v3(d, &pci) == 0)
@@ -324,6 +327,7 @@ private:
 
 	void fill(nvmlDevice_t d, GpuInfo &g, const nvmlPciInfo_t &pci)
 	{
+		trace("NVML: nombre/uuid");
 		char buf[128] = {};
 		g.adapter = name();
 		g.driver = driver_;
@@ -338,6 +342,7 @@ private:
 			g.architecture = arch_name(u);
 		auto mark = [&](Cap c, bool ok) { g.caps[c] = ok ? Support::Supported : Support::Unsupported; };
 
+		trace("NVML: temperatura");
 		mark(Cap::Temperature, nvmlDeviceGetTemperature && nvmlDeviceGetTemperature(d, 0, &u) == 0);
 		g.temp = g.caps[Cap::Temperature] == Support::Supported ? Reading::real(u, "°C", "NVML", "sensor del núcleo de la GPU")
 									: Reading::none("NVML", "sin sensor");
@@ -351,22 +356,26 @@ private:
 		g.temp_mem = Reading::none("NVML", "NVML no expone la temperatura de la memoria GDDR en esta GPU");
 		g.temp_hotspot = Reading::none("NVML", "NVML no expone el hotspot");
 
+		trace("NVML: uso");
 		nvmlUtilization_t ut = {};
 		mark(Cap::Utilization, nvmlDeviceGetUtilizationRates && nvmlDeviceGetUtilizationRates(d, &ut) == 0);
 		if (g.caps[Cap::Utilization] == Support::Supported)
 			g.util = Reading::real(ut.gpu, "%", "NVML");
+		trace("NVML: memoria");
 		nvmlMemory_t mem = {};
 		mark(Cap::VramUsage, nvmlDeviceGetMemoryInfo && nvmlDeviceGetMemoryInfo(d, &mem) == 0);
 		if (g.caps[Cap::VramUsage] == Support::Supported) {
 			g.vram_total_mb = mem.total >> 20;
 			g.vram_used_mb = Reading::real((double)(mem.used >> 20), "MB", "NVML", "VRAM usada por todos los procesos");
 		}
+		trace("NVML: frecuencias");
 		mark(Cap::CoreClock, nvmlDeviceGetClockInfo && nvmlDeviceGetClockInfo(d, 0, &u) == 0);
 		if (g.caps[Cap::CoreClock] == Support::Supported)
 			g.core_mhz = Reading::real(u, "MHz", "NVML");
 		mark(Cap::MemoryClock, nvmlDeviceGetClockInfo && nvmlDeviceGetClockInfo(d, 2, &u) == 0);
 		if (g.caps[Cap::MemoryClock] == Support::Supported)
 			g.mem_mhz = Reading::real(u, "MHz", "NVML");
+		trace("NVML: consumo");
 		mark(Cap::Power, nvmlDeviceGetPowerUsage && nvmlDeviceGetPowerUsage(d, &u) == 0);
 		if (g.caps[Cap::Power] == Support::Supported)
 			g.power_w = Reading::real(u / 1000.0, "W", "NVML", "consumo de la tarjeta");
@@ -375,10 +384,12 @@ private:
 			g.power_limit_w = Reading::real(u / 1000.0, "W", "NVML", "límite aplicado por el controlador");
 		if (nvmlDeviceGetPowerManagementDefaultLimit && nvmlDeviceGetPowerManagementDefaultLimit(d, &u) == 0)
 			g.power_limit_default_w = Reading::real(u / 1000.0, "W", "NVML", "límite de fábrica");
+		trace("NVML: estado P");
 		int ps = 0;
 		mark(Cap::PerfState, nvmlDeviceGetPerformanceState && nvmlDeviceGetPerformanceState(d, &ps) == 0 && ps >= 0 && ps < 16);
 		if (g.caps[Cap::PerfState] == Support::Supported)
 			g.perf_state = Reading::real(ps, "P", "NVML", "P0 = máximo rendimiento");
+		trace("NVML: ventiladores");
 		unsigned nf = 0;
 		g.fan_pct.clear();
 		g.fan_rpm.clear();
@@ -387,12 +398,14 @@ private:
 				unsigned sp = 0;
 				if (nvmlDeviceGetFanSpeed_v2 && nvmlDeviceGetFanSpeed_v2(d, f, &sp) == 0)
 					g.fan_pct.push_back(Reading::real(sp, "%", "NVML", "velocidad objetivo del ventilador " + std::to_string(f + 1)));
+				trace("NVML: RPM");
 				nvmlFanSpeedInfo_t fi = {(unsigned)(sizeof(nvmlFanSpeedInfo_t) | (1u << 24)), f, 0};
 				if (nvmlDeviceGetFanSpeedRPM && nvmlDeviceGetFanSpeedRPM(d, &fi) == 0)
 					g.fan_rpm.push_back(Reading::real(fi.speed, "RPM", "NVML", "ventilador " + std::to_string(f + 1)));
 			}
 		mark(Cap::FanPercent, !g.fan_pct.empty());
 		mark(Cap::FanRpm, !g.fan_rpm.empty());
+		trace("NVML: limitaciones");
 		unsigned long long tr = 0;
 		mark(Cap::ThrottleReasons, nvmlDeviceGetCurrentClocksThrottleReasons && nvmlDeviceGetCurrentClocksThrottleReasons(d, &tr) == 0);
 		g.throttle.clear();

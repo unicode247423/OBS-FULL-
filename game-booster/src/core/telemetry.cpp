@@ -20,8 +20,19 @@
 
 namespace agb {
 
+static bool g_trace = false;
+void set_trace(bool on) { g_trace = on; }
+void trace(const char *step)
+{
+	if (g_trace) {
+		printf("· %s\n", step);
+		fflush(stdout);
+	}
+}
+
 Telemetry::Telemetry()
 {
+	trace("creando motor de CPU");
 	try {
 		cpu_ = CpuEngine::create();
 	} catch (const std::exception &e) {
@@ -34,6 +45,7 @@ Telemetry::Telemetry()
 	}
 	// orden: el genérico primero (enumera todas las GPU), luego cada fabricante completa las suyas
 	for (auto make : {make_generic_dxgi_adapter, make_nvidia_nvml_adapter, make_amd_adlx_adapter, make_intel_igcl_adapter}) {
+		trace("creando adaptador de GPU");
 		try {
 			gpus_.push_back(make());
 			log_line("INFO", std::string(gpus_.back()->name()) + ": " + gpus_.back()->status());
@@ -66,16 +78,22 @@ Snapshot Telemetry::sample(size_t top_n)
 			s.warnings.push_back(std::string(what) + ": error desconocido");
 		}
 	};
+	trace("muestra: CPU");
 	if (cpu_)
 		guard("CPU", [&] { cpu_->sample(s.cpu); });
+	trace("muestra: memoria");
 	guard("memoria", [&] { MemEngine::sample(s.mem); });
+	trace("muestra: procesos");
 	if (procs_)
 		guard("procesos", [&] {
 			procs_->sample(s.top_cpu, s.top_mem, top_n);
 			procs_->self_usage(s.booster_cpu_pct, s.booster_mem_mb);
 		});
-	for (auto &a : gpus_)
+	for (auto &a : gpus_) {
+		trace(a->name());
 		guard(a->name(), [&] { a->sample(s.gpus); });
+	}
+	trace("muestra completa");
 	return s;
 }
 

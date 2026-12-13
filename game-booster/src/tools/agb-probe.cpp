@@ -7,6 +7,23 @@
 #include <cstdlib>
 #include <fstream>
 #include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+// si algo falla en un controlador o API, dejar constancia de dónde (módulo y desplazamiento) antes de salir
+static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
+{
+	void *addr = ep->ExceptionRecord->ExceptionAddress;
+	HMODULE mod = nullptr;
+	char name[MAX_PATH] = "?";
+	if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)addr, &mod))
+		GetModuleFileNameA(mod, name, MAX_PATH);
+	printf("\nFALLO 0x%08lX en %s + 0x%llX\n", (unsigned long)ep->ExceptionRecord->ExceptionCode, name,
+	       (unsigned long long)((char *)addr - (char *)mod));
+	fflush(stdout);
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
 
 using namespace agb;
 
@@ -21,6 +38,12 @@ static std::string show(const Reading &r)
 
 int main(int argc, char **argv)
 {
+	setvbuf(stdout, nullptr, _IONBF, 0); // sin búfer: si algo falla, lo impreso hasta ahí queda en el informe
+#ifdef _WIN32
+	SetUnhandledExceptionFilter(crash_filter);
+#endif
+	if (getenv("AGB_TRACE"))
+		agb::set_trace(true);
 	int secs = argc > 1 ? atoi(argv[1]) : 3;
 	if (secs < 2)
 		secs = 2;
