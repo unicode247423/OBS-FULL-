@@ -1,0 +1,14 @@
+AI Audio Studio — sonda (solo lectura)
+motor: en marcha, enumeraciones 3, última 0.2 ms, lectura de medidores 0.004 ms
+
+DISPOSITIVOS (0)
+
+APLICACIONES CON SESIÓN DE AUDIO (0)
+
+BÚSQUEDA POR PALABRAS (para JARVIS)
+  «baja el juego» -> (sin coincidencia)
+  «sube discord» -> (sin coincidencia)
+  «el navegador» -> (sin coincidencia)
+  «la musica» -> (sin coincidencia)
+  «sonidos del sistema» -> (sin coincidencia)
+código de salida: 0

@@ -1,0 +1,39 @@
+AI Audio Studio — pruebas DSP (fs = 48000 Hz)
+
+[OK  ] EQ pico +6 dB @1 kHz: ganancia medida                      6.000 dB
+[OK  ] EQ curva teórica @1 kHz                                   6.000 dB
+[OK  ] EQ pico no afecta 100 Hz                                   0.065 dB
+[OK  ] Pasa-altos 80 Hz: -3 dB en el corte                        -3.010 dB
+[OK  ] Pasa-altos 80 Hz: atenuación a 20 Hz (12 dB/oct)          -24.10 dB
+[OK  ] Estante grave +4 dB a 20 Hz                                3.993 dB
+[OK  ] Compresor 4:1 umbral -20: entrada -10 -> -17.5 dB          -17.500 dB
+[OK  ] Compresor rodilla suave 6 dB en el umbral                  -20.562 dB
+[OK  ] Compresor en régimen: RMS de salida (esperado ~-19.5)     -19.19 dBFS
+[OK  ] Limitador: pico máximo de salida (techo -1 dBFS)          -1.000 dBFS
+[OK  ] Limitador: latencia de anticipación 1.5 ms                72 muestras
+[OK  ] Limitador: señal bajo el techo sale idéntica             error máx 0.00e+00
+[OK  ] Puerta: ruido de -63 dB RMS atenuado                       -123.0 dBFS
+[OK  ] Puerta: voz pasa sin cambio                                -15.01 dBFS
+[OK  ] LUFS integrada: 1 kHz 0 dBFS un canal (ref -3.01)          -3.004 LUFS
+[OK  ] LUFS momentánea                                           -3.004 LUFS
+[OK  ] LUFS a corto plazo                                         -3.004 LUFS
+[OK  ] EBU 3341 caso 1: -23 dBFS estéreo = -23 LUFS              -22.993 LUFS
+[OK  ] BS.1770 a 44.1 kHz: -23 LUFS                               -22.991 LUFS
+[OK  ] LUFS compuerta absoluta: el silencio no cuenta             -23.059 LUFS
+[OK  ] Canal plano: ganancia unitaria                             L -23.010 dBFS
+[OK  ] Medidor de pico                                            -20.00 dBFS
+[OK  ] Medidor RMS                                                -23.17 dBFS
+[OK  ] Balance a la derecha: L silencio, R sin pasar de 0 dB      R -23.010 dBFS
+[OK  ] Silenciar                                                  -300.0 dBFS
+[OK  ] Presets disponibles                                        10
+[OK  ] Presets con limitador: pico máximo con seno de -3 dBFS    -1.00 dBFS
+       cadena completa: 0.449 s de CPU para 60 s de audio estéreo = 0.748 % de un núcleo
+[OK  ] Rendimiento: carga de CPU de un canal completo             0.748 %
+[OK  ] Nivelador: voz de -50 dB llevada a ~-18 dB (RMS en ráfagas) -17.09 dBFS
+[OK  ] Nivelador: en silencio la ganancia se congela (no sube el ruido) 32.51 dB
+[OK  ] Nivelador: ganancia máxima respetada (36 dB)              32.51 dB
+[OK  ] Nivelador: un grito de +20 dB sigue destacando más de 12 dB +17.3 dB
+[OK  ] Nivelador: música continua a -45 dB no se sube (no es voz) 1.14 dB
+[OK  ] Preset micrófono con voz a -50 dB: audible y sin saturar  -16.31 dBFS
+
+RESULTADO CORRECTO: 0 fallo(s)

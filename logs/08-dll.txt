@@ -1,0 +1,88 @@
+D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\ai-viral-clips.dll  1863680 bytes  SHA256 F5258D674CA4DACCDDD7423B36E30AAAB8B13D459E531BB989EBDAC312BEEEBA
+
+Dump of file D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\ai-viral-clips.dll
+
+File Type: DLL
+
+  Image has the following dependencies:
+
+    obs.dll
+    obs-frontend-api.dll
+    w32-pthreads.dll
+    Qt6Widgets.dll
+    Qt6Svg.dll
+    pdh.dll
+    dxgi.dll
+    OLEAUT32.dll
+    SHELL32.dll
+    WINMM.dll
+    ole32.dll
+    CRYPT32.dll
+    USER32.dll
+    VERSION.dll
+    Qt6Gui.dll
+    Qt6Core.dll
+    KERNEL32.dll
+    MSVCP140.dll
+    VCRUNTIME140.dll
+    VCRUNTIME140_1.dll
+    api-ms-win-crt-string-l1-1-0.dll
+    api-ms-win-crt-environment-l1-1-0.dll
+    api-ms-win-crt-stdio-l1-1-0.dll
+    api-ms-win-crt-time-l1-1-0.dll
+    api-ms-win-crt-math-l1-1-0.dll
+    api-ms-win-crt-filesystem-l1-1-0.dll
+    api-ms-win-crt-convert-l1-1-0.dll
+    api-ms-win-crt-runtime-l1-1-0.dll
+    api-ms-win-crt-heap-l1-1-0.dll
+    api-ms-win-crt-locale-l1-1-0.dll
+
+  Summary
+
+        1000 .00cfg
+       57000 .data
+       1E000 .idata
+        D000 .pdata
+        1000 .qtversi
+       4A000 .rdata
+        4000 .reloc
+        1000 .rsrc
+      14B000 .text
+        1000 .tls
+
+Dump of file D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\ai-viral-clips.dll
+
+File Type: DLL
+
+  Section contains the following exports for ai-viral-clips.dll
+
+    00000000 characteristics
+    FFFFFFFF time date stamp
+        0.00 version
+           1 ordinal base
+           8 number of functions
+           8 number of names
+
+    ordinal hint RVA      name
+
+          1    0 00002E7D obs_module_description = @ILT+7800(obs_module_description)
+          2    1 00002AAE obs_module_free_locale = @ILT+6825(obs_module_free_locale)
+          3    2 000024B4 obs_module_get_string = @ILT+5295(obs_module_get_string)
+          4    3 00001091 obs_module_load = @ILT+140(obs_module_load)
+          5    4 00002C52 obs_module_set_locale = @ILT+7245(obs_module_set_locale)
+          6    5 000010D7 obs_module_set_pointer = @ILT+210(obs_module_set_pointer)
+          7    6 0000267B obs_module_unload = @ILT+5750(obs_module_unload)
+          8    7 00001799 obs_module_ver = @ILT+1940(obs_module_ver)
+
+  Summary
+
+        1000 .00cfg
+       57000 .data
+       1E000 .idata
+        D000 .pdata
+        1000 .qtversi
+       4A000 .rdata
+        4000 .reloc
+        1000 .rsrc
+      14B000 .text
+        1000 .tls
