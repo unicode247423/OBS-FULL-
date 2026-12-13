@@ -87,6 +87,8 @@ public:
 			DXGI_ADAPTER_DESC1 d;
 			if (FAILED(a->GetDesc1(&d)) || (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
 				continue;
+			if (d.VendorId == 0x1414 && d.DeviceId == 0x8C) // «Microsoft Basic Render Driver»: renderizador por software, no es una GPU
+				continue;
 			GpuInfo g;
 			g.id = luid_id(d.AdapterLuid);
 			g.name = u8w(d.Description);
