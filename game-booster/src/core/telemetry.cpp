@@ -2,6 +2,7 @@
 #include "telemetry.h"
 #include "../hw/adapters.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -43,6 +44,16 @@ Telemetry::Telemetry()
 	} catch (const std::exception &e) {
 		log_line("ERROR", std::string("motor de procesos: ") + e.what());
 	}
+	try {
+		storage_ = StorageEngine::create();
+	} catch (const std::exception &e) {
+		log_line("ERROR", std::string("motor de discos: ") + e.what());
+	}
+	try {
+		sysfans_ = SystemFanEngine::create();
+	} catch (const std::exception &e) {
+		log_line("ERROR", std::string("motor de ventiladores: ") + e.what());
+	}
 	// orden: el genérico primero (enumera todas las GPU), luego cada fabricante completa las suyas
 	for (auto make : {make_generic_dxgi_adapter, make_nvidia_nvml_adapter, make_amd_adlx_adapter, make_intel_igcl_adapter}) {
 		trace("creando adaptador de GPU");
@@ -68,7 +79,7 @@ std::vector<AdapterStatus> Telemetry::adapters() const
 Snapshot Telemetry::sample(size_t top_n)
 {
 	Snapshot s;
-	s.t_ms = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+	s.t_ms = now_ms();
 	auto guard = [&](const char *what, auto fn) {
 		try {
 			fn();
@@ -93,6 +104,31 @@ Snapshot Telemetry::sample(size_t top_n)
 		trace(a->name());
 		guard(a->name(), [&] { a->sample(s.gpus); });
 	}
+	trace("muestra: discos");
+	if (storage_)
+		guard("discos", [&] { storage_->sample(s.disks); });
+	// ventiladores: los de cada GPU (adaptador del fabricante) + los que Windows exponga del sistema
+	trace("muestra: ventiladores");
+	for (auto &g : s.gpus) {
+		const size_t n = std::max(g.fan_pct.size(), g.fan_rpm.size());
+		for (size_t i = 0; i < n; i++) {
+			FanInfo f;
+			f.name = "Ventilador " + std::to_string(i + 1);
+			f.device_id = g.id;
+			f.location = FanLocation::Gpu;
+			f.rpm = i < g.fan_rpm.size() ? g.fan_rpm[i] : Reading::none(g.adapter.c_str(), "la API no da RPM de este ventilador");
+			f.pct = i < g.fan_pct.size() ? g.fan_pct[i] : Reading::none(g.adapter.c_str(), "la API no da el porcentaje de este ventilador");
+			f.control = Support::NotImplemented;
+			f.control_note = "no habilitado: esta fase es solo de visualización";
+			s.fans.push_back(f);
+		}
+	}
+	if (std::none_of(s.fans.begin(), s.fans.end(), [](const FanInfo &f) { return f.location == FanLocation::Gpu; }))
+		s.fan_categories.push_back({FanLocation::Gpu, Status::Unavailable,
+					    s.gpus.empty() ? "no se detectó ninguna GPU"
+							   : "el adaptador de esta GPU no informa sus ventiladores (o la GPU no tiene ventiladores)"});
+	if (sysfans_)
+		guard("ventiladores del sistema", [&] { sysfans_->sample(s.fans, s.fan_categories); });
 	trace("muestra completa");
 	return s;
 }
@@ -134,6 +170,10 @@ static std::string rd(const Reading &r)
 		o += ",\"origen\":\"" + esc(r.source) + "\"";
 	if (!r.note.empty())
 		o += ",\"nota\":\"" + esc(r.note) + "\"";
+	if (r.ok())
+		o += ",\"calidad\":\"" + std::string(quality_name(r.quality)) + "\"";
+	if (r.t_ms)
+		o += ",\"t_ms\":" + std::to_string(r.t_ms);
 	return o + "}";
 }
 static std::string rds(const std::vector<Reading> &v)
@@ -194,6 +234,26 @@ std::string to_json(const Snapshot &s, const std::vector<AdapterStatus> &adapter
 		}
 		o << "}}";
 	}
+	o << "],\"discos\":[";
+	for (size_t i = 0; i < s.disks.size(); i++) {
+		auto &d = s.disks[i];
+		o << (i ? "," : "") << "{\"indice\":" << d.index << ",\"modelo\":\"" << esc(d.model) << "\",\"bus\":\"" << esc(d.bus)
+		  << "\",\"tipo\":\"" << esc(d.kind) << "\",\"unidades\":\"" << esc(d.letters) << "\",\"tamano_gb\":" << d.size_gb
+		  << ",\"temperatura\":" << rd(d.temp) << ",\"temp_aviso\":" << rd(d.temp_warning) << ",\"temp_critica\":" << rd(d.temp_critical)
+		  << ",\"salud\":" << rd(d.health) << ",\"salud_texto\":\"" << esc(d.health_text) << "\",\"smart\":" << rd(d.smart_detail)
+		  << ",\"actividad\":" << rd(d.active_pct) << ",\"lectura\":" << rd(d.read_bps) << ",\"escritura\":" << rd(d.write_bps) << "}";
+	}
+	o << "],\"ventiladores\":[";
+	for (size_t i = 0; i < s.fans.size(); i++) {
+		auto &f = s.fans[i];
+		o << (i ? "," : "") << "{\"nombre\":\"" << esc(f.name) << "\",\"dispositivo\":\"" << esc(f.device_id) << "\",\"ubicacion\":\""
+		  << fan_location_name(f.location) << "\",\"rpm\":" << rd(f.rpm) << ",\"porcentaje\":" << rd(f.pct) << ",\"control\":\""
+		  << support_name(f.control) << "\",\"nota_control\":\"" << esc(f.control_note) << "\"}";
+	}
+	o << "],\"categorias_ventiladores_sin_lectura\":[";
+	for (size_t i = 0; i < s.fan_categories.size(); i++)
+		o << (i ? "," : "") << "{\"categoria\":\"" << fan_location_name(s.fan_categories[i].location) << "\",\"estado\":\""
+		  << status_name(s.fan_categories[i].status) << "\",\"motivo\":\"" << esc(s.fan_categories[i].why) << "\"}";
 	o << "],\"procesos_cpu\":" << procs(s.top_cpu) << ",\"procesos_memoria\":" << procs(s.top_mem);
 	o << ",\"adaptadores\":[";
 	for (size_t i = 0; i < adapters.size(); i++)

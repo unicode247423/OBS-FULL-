@@ -30,7 +30,7 @@ using namespace agb;
 static std::string show(const Reading &r)
 {
 	if (!r.ok())
-		return "no disponible (" + r.note + ")";
+		return std::string(status_name(r.status)) + " (" + r.note + ")";
 	char b[64];
 	if (r.unit == "P")
 		snprintf(b, sizeof b, "P%d", (int)r.value);
@@ -99,7 +99,28 @@ int main(int argc, char **argv)
 			printf(" %s=%s;", cap_name(c.first), support_name(c.second));
 		printf("\n\n");
 	}
-	printf("Procesos con más CPU:\n");
+	printf("Discos:\n");
+	if (s.disks.empty())
+		printf("  (ninguno detectado)\n");
+	for (auto &d : s.disks) {
+		printf("  [%d] %s · %s · bus %s · %llu GB · %s\n", d.index, d.model.c_str(), d.kind.c_str(), d.bus.c_str(),
+		       (unsigned long long)d.size_gb, d.letters.empty() ? "sin letra" : d.letters.c_str());
+		printf("      temperatura %s", show(d.temp).c_str());
+		if (d.temp_warning.ok())
+			printf(" · aviso %s", show(d.temp_warning).c_str());
+		if (d.temp_critical.ok())
+			printf(" · crítica %s", show(d.temp_critical).c_str());
+		printf("\n      salud %s%s\n      SMART completo: %s\n      actividad %s\n", d.health.ok() ? d.health_text.c_str() : "",
+		       d.health.ok() ? (" [" + d.health.source + "]").c_str() : show(d.health).c_str(), show(d.smart_detail).c_str(),
+		       show(d.active_pct).c_str());
+	}
+	printf("\nVentiladores con lectura:\n");
+	for (auto &f : s.fans)
+		printf("  %s · %s · %s · RPM %s · %% %s · control: %s (%s)\n", fan_location_name(f.location), f.name.c_str(), f.device_id.c_str(),
+		       show(f.rpm).c_str(), show(f.pct).c_str(), support_name(f.control), f.control_note.c_str());
+	for (auto &c : s.fan_categories)
+		printf("  %s: %s — %s\n", fan_location_name(c.location), status_label(c.status), c.why.c_str());
+	printf("\nProcesos con más CPU:\n");
 	for (auto &p : s.top_cpu)
 		printf("  %-34s pid %-6u %5.1f %%  %6llu MB  %s%s\n", p.name.c_str(), p.pid, p.cpu_pct, (unsigned long long)p.private_mb,
 		       p.category.c_str(), p.protected_proc ? " (protegido)" : "");

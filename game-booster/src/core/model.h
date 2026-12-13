@@ -12,25 +12,69 @@
 
 namespace agb {
 
-enum class Status : uint8_t { Real, Estimated, Unavailable };
-const char *status_name(Status s);
+// Sistema de veracidad. Estado de cada lectura:
+//   Real        lectura obtenida correctamente.
+//   Unavailable NO DISPONIBLE: el hardware o la API no proporcionan ese dato en este equipo.
+//   Unsupported NO SOPORTADO: el adaptador de AI Game Booster no implementa esa función.
+//   Error       ERROR: la consulta falló (la API respondió con un código de error).
+//   Stale       OBSOLETO: la última lectura real superó su tiempo de validez (se calcula al mostrarla, ver effective()).
+// Un valor ausente NUNCA se convierte en cero: sin estado Real no hay valor.
+enum class Status : uint8_t { Real, Unavailable, Unsupported, Error, Stale };
+const char *status_name(Status s);   // «real», «no disponible»…
+const char *status_label(Status s);  // «REAL», «NO DISPONIBLE»…
+
+// Calidad de la lectura: de dónde sale el número, no lo «buena» que es la cifra.
+//   Direct   sensor del propio componente leído por la API del fabricante (NVML, NVMe…).
+//   System   contador o estadística del sistema operativo (PDH, DXGI, memoria de Windows).
+//   Indirect dato relacionado pero NO del componente (zonas térmicas ACPI de la placa).
+enum class Quality : uint8_t { Direct, System, Indirect };
+const char *quality_name(Quality q);
+
+uint64_t now_ms(); // reloj de pared en milisegundos (UTC)
 
 struct Reading {
 	Status status = Status::Unavailable;
-	double value = 0;
-	std::string unit;   // "°C", "%", "MHz", "W", "MB", "RPM"…
-	std::string source; // "NVML", "PDH", "DXGI", "ACPI"…
-	std::string note;   // aclaración (p. ej. «zona térmica ACPI, no es la temperatura del núcleo»)
-	static Reading real(double v, const char *unit, const char *src, std::string note = {})
+	double value = 0;      // solo tiene sentido con status == Real (o Stale: última lectura real)
+	std::string unit;      // "°C", "%", "MHz", "W", "MB", "RPM"…
+	std::string source;    // "NVML", "PDH", "DXGI", "ACPI"…
+	std::string note;      // aclaración (p. ej. «zona térmica ACPI, no es la temperatura del núcleo»)
+	uint64_t t_ms = 0;     // momento de la lectura (o del intento fallido)
+	uint32_t valid_ms = 3000; // pasado este tiempo sin renovarse, la lectura es OBSOLETA
+	Quality quality = Quality::System;
+
+	static Reading real(double v, const char *unit, const char *src, std::string note = {}, Quality q = Quality::Direct,
+			    uint32_t valid = 3000)
 	{
-		return {Status::Real, v, unit, src, std::move(note)};
+		Reading r;
+		r.status = Status::Real;
+		r.value = v;
+		r.unit = unit;
+		r.source = src;
+		r.note = std::move(note);
+		r.t_ms = now_ms();
+		r.valid_ms = valid;
+		r.quality = q;
+		return r;
 	}
-	static Reading none(const char *src, std::string why)
+	static Reading none(const char *src, std::string why) { return make(Status::Unavailable, src, std::move(why)); }
+	static Reading unsupported(const char *src, std::string why) { return make(Status::Unsupported, src, std::move(why)); }
+	static Reading error(const char *src, std::string why) { return make(Status::Error, src, std::move(why)); }
+	bool ok() const { return status == Status::Real; }
+
+private:
+	static Reading make(Status st, const char *src, std::string why)
 	{
-		return {Status::Unavailable, 0, "", src, std::move(why)};
+		Reading r;
+		r.status = st;
+		r.source = src;
+		r.note = std::move(why);
+		r.t_ms = now_ms();
+		return r;
 	}
-	bool ok() const { return status != Status::Unavailable; }
 };
+
+// la lectura tal como debe mostrarse en el instante `now`: una lectura real caducada pasa a OBSOLETO
+Reading effective(const Reading &r, uint64_t now);
 
 // capacidades que un adaptador puede declarar
 enum class Cap : uint8_t {
@@ -77,6 +121,38 @@ struct MemInfo {
 	uint32_t load_pct = 0;
 };
 
+// unidades de almacenamiento físicas (solo lectura, sin administrador)
+struct DiskInfo {
+	int index = -1;            // \\.\PhysicalDriveN
+	std::string model, bus;    // «Samsung SSD 980 PRO 1TB», «NVMe» / «SATA» / «USB»…
+	std::string kind;          // «NVMe» / «SSD» / «HDD» / «desconocido» (según bus y penalización de búsqueda)
+	std::string letters;       // «C: D:»
+	uint64_t size_gb = 0;
+	Reading temp, temp_warning, temp_critical; // del propio disco (StorageDeviceTemperatureProperty)
+	Reading health;            // estado de salud que informa Windows (Storage Management): valor 0=correcto 1=aviso 2=mal
+	std::string health_text;
+	Reading smart_detail;      // atributos SMART/registro NVMe completos: requieren administrador
+	Reading active_pct, read_bps, write_bps; // PDH PhysicalDisk
+};
+
+// ventiladores que no son de la GPU (CPU, gabinete, placa base)
+enum class FanLocation : uint8_t { Cpu, Gpu, Case, Board, Unknown };
+const char *fan_location_name(FanLocation l);
+struct FanInfo {
+	std::string name;          // «Ventilador 1 · NVIDIA GeForce RTX 3070»
+	std::string device_id;     // GPU id o identificador WMI
+	FanLocation location = FanLocation::Unknown;
+	Reading rpm, pct;
+	Support control = Support::NotImplemented; // en esta fase nunca se habilita el control
+	std::string control_note;
+};
+// una categoría de ventiladores que no se pudo leer (para explicarlo en vez de inventar ventiladores)
+struct FanCategoryStatus {
+	FanLocation location;
+	Status status;             // Unavailable / Unsupported / Error cuando no hay ventiladores leídos
+	std::string why;
+};
+
 struct ProcInfo {
 	uint32_t pid = 0;
 	std::string name, path;
@@ -92,6 +168,9 @@ struct Snapshot {
 	CpuInfo cpu;
 	MemInfo mem;
 	std::vector<GpuInfo> gpus;
+	std::vector<DiskInfo> disks;
+	std::vector<FanInfo> fans;             // todos los ventiladores con lectura (GPU incluidas)
+	std::vector<FanCategoryStatus> fan_categories; // categorías sin ventiladores leíbles y por qué
 	std::vector<ProcInfo> top_cpu, top_mem;
 	std::vector<std::string> warnings; // problemas de los propios adaptadores (no bloquean el resto)
 	double booster_cpu_pct = 0;        // consumo del propio booster

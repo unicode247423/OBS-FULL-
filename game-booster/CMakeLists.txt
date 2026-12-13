@@ -12,11 +12,13 @@ endif()
 add_library(agb_core STATIC
   src/core/model.cpp
   src/core/telemetry.cpp
+  src/core/history.cpp
   src/hw/cpu_mem_proc_win.cpp
+  src/hw/storage_fans_win.cpp
   src/hw/gpu_adapters_win.cpp)
 target_include_directories(agb_core PUBLIC src)
 if(WIN32)
-  target_link_libraries(agb_core PUBLIC pdh dxgi psapi)
+  target_link_libraries(agb_core PUBLIC pdh dxgi psapi ole32 oleaut32 wbemuuid)
 endif()
 
 # sonda de solo lectura (consola)

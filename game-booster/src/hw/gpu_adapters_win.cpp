@@ -103,21 +103,21 @@ public:
 				DXGI_QUERY_VIDEO_MEMORY_INFO mi;
 				if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mi))) {
 					g.vram_used_mb = Reading::real((double)(mi.CurrentUsage >> 20), "MB", "DXGI",
-									"VRAM que usa ESTE proceso (DXGI solo informa la propia)");
-					g.vram_budget_mb = Reading::real((double)(mi.Budget >> 20), "MB", "DXGI", "presupuesto de VRAM que Windows concede");
+									"VRAM que usa ESTE proceso (DXGI solo informa la propia)", Quality::System);
+					g.vram_budget_mb = Reading::real((double)(mi.Budget >> 20), "MB", "DXGI", "presupuesto de VRAM que Windows concede", Quality::System);
 				}
 			}
 			auto it = util.find(g.id);
 			if (it != util.end())
 				g.util = Reading::real(std::min(100.0, it->second), "%", "Windows GPU Engine",
-						       "motor más ocupado (como el Administrador de tareas)");
+						       "motor más ocupado (como el Administrador de tareas)", Quality::System);
 			else
 				g.util = Reading::none("Windows GPU Engine", "sin contador para esta GPU");
 			g.caps[Cap::Utilization] = g.util.ok() ? Support::Supported : Support::Unsupported;
 			g.caps[Cap::VramUsage] = Support::Supported;
 			for (Cap c : {Cap::Temperature, Cap::CoreClock, Cap::MemoryClock, Cap::Power, Cap::FanPercent, Cap::FanRpm})
 				g.caps[c] = Support::Unsupported; // la telemetría genérica no las tiene: las aporta el adaptador del fabricante
-			g.temp = Reading::none("DXGI", "la API genérica no da temperatura");
+			g.temp = Reading::unsupported("DXGI", "la telemetría genérica no da temperatura; la aporta el adaptador del fabricante");
 			gpus.push_back(g);
 		}
 	}
@@ -340,17 +340,33 @@ private:
 		unsigned u = 0;
 		if (nvmlDeviceGetArchitecture && nvmlDeviceGetArchitecture(d, &u) == 0)
 			g.architecture = arch_name(u);
-		auto mark = [&](Cap c, bool ok) { g.caps[c] = ok ? Support::Supported : Support::Unsupported; };
+		// resultado de cada consulta: 0 = correcto, 3 = NVML_ERROR_NOT_SUPPORTED (la GPU/controlador no lo expone),
+		// otro = la consulta falló. Nunca se deja un valor por defecto: sin lectura no hay número.
+		auto res = [&](Cap c, bool has_fn, int rc, Reading &out, auto make) {
+			if (has_fn && rc == 0) {
+				g.caps[c] = Support::Supported;
+				out = make();
+			} else {
+				g.caps[c] = Support::Unsupported;
+				if (!has_fn)
+					out = Reading::none("NVML", "esta versión de NVML no tiene la función");
+				else if (rc == 3)
+					out = Reading::none("NVML", "la GPU o el controlador no exponen este dato (NOT_SUPPORTED)");
+				else
+					out = Reading::error("NVML", "la consulta falló (código NVML " + std::to_string(rc) + ")");
+			}
+		};
+		int rc = -1;
 
 		trace("NVML: temperatura");
-		mark(Cap::Temperature, nvmlDeviceGetTemperature && nvmlDeviceGetTemperature(d, 0, &u) == 0);
-		g.temp = g.caps[Cap::Temperature] == Support::Supported ? Reading::real(u, "°C", "NVML", "sensor del núcleo de la GPU")
-									: Reading::none("NVML", "sin sensor");
+		rc = nvmlDeviceGetTemperature ? nvmlDeviceGetTemperature(d, 0, &u) : -1;
+		res(Cap::Temperature, nvmlDeviceGetTemperature != nullptr, rc, g.temp,
+		    [&] { return Reading::real(u, "°C", "NVML", "sensor del núcleo de la GPU"); });
 		if (nvmlDeviceGetTemperatureThreshold && nvmlDeviceGetTemperatureThreshold(d, 1, &u) == 0)
-			g.slowdown_temp = Reading::real(u, "°C", "NVML", "a esta temperatura la GPU baja frecuencias (fabricante)");
+			g.slowdown_temp = Reading::real(u, "°C", "NVML", "a esta temperatura la GPU baja frecuencias (fabricante)", Quality::Direct, 600000);
 		if (nvmlDeviceGetTemperatureThreshold && nvmlDeviceGetTemperatureThreshold(d, 0, &u) == 0)
-			g.shutdown_temp = Reading::real(u, "°C", "NVML", "apagado de protección (fabricante)");
-		// memoria GDDR y hotspot: NVML no los expone en GeForce; no se estiman
+			g.shutdown_temp = Reading::real(u, "°C", "NVML", "apagado de protección (fabricante)", Quality::Direct, 600000);
+		// memoria GDDR y hotspot: la API pública de NVML no los ofrece en GeForce; no se estiman
 		g.caps[Cap::MemoryTemperature] = Support::Unsupported;
 		g.caps[Cap::HotspotTemperature] = Support::Unsupported;
 		g.temp_mem = Reading::none("NVML", "NVML no expone la temperatura de la memoria GDDR en esta GPU");
@@ -358,37 +374,36 @@ private:
 
 		trace("NVML: uso");
 		nvmlUtilization_t ut = {};
-		mark(Cap::Utilization, nvmlDeviceGetUtilizationRates && nvmlDeviceGetUtilizationRates(d, &ut) == 0);
-		if (g.caps[Cap::Utilization] == Support::Supported)
-			g.util = Reading::real(ut.gpu, "%", "NVML");
+		rc = nvmlDeviceGetUtilizationRates ? nvmlDeviceGetUtilizationRates(d, &ut) : -1;
+		res(Cap::Utilization, nvmlDeviceGetUtilizationRates != nullptr, rc, g.util, [&] { return Reading::real(ut.gpu, "%", "NVML"); });
 		trace("NVML: memoria");
 		nvmlMemory_t mem = {};
-		mark(Cap::VramUsage, nvmlDeviceGetMemoryInfo && nvmlDeviceGetMemoryInfo(d, &mem) == 0);
-		if (g.caps[Cap::VramUsage] == Support::Supported) {
+		rc = nvmlDeviceGetMemoryInfo ? nvmlDeviceGetMemoryInfo(d, &mem) : -1;
+		res(Cap::VramUsage, nvmlDeviceGetMemoryInfo != nullptr, rc, g.vram_used_mb, [&] {
 			g.vram_total_mb = mem.total >> 20;
-			g.vram_used_mb = Reading::real((double)(mem.used >> 20), "MB", "NVML", "VRAM usada por todos los procesos");
-		}
+			return Reading::real((double)(mem.used >> 20), "MB", "NVML", "VRAM usada por todos los procesos");
+		});
 		trace("NVML: frecuencias");
-		mark(Cap::CoreClock, nvmlDeviceGetClockInfo && nvmlDeviceGetClockInfo(d, 0, &u) == 0);
-		if (g.caps[Cap::CoreClock] == Support::Supported)
-			g.core_mhz = Reading::real(u, "MHz", "NVML");
-		mark(Cap::MemoryClock, nvmlDeviceGetClockInfo && nvmlDeviceGetClockInfo(d, 2, &u) == 0);
-		if (g.caps[Cap::MemoryClock] == Support::Supported)
-			g.mem_mhz = Reading::real(u, "MHz", "NVML");
+		rc = nvmlDeviceGetClockInfo ? nvmlDeviceGetClockInfo(d, 0, &u) : -1;
+		res(Cap::CoreClock, nvmlDeviceGetClockInfo != nullptr, rc, g.core_mhz, [&] { return Reading::real(u, "MHz", "NVML"); });
+		rc = nvmlDeviceGetClockInfo ? nvmlDeviceGetClockInfo(d, 2, &u) : -1;
+		res(Cap::MemoryClock, nvmlDeviceGetClockInfo != nullptr, rc, g.mem_mhz, [&] { return Reading::real(u, "MHz", "NVML"); });
 		trace("NVML: consumo");
-		mark(Cap::Power, nvmlDeviceGetPowerUsage && nvmlDeviceGetPowerUsage(d, &u) == 0);
-		if (g.caps[Cap::Power] == Support::Supported)
-			g.power_w = Reading::real(u / 1000.0, "W", "NVML", "consumo de la tarjeta");
-		mark(Cap::PowerLimit, nvmlDeviceGetEnforcedPowerLimit && nvmlDeviceGetEnforcedPowerLimit(d, &u) == 0);
-		if (g.caps[Cap::PowerLimit] == Support::Supported)
-			g.power_limit_w = Reading::real(u / 1000.0, "W", "NVML", "límite aplicado por el controlador");
+		rc = nvmlDeviceGetPowerUsage ? nvmlDeviceGetPowerUsage(d, &u) : -1;
+		res(Cap::Power, nvmlDeviceGetPowerUsage != nullptr, rc, g.power_w,
+		    [&] { return Reading::real(u / 1000.0, "W", "NVML", "consumo de la tarjeta"); });
+		rc = nvmlDeviceGetEnforcedPowerLimit ? nvmlDeviceGetEnforcedPowerLimit(d, &u) : -1;
+		res(Cap::PowerLimit, nvmlDeviceGetEnforcedPowerLimit != nullptr, rc, g.power_limit_w,
+		    [&] { return Reading::real(u / 1000.0, "W", "NVML", "límite aplicado por el controlador", Quality::Direct, 60000); });
 		if (nvmlDeviceGetPowerManagementDefaultLimit && nvmlDeviceGetPowerManagementDefaultLimit(d, &u) == 0)
-			g.power_limit_default_w = Reading::real(u / 1000.0, "W", "NVML", "límite de fábrica");
+			g.power_limit_default_w = Reading::real(u / 1000.0, "W", "NVML", "límite de fábrica", Quality::Direct, 600000);
 		trace("NVML: estado P");
 		int ps = 0;
-		mark(Cap::PerfState, nvmlDeviceGetPerformanceState && nvmlDeviceGetPerformanceState(d, &ps) == 0 && ps >= 0 && ps < 16);
-		if (g.caps[Cap::PerfState] == Support::Supported)
-			g.perf_state = Reading::real(ps, "P", "NVML", "P0 = máximo rendimiento");
+		rc = nvmlDeviceGetPerformanceState ? nvmlDeviceGetPerformanceState(d, &ps) : -1;
+		if (rc == 0 && (ps < 0 || ps >= 16))
+			rc = 3; // NVML_PSTATE_UNKNOWN (32): no hay estado que mostrar
+		res(Cap::PerfState, nvmlDeviceGetPerformanceState != nullptr, rc, g.perf_state,
+		    [&] { return Reading::real(ps, "P", "NVML", "P0 = máximo rendimiento"); });
 		trace("NVML: ventiladores");
 		unsigned nf = 0;
 		g.fan_pct.clear();
@@ -403,11 +418,13 @@ private:
 				if (nvmlDeviceGetFanSpeedRPM && nvmlDeviceGetFanSpeedRPM(d, &fi) == 0)
 					g.fan_rpm.push_back(Reading::real(fi.speed, "RPM", "NVML", "ventilador " + std::to_string(f + 1)));
 			}
-		mark(Cap::FanPercent, !g.fan_pct.empty());
-		mark(Cap::FanRpm, !g.fan_rpm.empty());
+		g.caps[Cap::FanPercent] = g.fan_pct.empty() ? Support::Unsupported : Support::Supported;
+		g.caps[Cap::FanRpm] = g.fan_rpm.empty() ? Support::Unsupported : Support::Supported;
 		trace("NVML: limitaciones");
 		unsigned long long tr = 0;
-		mark(Cap::ThrottleReasons, nvmlDeviceGetCurrentClocksThrottleReasons && nvmlDeviceGetCurrentClocksThrottleReasons(d, &tr) == 0);
+		g.caps[Cap::ThrottleReasons] = nvmlDeviceGetCurrentClocksThrottleReasons && nvmlDeviceGetCurrentClocksThrottleReasons(d, &tr) == 0
+							 ? Support::Supported
+							 : Support::Unsupported;
 		g.throttle.clear();
 		g.throttle_known = g.caps[Cap::ThrottleReasons] == Support::Supported;
 		if (g.throttle_known) {

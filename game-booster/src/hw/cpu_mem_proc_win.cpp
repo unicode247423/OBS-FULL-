@@ -91,23 +91,26 @@ public:
 					      "(p. ej. AMD Ryzen Master Monitoring SDK); no instalado");
 		o.power_w = Reading::none("—", "igual que la temperatura: requiere controlador de núcleo");
 		if (!q_ || PdhCollectQueryData(q_) != ERROR_SUCCESS) {
-			o.util = Reading::none("PDH", "contadores de rendimiento no disponibles");
-			o.effective_mhz = Reading::none("PDH", "contadores de rendimiento no disponibles");
+			o.util = Reading::error("PDH", "no se pudieron leer los contadores de rendimiento");
+			o.effective_mhz = Reading::error("PDH", "no se pudieron leer los contadores de rendimiento");
 			return;
 		}
+		o.util = Reading::none("PDH", "el contador % Processor Utility no está en este Windows");
+		o.effective_mhz = Reading::none("PDH", "faltan los contadores de frecuencia en este Windows");
+		o.perf_limit_pct = Reading::none("PDH", "el contador % Performance Limit no está en este Windows");
 		auto u = util_.read(), p = perf_.read(), f = freq_.read(), l = limit_.read();
 		auto clamp100 = [](double v) { return std::max(0.0, std::min(100.0, v)); };
 		if (u.count(L"_Total"))
-			o.util = Reading::real(clamp100(u[L"_Total"]), "%", "PDH", "% Processor Utility (igual que el Administrador de tareas)");
+			o.util = Reading::real(clamp100(u[L"_Total"]), "%", "PDH", "% Processor Utility (igual que el Administrador de tareas)", Quality::System);
 		if (f.count(L"_Total")) {
 			o.nominal_mhz = (uint32_t)f[L"_Total"];
 			if (p.count(L"_Total"))
 				o.effective_mhz = Reading::real(f[L"_Total"] * p[L"_Total"] / 100.0, "MHz", "PDH",
-								"frecuencia efectiva media = nominal × % Processor Performance");
+								"frecuencia efectiva media = nominal × % Processor Performance", Quality::System);
 		}
 		if (l.count(L"_Total"))
 			o.perf_limit_pct = Reading::real(l[L"_Total"], "%", "PDH",
-							 "% Performance Limit: <100 indica que Windows/firmware limita la frecuencia");
+							 "% Performance Limit: <100 indica que Windows/firmware limita la frecuencia", Quality::System);
 		// por núcleo lógico: instancias «paquete,núcleo» (p. ej. «0,7»), sin los «_Total»
 		std::vector<std::pair<std::pair<int, int>, std::wstring>> keys;
 		for (auto &kv : u) {
@@ -119,9 +122,9 @@ public:
 		o.per_core.clear();
 		for (auto &k : keys) {
 			CoreInfo c;
-			c.util = Reading::real(clamp100(u[k.second]), "%", "PDH");
+			c.util = Reading::real(clamp100(u[k.second]), "%", "PDH", {}, Quality::System);
 			if (f.count(k.second) && p.count(k.second))
-				c.mhz = Reading::real(f[k.second] * p[k.second] / 100.0, "MHz", "PDH");
+				c.mhz = Reading::real(f[k.second] * p[k.second] / 100.0, "MHz", "PDH", {}, Quality::System);
 			o.per_core.push_back(c);
 		}
 		o.thermal_zones.clear();
@@ -130,7 +133,8 @@ public:
 				continue;
 			o.thermal_zones.push_back(Reading::real(kv.second - 273.15, "°C", "ACPI",
 								"zona térmica ACPI «" + u8(kv.first.c_str()) +
-									"»: la informa la placa, NO es la temperatura del núcleo del procesador"));
+									"»: la informa la placa, NO es la temperatura del núcleo del procesador",
+								Quality::Indirect, 10000));
 		}
 	}
 

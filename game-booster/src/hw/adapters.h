@@ -28,6 +28,22 @@ public:
 	static std::unique_ptr<ProcessEngine> create();
 };
 
+// Discos físicos: modelo, tipo (NVMe/SSD/HDD), temperatura y salud que Windows expone sin administrador.
+class StorageEngine {
+public:
+	virtual ~StorageEngine() = default;
+	virtual void sample(std::vector<DiskInfo> &out) = 0;
+	static std::unique_ptr<StorageEngine> create();
+};
+
+// Ventiladores que no son de la GPU (CPU, gabinete, placa): solo los que Windows expone (WMI Win32_Fan).
+class SystemFanEngine {
+public:
+	virtual ~SystemFanEngine() = default;
+	virtual void sample(std::vector<FanInfo> &fans, std::vector<FanCategoryStatus> &categories) = 0;
+	static std::unique_ptr<SystemFanEngine> create();
+};
+
 // AI GPU Compatibility Engine: un adaptador por fabricante + uno genérico.
 class GpuAdapter {
 public:

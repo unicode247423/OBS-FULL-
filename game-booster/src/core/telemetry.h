@@ -12,6 +12,8 @@ namespace agb {
 class CpuEngine;
 class ProcessEngine;
 class GpuAdapter;
+class StorageEngine;
+class SystemFanEngine;
 
 struct AdapterStatus {
 	std::string name, status;
@@ -29,6 +31,8 @@ private:
 	std::unique_ptr<CpuEngine> cpu_;
 	std::unique_ptr<ProcessEngine> procs_;
 	std::vector<std::unique_ptr<GpuAdapter>> gpus_;
+	std::unique_ptr<StorageEngine> storage_;
+	std::unique_ptr<SystemFanEngine> sysfans_;
 };
 
 // texto JSON (UTF-8) de una instantánea; lo usan la sonda, el registro y la integración con JARVIS
