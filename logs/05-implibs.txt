@@ -1,0 +1,3 @@
+   Creating library implib\obs.lib and object implib\obs.exp
+   Creating library implib\obs-frontend-api.lib and object implib\obs-frontend-api.exp
+   Creating library implib\w32-pthreads.lib and object implib\w32-pthreads.exp

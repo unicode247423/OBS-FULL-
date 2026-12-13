@@ -1,0 +1,227 @@
+MSBuild version 17.14.60+43b635718 for .NET Framework
+Build started 12/13/2026 12:04:44 AM.
+
+Project "D:\a\OBS-FULL-\OBS-FULL-\build\ALL_BUILD.vcxproj" on node 1 (default targets).
+Project "D:\a\OBS-FULL-\OBS-FULL-\build\ALL_BUILD.vcxproj" (1) is building "D:\a\OBS-FULL-\OBS-FULL-\build\ZERO_CHECK.vcxproj" (2) on node 1 (default targets).
+PrepareForBuild:
+  Creating directory "x64\RelWithDebInfo\ZERO_CHECK\".
+  Structured output is enabled. The formatting of compiler diagnostics will reflect the error hierarchy. See https://aka.ms/cpp/structured-output for more details.
+  Creating directory "x64\RelWithDebInfo\ZERO_CHECK\ZERO_CHECK.tlog\".
+InitializeBuildStatus:
+  Creating "x64\RelWithDebInfo\ZERO_CHECK\ZERO_CHECK.tlog\unsuccessfulbuild" because "AlwaysCreate" was specified.
+  Touching "x64\RelWithDebInfo\ZERO_CHECK\ZERO_CHECK.tlog\unsuccessfulbuild".
+CustomBuild:
+  1>Checking Build System
+FinalizeBuildStatus:
+  Deleting file "x64\RelWithDebInfo\ZERO_CHECK\ZERO_CHECK.tlog\unsuccessfulbuild".
+  Touching "x64\RelWithDebInfo\ZERO_CHECK\ZERO_CHECK.tlog\ZERO_CHECK.lastbuildstate".
+Done Building Project "D:\a\OBS-FULL-\OBS-FULL-\build\ZERO_CHECK.vcxproj" (default targets).
+Project "D:\a\OBS-FULL-\OBS-FULL-\build\ALL_BUILD.vcxproj" (1) is building "D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj" (3) on node 1 (default targets).
+PrepareForBuild:
+  Creating directory "ai-viral-clips.dir\RelWithDebInfo\".
+  Structured output is enabled. The formatting of compiler diagnostics will reflect the error hierarchy. See https://aka.ms/cpp/structured-output for more details.
+  Creating directory "D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\".
+  Creating directory "ai-viral-clips.dir\RelWithDebInfo\ai-viral-clips.tlog\".
+InitializeBuildStatus:
+  Creating "ai-viral-clips.dir\RelWithDebInfo\ai-viral-clips.tlog\unsuccessfulbuild" because "AlwaysCreate" was specified.
+  Touching "ai-viral-clips.dir\RelWithDebInfo\ai-viral-clips.tlog\unsuccessfulbuild".
+CustomBuild:
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/msvc/CMakeLists.txt
+ClCompile:
+  C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\CL.exe /c /I"D:\a\OBS-FULL-\OBS-FULL-\build\inc" /I"D:\a\OBS-FULL-\OBS-FULL-\obs-src\libobs" /I"D:\a\OBS-FULL-\OBS-FULL-\obs-src\frontend\api" /I"D:\a\OBS-FULL-\OBS-FULL-\obs-src\deps\w32-pthreads" /Zi /nologo /W3 /WX- /diagnostics:column /O2 /Ob1 /D _WINDLL /D _UNICODE /D UNICODE /D WIN32 /D _WINDOWS /D NDEBUG /D _CRT_SECURE_NO_WARNINGS /D _CRT_NONSTDC_NO_WARNINGS /D NOMINMAX /D QT_CORE_LIB /D QT_NO_DEBUG /D _ENABLE_EXTENDED_ALIGNED_STORAGE /D WIN64 /D _WIN64 /D UNICODE /D _UNICODE /D QT_WIDGETS_LIB /D QT_GUI_LIB /D "CMAKE_INTDIR=\"RelWithDebInfo\"" /D ai_viral_clips_EXPORTS /EHsc /MD /GS /fp:precise /Zc:wchar_t /Zc:forScope /Zc:inline /std:c11 /permissive- /Fo"ai-viral-clips.dir\RelWithDebInfo\\" /Fd"ai-viral-clips.dir\RelWithDebInfo\vc143.pdb" /external:W0 /Gd /TC /errorReport:queue  /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include/QtCore" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/mkspecs/win32-msvc" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include/QtWidgets" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include/QtGui" /utf-8 /Zc:__cplusplus -Zc:__cplusplus -utf-8 "D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c" "D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-capture.c" "D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-dock.c" "D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-reaction.c" "D:\a\OBS-FULL-\OBS-FULL-\plugin\src\pv-core.c" "D:\a\OBS-FULL-\OBS-FULL-\plugin\src\pv-outputs.c"
+  aivc-plugin.c
+  aivc-capture.c
+D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1166,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1167,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1168,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1175,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1180,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1181,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1190,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-capture.c(590,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+  aivc-dock.c
+  aivc-reaction.c
+  pv-core.c
+  pv-outputs.c
+  Generating Code...
+  C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\CL.exe /c /I"D:\a\OBS-FULL-\OBS-FULL-\build\inc" /I"D:\a\OBS-FULL-\OBS-FULL-\obs-src\libobs" /I"D:\a\OBS-FULL-\OBS-FULL-\obs-src\frontend\api" /I"D:\a\OBS-FULL-\OBS-FULL-\obs-src\deps\w32-pthreads" /Zi /nologo /W3 /WX- /diagnostics:column /O2 /Ob1 /D _WINDLL /D _UNICODE /D UNICODE /D WIN32 /D _WINDOWS /D NDEBUG /D _CRT_SECURE_NO_WARNINGS /D _CRT_NONSTDC_NO_WARNINGS /D NOMINMAX /D QT_CORE_LIB /D QT_NO_DEBUG /D _ENABLE_EXTENDED_ALIGNED_STORAGE /D WIN64 /D _WIN64 /D UNICODE /D _UNICODE /D QT_WIDGETS_LIB /D QT_GUI_LIB /D "CMAKE_INTDIR=\"RelWithDebInfo\"" /D ai_viral_clips_EXPORTS /EHsc /MD /GS /fp:precise /Zc:wchar_t /Zc:forScope /Zc:inline /std:c++17 /permissive- /Fo"ai-viral-clips.dir\RelWithDebInfo\\" /Fd"ai-viral-clips.dir\RelWithDebInfo\vc143.pdb" /external:W0 /Gd /TP /errorReport:queue  /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include/QtCore" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/mkspecs/win32-msvc" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include/QtWidgets" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include/QtGui" /utf-8 /Zc:__cplusplus -Zc:__cplusplus -utf-8 "D:\a\OBS-FULL-\OBS-FULL-\plugin\ui\pv-ui.cpp" "D:\a\OBS-FULL-\OBS-FULL-\plugin\ui\obs-ctl.cpp" "D:\a\OBS-FULL-\OBS-FULL-\plugin\audio\aas-dsp.cpp" "D:\a\OBS-FULL-\OBS-FULL-\plugin\audio\aas-engine-win.cpp" "D:\a\OBS-FULL-\OBS-FULL-\plugin\audio\aas-filter.cpp" "D:\a\OBS-FULL-\OBS-FULL-\plugin\audio\aas-ui.cpp"
+  pv-ui.cpp
+  obs-ctl.cpp
+  aas-dsp.cpp
+  aas-engine-win.cpp
+  aas-filter.cpp
+  aas-ui.cpp
+  Generating Code...
+Link:
+  C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\link.exe /ERRORREPORT:QUEUE /OUT:"D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\ai-viral-clips.dll" /INCREMENTAL /ILK:"ai-viral-clips.dir\RelWithDebInfo\ai-viral-clips.ilk" /NOLOGO "D:\a\OBS-FULL-\OBS-FULL-\implib\obs.lib" "D:\a\OBS-FULL-\OBS-FULL-\implib\obs-frontend-api.lib" "D:\a\OBS-FULL-\OBS-FULL-\implib\w32-pthreads.lib" "D:\a\OBS-FULL-\OBS-FULL-\qt6\lib\Qt6Widgets.lib" shell32.lib winmm.lib ole32.lib uuid.lib gdi32.lib crypt32.lib user32.lib advapi32.lib version.lib "D:\a\OBS-FULL-\OBS-FULL-\qt6\lib\Qt6Gui.lib" "D:\a\OBS-FULL-\OBS-FULL-\qt6\lib\Qt6Core.lib" mpr.lib userenv.lib d3d11.lib dxgi.lib dxguid.lib d3d12.lib kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTUAC:"level='asInvoker' uiAccess='false'" /manifest:embed /DEBUG /PDB:"D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/ai-viral-clips.pdb" /SUBSYSTEM:CONSOLE /TLBID:1 /DYNAMICBASE /NXCOMPAT /IMPLIB:"D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/ai-viral-clips.lib" /MACHINE:X64  /machine:x64 /DLL "ai-viral-clips.dir\RelWithDebInfo\aivc-plugin.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\aivc-capture.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\aivc-dock.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\aivc-reaction.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\pv-core.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\pv-outputs.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\pv-ui.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\obs-ctl.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\aas-dsp.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\aas-engine-win.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\aas-filter.obj"
+  "ai-viral-clips.dir\RelWithDebInfo\aas-ui.obj"
+     Creating library D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/ai-viral-clips.lib and object D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/ai-viral-clips.exp
+  ai-viral-clips.vcxproj -> D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\ai-viral-clips.dll
+FinalizeBuildStatus:
+  Deleting file "ai-viral-clips.dir\RelWithDebInfo\ai-viral-clips.tlog\unsuccessfulbuild".
+  Touching "ai-viral-clips.dir\RelWithDebInfo\ai-viral-clips.tlog\ai-viral-clips.lastbuildstate".
+Done Building Project "D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj" (default targets).
+Project "D:\a\OBS-FULL-\OBS-FULL-\build\ALL_BUILD.vcxproj" (1) is building "D:\a\OBS-FULL-\OBS-FULL-\build\aas-dsp-test.vcxproj" (4) on node 1 (default targets).
+PrepareForBuild:
+  Creating directory "aas-dsp-test.dir\RelWithDebInfo\".
+  Structured output is enabled. The formatting of compiler diagnostics will reflect the error hierarchy. See https://aka.ms/cpp/structured-output for more details.
+  Creating directory "aas-dsp-test.dir\RelWithDebInfo\aas-dsp-test.tlog\".
+InitializeBuildStatus:
+  Creating "aas-dsp-test.dir\RelWithDebInfo\aas-dsp-test.tlog\unsuccessfulbuild" because "AlwaysCreate" was specified.
+  Touching "aas-dsp-test.dir\RelWithDebInfo\aas-dsp-test.tlog\unsuccessfulbuild".
+PreBuildEvent:
+  Automatic MOC for target aas-dsp-test
+  setlocal
+  cd D:\a\OBS-FULL-\OBS-FULL-\build
+  if %errorlevel% neq 0 goto :cmEnd
+  D:
+  if %errorlevel% neq 0 goto :cmEnd
+  "C:\Program Files\CMake\bin\cmake.exe" -E cmake_autogen D:/a/OBS-FULL-/OBS-FULL-/build/CMakeFiles/aas-dsp-test_autogen.dir/AutogenInfo.json RelWithDebInfo
+  if %errorlevel% neq 0 goto :cmEnd
+  :cmEnd
+  endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+  :cmErrorLevel
+  exit /b %1
+  :cmDone
+  if %errorlevel% neq 0 goto :VCEnd
+  :VCEnd
+CustomBuild:
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/msvc/CMakeLists.txt
+ClCompile:
+  C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\CL.exe /c /I"D:\a\OBS-FULL-\OBS-FULL-\build\aas-dsp-test_autogen\include_RelWithDebInfo" /Zi /nologo /W3 /WX- /diagnostics:column /O2 /Ob1 /D _MBCS /D WIN32 /D _WINDOWS /D NDEBUG /D "CMAKE_INTDIR=\"RelWithDebInfo\"" /EHsc /MT /GS /fp:precise /Zc:wchar_t /Zc:forScope /Zc:inline /std:c++17 /Fo"aas-dsp-test.dir\RelWithDebInfo\\" /Fd"aas-dsp-test.dir\RelWithDebInfo\vc143.pdb" /external:W3 /Gd /TP /errorReport:queue  /utf-8 "D:\a\OBS-FULL-\OBS-FULL-\tests\audio\aas-dsp-test.cpp" "D:\a\OBS-FULL-\OBS-FULL-\plugin\audio\aas-dsp.cpp" "D:\a\OBS-FULL-\OBS-FULL-\build\aas-dsp-test_autogen\mocs_compilation_RelWithDebInfo.cpp"
+  aas-dsp-test.cpp
+  aas-dsp.cpp
+  mocs_compilation_RelWithDebInfo.cpp
+  Generating Code...
+Link:
+  C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\link.exe /ERRORREPORT:QUEUE /OUT:"D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\aas-dsp-test.exe" /INCREMENTAL /ILK:"aas-dsp-test.dir\RelWithDebInfo\aas-dsp-test.ilk" /NOLOGO kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTUAC:"level='asInvoker' uiAccess='false'" /manifest:embed /DEBUG /PDB:"D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/aas-dsp-test.pdb" /SUBSYSTEM:CONSOLE /TLBID:1 /DYNAMICBASE /NXCOMPAT /IMPLIB:"D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/aas-dsp-test.lib" /MACHINE:X64  /machine:x64 "aas-dsp-test.dir\RelWithDebInfo\aas-dsp-test.obj"
+  "aas-dsp-test.dir\RelWithDebInfo\aas-dsp.obj"
+  "aas-dsp-test.dir\RelWithDebInfo\mocs_compilation_RelWithDebInfo.obj"
+  aas-dsp-test.vcxproj -> D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\aas-dsp-test.exe
+FinalizeBuildStatus:
+  Deleting file "aas-dsp-test.dir\RelWithDebInfo\aas-dsp-test.tlog\unsuccessfulbuild".
+  Touching "aas-dsp-test.dir\RelWithDebInfo\aas-dsp-test.tlog\aas-dsp-test.lastbuildstate".
+Done Building Project "D:\a\OBS-FULL-\OBS-FULL-\build\aas-dsp-test.vcxproj" (default targets).
+Project "D:\a\OBS-FULL-\OBS-FULL-\build\ALL_BUILD.vcxproj" (1) is building "D:\a\OBS-FULL-\OBS-FULL-\build\aas-probe.vcxproj" (5) on node 1 (default targets).
+PrepareForBuild:
+  Creating directory "aas-probe.dir\RelWithDebInfo\".
+  Structured output is enabled. The formatting of compiler diagnostics will reflect the error hierarchy. See https://aka.ms/cpp/structured-output for more details.
+  Creating directory "aas-probe.dir\RelWithDebInfo\aas-probe.tlog\".
+InitializeBuildStatus:
+  Creating "aas-probe.dir\RelWithDebInfo\aas-probe.tlog\unsuccessfulbuild" because "AlwaysCreate" was specified.
+  Touching "aas-probe.dir\RelWithDebInfo\aas-probe.tlog\unsuccessfulbuild".
+PreBuildEvent:
+  Automatic MOC for target aas-probe
+  setlocal
+  cd D:\a\OBS-FULL-\OBS-FULL-\build
+  if %errorlevel% neq 0 goto :cmEnd
+  D:
+  if %errorlevel% neq 0 goto :cmEnd
+  "C:\Program Files\CMake\bin\cmake.exe" -E cmake_autogen D:/a/OBS-FULL-/OBS-FULL-/build/CMakeFiles/aas-probe_autogen.dir/AutogenInfo.json RelWithDebInfo
+  if %errorlevel% neq 0 goto :cmEnd
+  :cmEnd
+  endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+  :cmErrorLevel
+  exit /b %1
+  :cmDone
+  if %errorlevel% neq 0 goto :VCEnd
+  :VCEnd
+CustomBuild:
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/msvc/CMakeLists.txt
+ClCompile:
+  C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\CL.exe /c /I"D:\a\OBS-FULL-\OBS-FULL-\build\aas-probe_autogen\include_RelWithDebInfo" /Zi /nologo /W3 /WX- /diagnostics:column /O2 /Ob1 /D _MBCS /D WIN32 /D _WINDOWS /D NDEBUG /D NOMINMAX /D "CMAKE_INTDIR=\"RelWithDebInfo\"" /EHsc /MT /GS /fp:precise /Zc:wchar_t /Zc:forScope /Zc:inline /std:c++17 /Fo"aas-probe.dir\RelWithDebInfo\\" /Fd"aas-probe.dir\RelWithDebInfo\vc143.pdb" /external:W3 /Gd /TP /errorReport:queue  /utf-8 "D:\a\OBS-FULL-\OBS-FULL-\tests\audio\aas-probe.cpp" "D:\a\OBS-FULL-\OBS-FULL-\plugin\audio\aas-engine-win.cpp" "D:\a\OBS-FULL-\OBS-FULL-\build\aas-probe_autogen\mocs_compilation_RelWithDebInfo.cpp"
+  aas-probe.cpp
+  aas-engine-win.cpp
+  mocs_compilation_RelWithDebInfo.cpp
+  Generating Code...
+Link:
+  C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\link.exe /ERRORREPORT:QUEUE /OUT:"D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\aas-probe.exe" /INCREMENTAL /ILK:"aas-probe.dir\RelWithDebInfo\aas-probe.ilk" /NOLOGO ole32.lib uuid.lib version.lib kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTUAC:"level='asInvoker' uiAccess='false'" /manifest:embed /DEBUG /PDB:"D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/aas-probe.pdb" /SUBSYSTEM:CONSOLE /TLBID:1 /DYNAMICBASE /NXCOMPAT /IMPLIB:"D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/aas-probe.lib" /MACHINE:X64  /machine:x64 "aas-probe.dir\RelWithDebInfo\aas-probe.obj"
+  "aas-probe.dir\RelWithDebInfo\aas-engine-win.obj"
+  "aas-probe.dir\RelWithDebInfo\mocs_compilation_RelWithDebInfo.obj"
+  aas-probe.vcxproj -> D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\aas-probe.exe
+FinalizeBuildStatus:
+  Deleting file "aas-probe.dir\RelWithDebInfo\aas-probe.tlog\unsuccessfulbuild".
+  Touching "aas-probe.dir\RelWithDebInfo\aas-probe.tlog\aas-probe.lastbuildstate".
+Done Building Project "D:\a\OBS-FULL-\OBS-FULL-\build\aas-probe.vcxproj" (default targets).
+Project "D:\a\OBS-FULL-\OBS-FULL-\build\ALL_BUILD.vcxproj" (1) is building "D:\a\OBS-FULL-\OBS-FULL-\build\aivc-qt-smoke.vcxproj" (6) on node 1 (default targets).
+PrepareForBuild:
+  Creating directory "aivc-qt-smoke.dir\RelWithDebInfo\".
+  Structured output is enabled. The formatting of compiler diagnostics will reflect the error hierarchy. See https://aka.ms/cpp/structured-output for more details.
+  Creating directory "aivc-qt-smoke.dir\RelWithDebInfo\aivc-qt-smoke.tlog\".
+InitializeBuildStatus:
+  Creating "aivc-qt-smoke.dir\RelWithDebInfo\aivc-qt-smoke.tlog\unsuccessfulbuild" because "AlwaysCreate" was specified.
+  Touching "aivc-qt-smoke.dir\RelWithDebInfo\aivc-qt-smoke.tlog\unsuccessfulbuild".
+PreBuildEvent:
+  Automatic MOC for target aivc-qt-smoke
+  setlocal
+  cd D:\a\OBS-FULL-\OBS-FULL-\build
+  if %errorlevel% neq 0 goto :cmEnd
+  D:
+  if %errorlevel% neq 0 goto :cmEnd
+  "C:\Program Files\CMake\bin\cmake.exe" -E cmake_autogen D:/a/OBS-FULL-/OBS-FULL-/build/CMakeFiles/aivc-qt-smoke_autogen.dir/AutogenInfo.json RelWithDebInfo
+  if %errorlevel% neq 0 goto :cmEnd
+  :cmEnd
+  endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+  :cmErrorLevel
+  exit /b %1
+  :cmDone
+  if %errorlevel% neq 0 goto :VCEnd
+  :VCEnd
+CustomBuild:
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/msvc/CMakeLists.txt
+ClCompile:
+  C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\CL.exe /c /I"D:\a\OBS-FULL-\OBS-FULL-\build\aivc-qt-smoke_autogen\include_RelWithDebInfo" /Zi /nologo /W1 /WX- /diagnostics:column /O2 /Ob1 /D _WINDLL /D _UNICODE /D UNICODE /D WIN32 /D _WINDOWS /D NDEBUG /D QT_CORE_LIB /D QT_NO_DEBUG /D _ENABLE_EXTENDED_ALIGNED_STORAGE /D WIN64 /D _WIN64 /D UNICODE /D _UNICODE /D QT_WIDGETS_LIB /D QT_GUI_LIB /D "CMAKE_INTDIR=\"RelWithDebInfo\"" /D aivc_qt_smoke_EXPORTS /EHsc /MD /GS /fp:precise /Zc:wchar_t /Zc:forScope /Zc:inline /std:c++17 /permissive- /Fo"aivc-qt-smoke.dir\RelWithDebInfo\\" /Fd"aivc-qt-smoke.dir\RelWithDebInfo\vc143.pdb" /external:W0 /Gd /TP /errorReport:queue  /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include/QtCore" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/mkspecs/win32-msvc" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include/QtWidgets" /external:I "D:/a/OBS-FULL-/OBS-FULL-/qt6/include/QtGui" -Zc:__cplusplus -utf-8 "D:\a\OBS-FULL-\OBS-FULL-\msvc\qt-smoke\qt-smoke.cpp" "D:\a\OBS-FULL-\OBS-FULL-\build\aivc-qt-smoke_autogen\mocs_compilation_RelWithDebInfo.cpp"
+  qt-smoke.cpp
+  mocs_compilation_RelWithDebInfo.cpp
+  Generating Code...
+Link:
+  C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\link.exe /ERRORREPORT:QUEUE /OUT:"D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\aivc-qt-smoke.dll" /INCREMENTAL /ILK:"aivc-qt-smoke.dir\RelWithDebInfo\aivc-qt-smoke.ilk" /NOLOGO "D:\a\OBS-FULL-\OBS-FULL-\qt6\lib\Qt6Widgets.lib" "D:\a\OBS-FULL-\OBS-FULL-\qt6\lib\Qt6Gui.lib" "D:\a\OBS-FULL-\OBS-FULL-\qt6\lib\Qt6Core.lib" mpr.lib userenv.lib d3d11.lib dxgi.lib dxguid.lib d3d12.lib kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTUAC:"level='asInvoker' uiAccess='false'" /manifest:embed /DEBUG /PDB:"D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/aivc-qt-smoke.pdb" /SUBSYSTEM:CONSOLE /TLBID:1 /DYNAMICBASE /NXCOMPAT /IMPLIB:"D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/aivc-qt-smoke.lib" /MACHINE:X64  /machine:x64 /DLL "aivc-qt-smoke.dir\RelWithDebInfo\qt-smoke.obj"
+  "aivc-qt-smoke.dir\RelWithDebInfo\mocs_compilation_RelWithDebInfo.obj"
+     Creating library D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/aivc-qt-smoke.lib and object D:/a/OBS-FULL-/OBS-FULL-/build/RelWithDebInfo/aivc-qt-smoke.exp
+  aivc-qt-smoke.vcxproj -> D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\aivc-qt-smoke.dll
+FinalizeBuildStatus:
+  Deleting file "aivc-qt-smoke.dir\RelWithDebInfo\aivc-qt-smoke.tlog\unsuccessfulbuild".
+  Touching "aivc-qt-smoke.dir\RelWithDebInfo\aivc-qt-smoke.tlog\aivc-qt-smoke.lastbuildstate".
+Done Building Project "D:\a\OBS-FULL-\OBS-FULL-\build\aivc-qt-smoke.vcxproj" (default targets).
+PrepareForBuild:
+  Creating directory "x64\RelWithDebInfo\ALL_BUILD\".
+  Structured output is enabled. The formatting of compiler diagnostics will reflect the error hierarchy. See https://aka.ms/cpp/structured-output for more details.
+  Creating directory "x64\RelWithDebInfo\ALL_BUILD\ALL_BUILD.tlog\".
+InitializeBuildStatus:
+  Creating "x64\RelWithDebInfo\ALL_BUILD\ALL_BUILD.tlog\unsuccessfulbuild" because "AlwaysCreate" was specified.
+  Touching "x64\RelWithDebInfo\ALL_BUILD\ALL_BUILD.tlog\unsuccessfulbuild".
+CustomBuild:
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/msvc/CMakeLists.txt
+FinalizeBuildStatus:
+  Deleting file "x64\RelWithDebInfo\ALL_BUILD\ALL_BUILD.tlog\unsuccessfulbuild".
+  Touching "x64\RelWithDebInfo\ALL_BUILD\ALL_BUILD.tlog\ALL_BUILD.lastbuildstate".
+Done Building Project "D:\a\OBS-FULL-\OBS-FULL-\build\ALL_BUILD.vcxproj" (default targets).
+
+Build succeeded.
+
+"D:\a\OBS-FULL-\OBS-FULL-\build\ALL_BUILD.vcxproj" (default target) (1) ->
+"D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj" (default target) (3) ->
+(ClCompile target) -> 
+  D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1166,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+  D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1167,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+  D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1168,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+  D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1175,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+  D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1180,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+  D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1181,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+  D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-plugin.c(1190,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+  D:\a\OBS-FULL-\OBS-FULL-\plugin\src\aivc-capture.c(590,2): warning C4996: 'obs_properties_add_button': was declared deprecated [D:\a\OBS-FULL-\OBS-FULL-\build\ai-viral-clips.vcxproj]
+
+    8 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:30.18

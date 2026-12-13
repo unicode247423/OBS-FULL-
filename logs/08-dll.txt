@@ -1,0 +1,83 @@
+D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\ai-viral-clips.dll  1125888 bytes  SHA256 B46524CFC0C9E2D0965B66E39C1446CB49AEE0B17049109AD70EFD73DC0440F5
+
+Dump of file D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\ai-viral-clips.dll
+
+File Type: DLL
+
+  Image has the following dependencies:
+
+    obs.dll
+    obs-frontend-api.dll
+    w32-pthreads.dll
+    Qt6Widgets.dll
+    SHELL32.dll
+    WINMM.dll
+    ole32.dll
+    CRYPT32.dll
+    USER32.dll
+    VERSION.dll
+    Qt6Gui.dll
+    Qt6Core.dll
+    KERNEL32.dll
+    MSVCP140.dll
+    VCRUNTIME140.dll
+    VCRUNTIME140_1.dll
+    api-ms-win-crt-string-l1-1-0.dll
+    api-ms-win-crt-environment-l1-1-0.dll
+    api-ms-win-crt-stdio-l1-1-0.dll
+    api-ms-win-crt-time-l1-1-0.dll
+    api-ms-win-crt-math-l1-1-0.dll
+    api-ms-win-crt-filesystem-l1-1-0.dll
+    api-ms-win-crt-convert-l1-1-0.dll
+    api-ms-win-crt-runtime-l1-1-0.dll
+    api-ms-win-crt-heap-l1-1-0.dll
+
+  Summary
+
+        1000 .00cfg
+       55000 .data
+       17000 .idata
+        8000 .pdata
+        1000 .qtversi
+       2C000 .rdata
+        3000 .reloc
+        1000 .rsrc
+       C4000 .text
+        1000 .tls
+
+Dump of file D:\a\OBS-FULL-\OBS-FULL-\build\RelWithDebInfo\ai-viral-clips.dll
+
+File Type: DLL
+
+  Section contains the following exports for ai-viral-clips.dll
+
+    00000000 characteristics
+    FFFFFFFF time date stamp
+        0.00 version
+           1 ordinal base
+           8 number of functions
+           8 number of names
+
+    ordinal hint RVA      name
+
+          1    0 00001F50 obs_module_description = @ILT+3915(obs_module_description)
+          2    1 00001D5C obs_module_free_locale = @ILT+3415(obs_module_free_locale)
+          3    2 00001A50 obs_module_get_string = @ILT+2635(obs_module_get_string)
+          4    3 00001046 obs_module_load = @ILT+65(obs_module_load)
+          5    4 00001E51 obs_module_set_locale = @ILT+3660(obs_module_set_locale)
+          6    5 00001064 obs_module_set_pointer = @ILT+95(obs_module_set_pointer)
+          7    6 00001B54 obs_module_unload = @ILT+2895(obs_module_unload)
+          8    7 000013DE obs_module_ver = @ILT+985(obs_module_ver)
+
+  Summary
+
+        1000 .00cfg
+       55000 .data
+       17000 .idata
+        8000 .pdata
+        1000 .qtversi
+       2C000 .rdata
+        3000 .reloc
+        1000 .rsrc
+       C4000 .text
+        1000 .tls
