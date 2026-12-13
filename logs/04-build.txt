@@ -1,0 +1,25 @@
+MSBuild version 17.14.60+43b635718 for .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/game-booster/CMakeLists.txt
+  model.cpp
+  telemetry.cpp
+  history.cpp
+  cpu_mem_proc_win.cpp
+  storage_fans_win.cpp
+  gpu_adapters_win.cpp
+  Generating Code...
+  agb_core.vcxproj -> D:\a\OBS-FULL-\OBS-FULL-\build\Release\agb_core.lib
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/game-booster/CMakeLists.txt
+  main.cpp
+  widgets.cpp
+  icons.cpp
+  Generating Code...
+  AIGameBooster.vcxproj -> D:\a\OBS-FULL-\OBS-FULL-\build\Release\AIGameBooster.exe
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/game-booster/CMakeLists.txt
+  agb-probe.cpp
+  agb-probe.vcxproj -> D:\a\OBS-FULL-\OBS-FULL-\build\Release\agb-probe.exe
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/game-booster/CMakeLists.txt
+  agb-tests.cpp
+  agb-tests.vcxproj -> D:\a\OBS-FULL-\OBS-FULL-\build\Release\agb-tests.exe
+  Building Custom Rule D:/a/OBS-FULL-/OBS-FULL-/game-booster/CMakeLists.txt

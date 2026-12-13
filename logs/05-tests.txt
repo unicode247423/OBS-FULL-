@@ -1,0 +1,29 @@
+[OK  ] Lectura no disponible nunca cuenta como valor
+[OK  ] Lectura real conserva valor y origen
+[OK  ] Lectura con ERROR no cuenta como valor
+[OK  ] NO SOPORTADO no lleva valor
+[OK  ] Lectura real lleva unidad y timestamp
+[OK  ] Lectura caducada pasa a OBSOLETO y deja de contar como actual
+[OK  ] Lectura reciente sigue REAL
+[OK  ] Histórico: no disponible/error se guardan como hueco, no como 0
+[OK  ] La gráfica corta la línea en los huecos — 2 tramos
+[OK  ] Un dispositivo desconectado no une valores viejos con nuevos — 3 tramos
+[OK  ] Reducción para 1 h: las columnas sin datos quedan vacías — 3 columnas con datos
+[OK  ] El histórico descarta lo que supera su ventana — 6
+[OK  ] Sin GPU no se registra ninguna serie de GPU
+[OK  ] Temperatura de CPU sin lectura se registra como hueco
+[OK  ] JSON válido con comillas, barras, tabuladores y controles — 1994 bytes
+[OK  ] Capacidades declaradas en el JSON
+[OK  ] JSON de una muestra real válido
+[OK  ] Toda lectura real tiene origen y toda capacidad «soportada» tiene lectura
+[OK  ] CPU detectada — INTEL(R) XEON(R) PLATINUM 8573C 2/4
+[OK  ] Memoria coherente — 16378 MB
+[OK  ] Uso de CPU (PDH) disponible
+[OK  ] Procesos enumerados — 5
+[OK  ] La temperatura del CPU NO se inventa (sin controlador de núcleo)
+[OK  ] Discos detectados — 2
+[OK  ] Categorías de ventiladores sin lectura explican el motivo — 4
+[OK  ] Arranque y dos muestras en menos de 5 s — 2450 ms
+[OK  ] Ningún motor falló
+
+RESULTADO CORRECTO: 0 fallo(s)

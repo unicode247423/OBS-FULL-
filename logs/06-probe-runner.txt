@@ -1,0 +1,64 @@
+AI Game Booster — sonda de solo lectura
+arranque 200 ms · una muestra completa 7.4 ms · el booster usa 0.00 % CPU y 7 MB
+
+CPU: INTEL(R) XEON(R) PLATINUM 8573C (Intel) · 2 núcleos / 4 hilos · nominal 2300 MHz
+  uso 1.2 % [PDH]
+  frecuencia efectiva 3026.6 MHz [PDH]
+  límite de rendimiento 100.0 % [PDH]
+  temperatura no disponible (Windows no expone la temperatura del procesador sin un controlador de núcleo (p. ej. AMD Ryzen Master Monitoring SDK); no instalado)
+  por núcleo: 0:1%/3039MHz 1:1%/3013MHz 2:1%/3016MHz 3:1%/3034MHz
+
+RAM: 16378 MB total · 2509 usada · 13869 disponible (15 %) · comprometida 2400/19322 · caché 3739 MB
+
+Discos:
+  [0] Msft Virtual Disk · desconocido · bus SAS · 274 GB · C:
+      temperatura error (código de Windows 1117)
+      salud correcto [WMI Storage]
+      SMART completo: no disponible (los atributos SMART completos y el registro de salud NVMe exigen ejecutar como administrador; AI Game Booster no se eleva en esta fase)
+      actividad 0.7 % [PDH]
+  [1] Msft Virtual Disk · desconocido · bus SAS · 161 GB · D:
+      temperatura error (código de Windows 1117)
+      salud correcto [WMI Storage]
+      SMART completo: no disponible (los atributos SMART completos y el registro de salud NVMe exigen ejecutar como administrador; AI Game Booster no se eleva en esta fase)
+      actividad 0.1 % [PDH]
+
+Ventiladores con lectura:
+  Ventiladores de la GPU: NO DISPONIBLE — no se detectó ninguna GPU
+  Ventilador del procesador: NO DISPONIBLE — Estos ventiladores van conectados a la placa base; sus RPM las mide el chip Super I/O de la placa y Windows no las publica. Leerlas exige un controlador de núcleo, que no está autorizado. Por eso no se muestra ningún ventilador de esta categoría (no se inventan).
+  Ventiladores del gabinete: NO DISPONIBLE — Estos ventiladores van conectados a la placa base; sus RPM las mide el chip Super I/O de la placa y Windows no las publica. Leerlas exige un controlador de núcleo, que no está autorizado. Por eso no se muestra ningún ventilador de esta categoría (no se inventan).
+  Ventiladores de la placa base: NO DISPONIBLE — Estos ventiladores van conectados a la placa base; sus RPM las mide el chip Super I/O de la placa y Windows no las publica. Leerlas exige un controlador de núcleo, que no está autorizado. Por eso no se muestra ningún ventilador de esta categoría (no se inventan).
+
+Procesos con más CPU:
+  System                             pid 4        0.0 %       0 MB  Sistema (protegido)
+  Secure System                      pid 72       0.0 %       0 MB  Sistema (protegido)
+  Registry                           pid 124      0.0 %      11 MB  Sistema (protegido)
+  smss.exe                           pid 516      0.0 %       1 MB  Sistema (protegido)
+  csrss.exe                          pid 656      0.0 %       2 MB  Sistema (protegido)
+  wininit.exe                        pid 780      0.0 %       1 MB  Sistema (protegido)
+  services.exe                       pid 872      0.0 %       4 MB  Sistema (protegido)
+  LsaIso.exe                         pid 892      0.0 %       0 MB  Sistema (protegido)
+  lsass.exe                          pid 900      0.0 %       8 MB  Sistema (protegido)
+  svchost.exe                        pid 1020     0.0 %       7 MB  Sistema (protegido)
+  fontdrvhost.exe                    pid 592      0.0 %       1 MB  Sistema (protegido)
+  svchost.exe                        pid 620      0.0 %       4 MB  Sistema (protegido)
+Procesos con más memoria privada:
+  MsMpEng.exe                        pid 3660      233 MB    0.0 %  Seguridad (protegido)
+  svchost.exe                        pid 4512       65 MB    0.0 %  Sistema (protegido)
+  Runner.Worker.exe                  pid 2472       64 MB    0.0 %  Aplicación
+  WaAppAgent.exe                     pid 3460       60 MB    0.0 %  Aplicación
+  dockerd.exe                        pid 3844       60 MB    0.0 %  Sistema (protegido)
+  provjobd.exe4014482037             pid 4428       57 MB    0.0 %  Aplicación
+  hosted-compute-agent               pid 2008       53 MB    0.0 %  Aplicación
+  WindowsAzureGuestAgent.exe         pid 3416       44 MB    0.0 %  Aplicación
+  vmms.exe                           pid 1832       42 MB    0.0 %  Sistema (protegido)
+  svchost.exe                        pid 3408       42 MB    0.0 %  Sistema (protegido)
+  RuntimeBroker.exe                  pid 7832       36 MB    0.0 %  Sistema (protegido)
+  vctip.exe                          pid 6460       36 MB    0.0 %  Aplicación
+
+Adaptadores:
+  GenericGPUAdapter (DXGI + contadores de Windows) disponible · DXGI disponible
+  NVIDIAAdapter (NVML)                             no disponible · nvml.dll no encontrada (no hay controlador NVIDIA o no es una GPU NVIDIA)
+  AMDAdapter (ADLX)                                no disponible · ADLX todavía no integrado: las GPU Radeon muestran solo la telemetría genérica (DXGI)
+  IntelAdapter (IGCL)                              no disponible · IGCL todavía no integrado: las GPU Intel muestran solo la telemetría genérica (DXGI)
+
+JSON completo: logs/06-probe-runner.json · registro: C:\Users\runneradmin\AppData\Local\AIGameBooster\logs
