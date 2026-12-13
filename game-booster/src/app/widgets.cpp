@@ -1072,7 +1072,7 @@ DiskList::DiskList(QWidget *p) : QWidget(p)
 void DiskList::set(const std::vector<DiskInfo> &disks, uint64_t now)
 {
 	while (rows_.size() > (int)disks.size())
-		delete rows_.takeLast();
+		delete rows_.takeLast().row;
 	while (rows_.size() < (int)disks.size()) {
 		auto *row = new QWidget(this);
 		row->setAttribute(Qt::WA_StyledBackground, true);
@@ -1080,7 +1080,6 @@ void DiskList::set(const std::vector<DiskInfo> &disks, uint64_t now)
 		auto *h = new QHBoxLayout(row);
 		h->setContentsMargins(10, 8, 10, 8);
 		auto *ic = new SvgIcon("ssd", theme::disk, 26, row);
-		ic->setObjectName("ic");
 		ic->setStyleSheet("background:transparent; border:none;");
 		h->addWidget(ic);
 		auto *tv = new QVBoxLayout;
@@ -1098,22 +1097,21 @@ void DiskList::set(const std::vector<DiskInfo> &disks, uint64_t now)
 		t->setStyleSheet("background:transparent; border:none; font-size:18px; font-weight:600;");
 		h->addWidget(t);
 		auto *hb = new Badge(row);
-		hb->setObjectName("health");
 		h->addWidget(hb);
 		v_->addWidget(row);
-		rows_.append(row);
+		rows_.append({row, ic, a, b, t, hb});
 	}
 	for (int i = 0; i < rows_.size(); i++) {
 		auto &d = disks[i];
-		auto *row = rows_[i];
-		static_cast<SvgIcon *>(row->findChild<QWidget *>("ic"))->set(diskIcon(d), theme::disk);
-		row->findChild<QLabel *>("model")->setText(qs(d.model));
-		row->findChild<QLabel *>("info")->setText(QString("%1 · %2 GB · bus %3%4")
+		auto &rw = rows_[i];
+		rw.ic->set(diskIcon(d), theme::disk);
+		rw.model->setText(qs(d.model));
+		rw.info->setText(QString("%1 · %2 GB · bus %3%4")
 								  .arg(qs(d.kind))
 								  .arg(d.size_gb)
 								  .arg(qs(d.bus), d.letters.empty() ? QString() : " · " + qs(d.letters)));
 		const Reading t = effective(d.temp, now);
-		auto *tl = row->findChild<QLabel *>("temp");
+		auto *tl = rw.temp;
 		QString col = theme::text.name();
 		if (t.ok()) {
 			const double warn = d.temp_warning.ok() ? d.temp_warning.value : NAN;
@@ -1128,7 +1126,7 @@ void DiskList::set(const std::vector<DiskInfo> &disks, uint64_t now)
 		}
 		tl->setToolTip(tip(d.temp, now) + (d.temp_warning.ok() ? "\nAviso del fabricante: " + num(d.temp_warning.value, 0) + " °C" : QString()) +
 			       (d.temp_critical.ok() ? "\nCrítica del fabricante: " + num(d.temp_critical.value, 0) + " °C" : QString()));
-		auto *hb = row->findChild<Badge *>("health");
+		auto *hb = rw.health;
 		const Reading h = effective(d.health, now);
 		if (h.ok())
 			hb->set("SALUD " + qs(d.health_text).toUpper(), h.value == 0 ? theme::sReal : h.value == 1 ? theme::sStale : theme::sError);

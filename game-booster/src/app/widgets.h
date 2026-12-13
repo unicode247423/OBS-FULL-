@@ -247,7 +247,13 @@ public:
 
 private:
 	QVBoxLayout *v_;
-	QList<QWidget *> rows_;
+	struct RowW {
+		QWidget *row;
+		SvgIcon *ic;
+		QLabel *model, *info, *temp;
+		Badge *health;
+	};
+	QList<RowW> rows_;
 };
 
 QString diskIcon(const agb::DiskInfo &d);
