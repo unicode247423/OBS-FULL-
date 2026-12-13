@@ -9,6 +9,7 @@
 
 #include <QFrame>
 #include <QLabel>
+#include <QLayout>
 #include <QList>
 #include <QPointer>
 #include <QVariantAnimation>
@@ -185,6 +186,32 @@ private:
 	QVariantAnimation tween_;
 	double shown_ = NAN;
 	int dec_ = 0;
+};
+
+// --------------------------------------------------------------- distribución en filas que se ajusta al ancho
+class FlowLayout : public QLayout {
+public:
+	explicit FlowLayout(QWidget *p = nullptr, int hspace = 6, int vspace = 6);
+	~FlowLayout() override;
+	void addItem(QLayoutItem *it) override { items_.append(it); }
+	int count() const override { return items_.size(); }
+	QLayoutItem *itemAt(int i) const override { return items_.value(i); }
+	QLayoutItem *takeAt(int i) override { return i >= 0 && i < items_.size() ? items_.takeAt(i) : nullptr; }
+	Qt::Orientations expandingDirections() const override { return {}; }
+	bool hasHeightForWidth() const override { return true; }
+	int heightForWidth(int w) const override { return arrange(QRect(0, 0, w, 0), true); }
+	void setGeometry(const QRect &r) override
+	{
+		QLayout::setGeometry(r);
+		arrange(r, false);
+	}
+	QSize sizeHint() const override { return minimumSize(); }
+	QSize minimumSize() const override;
+
+private:
+	QList<QLayoutItem *> items_;
+	int hs_, vs_;
+	int arrange(const QRect &r, bool test) const;
 };
 
 // --------------------------------------------------------------- rejilla adaptable

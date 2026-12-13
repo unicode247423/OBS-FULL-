@@ -289,15 +289,12 @@ DashboardView::DashboardView(const History *h, SnapFn snap, int max_cols, int mi
 	st->addStretch();
 	sv->addLayout(st);
 	auto *bw = new QWidget(sp);
-	auto *bb = new QHBoxLayout(bw);
-	bb->setContentsMargins(0, 0, 0, 0);
-	bb->setSpacing(6);
+	auto *bb = new FlowLayout(bw, 6, 6);
 	for (int i = 0; i < 5; i++) {
 		auto *b = new Badge(bw);
 		statusBadges_.append(b);
 		bb->addWidget(b);
 	}
-	bb->addStretch();
 	sv->addWidget(bw);
 	statusText_ = new QLabel(sp);
 	statusText_->setTextFormat(Qt::RichText);
@@ -455,8 +452,8 @@ void DashboardView::render(const Frame &f)
 	for (auto &w : s.warnings)
 		html += "<div style='color:#f87171'>ERROR: " + qs(w).toHtmlEscaped() + "</div>";
 	statusText_->setText(html);
-	statusFoot_->setText(QString("Última muestra %1 · consumo del monitor: %2 % de CPU y %3 MB · retraso máx. de la interfaz %4 ms (1 min)")
-				     .arg(clockText(s.t_ms), num(s.booster_cpu_pct, 2))
+	statusFoot_->setText(QString("Última muestra %1 · %2: %3 % de CPU y %4 MB · retraso máx. de la interfaz %5 ms (1 min)")
+				     .arg(clockText(s.t_ms), self_label_, num(s.booster_cpu_pct, 2))
 				     .arg(s.booster_mem_mb)
 				     .arg(f.lag_ms));
 	chart_->refresh(now);
@@ -469,17 +466,20 @@ FansView::FansView(const History *h, int min_tile, QWidget *p) : QWidget(p), h_(
 	v->setContentsMargins(0, 0, 0, 0);
 	v->setSpacing(14);
 	auto *legend = new Panel(this);
-	auto *lh = new QHBoxLayout(legend);
+	auto *lh = new FlowLayout(legend, 10, 6);
 	lh->setContentsMargins(16, 10, 16, 10);
-	lh->setSpacing(8);
 	auto add_b = [&](const QString &t, QColor c, const QString &d) {
-		auto *b = new Badge(legend);
+		auto *w = new QWidget(legend);
+		auto *h = new QHBoxLayout(w);
+		h->setContentsMargins(0, 0, 0, 0);
+		h->setSpacing(6);
+		auto *b = new Badge(w);
 		b->set(t, c);
-		lh->addWidget(b);
-		auto *l = new QLabel(d, legend);
+		h->addWidget(b);
+		auto *l = new QLabel(d, w);
 		l->setObjectName("dim");
-		l->setWordWrap(true);
-		lh->addWidget(l, 1);
+		h->addWidget(l);
+		lh->addWidget(w);
 	};
 	add_b("LECTURA REAL", theme::sReal, "RPM o % leídos del hardware");
 	add_b("CONTROL DISPONIBLE", theme::accent, "se puede cambiar la velocidad (ninguno en esta fase)");

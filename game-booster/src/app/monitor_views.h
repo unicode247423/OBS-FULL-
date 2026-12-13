@@ -71,8 +71,11 @@ public:
 	DashboardView(const agb::History *h, SnapFn snap, int max_cols = 3, int min_card = 300, QWidget *p = nullptr);
 	void render(const Frame &f);
 	ChartPanel *chart() { return chart_; }
+	// cómo se llama el proceso que se mide a sí mismo (la app: «el booster»; en OBS: «OBS completo, con el monitor»)
+	void setSelfLabel(const QString &s) { self_label_ = s; }
 
 private:
+	QString self_label_ = "el booster usa";
 	SensorCard *cCpu_, *cGpu_, *cVram_, *cRam_, *cGtemp_, *cPower_, *cFans_;
 	DiskList *disks_;
 	Badge *diskBadge_;

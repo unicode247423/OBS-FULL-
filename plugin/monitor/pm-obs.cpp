@@ -95,7 +95,8 @@ public:
 		stack_ = new QStackedWidget(this);
 		const History *h = g_sampler->history();
 		SnapFn snap = [this]() -> const Snapshot & { return s_; };
-		dash_ = new DashboardView(h, snap, 3, 260);
+		dash_ = new DashboardView(h, snap, 3, 235);
+		dash_->setSelfLabel("OBS completo (incluye el monitor) usa");
 		charts_ = new ChartPanel(h, "Rendimiento");
 		add_standard_categories(charts_, snap);
 		charts_->setMinimumHeight(420);

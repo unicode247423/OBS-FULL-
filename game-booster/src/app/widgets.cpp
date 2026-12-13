@@ -571,12 +571,16 @@ ChartPanel::ChartPanel(const History *h, const QString &title, QWidget *p) : Pan
 	auto *v = new QVBoxLayout(this);
 	v->setContentsMargins(18, 14, 18, 14);
 	v->setSpacing(10);
-	auto *top = new QHBoxLayout;
-	top->addWidget(new SvgIcon("chart", theme::accent, 20, this));
-	auto *t = new QLabel(title.toUpper(), this);
+	auto *topw = new QWidget(this);
+	auto *top = new FlowLayout(topw, 8, 6);
+	auto *tw = new QWidget(topw);
+	auto *th = new QHBoxLayout(tw);
+	th->setContentsMargins(0, 4, 12, 0);
+	th->addWidget(new SvgIcon("chart", theme::accent, 20, tw));
+	auto *t = new QLabel(title.toUpper(), tw);
 	t->setObjectName("cardTitle");
-	top->addWidget(t);
-	top->addStretch();
+	th->addWidget(t);
+	top->addWidget(tw);
 	winGroup_ = new QButtonGroup(this);
 	const std::pair<const char *, uint64_t> W[] = {{"1 min", 60000}, {"5 min", 300000}, {"15 min", 900000}, {"1 h", 3600000}};
 	for (auto &w : W) {
@@ -588,12 +592,9 @@ ChartPanel::ChartPanel(const History *h, const QString &title, QWidget *p) : Pan
 			b->setChecked(true);
 	}
 	QObject::connect(winGroup_, &QButtonGroup::buttonClicked, this, [this](QAbstractButton *b) { setWindow(b->property("ms").toULongLong()); });
-	v->addLayout(top);
+	v->addWidget(topw);
 	catBar_ = new QWidget(this);
-	auto *cb = new QHBoxLayout(catBar_);
-	cb->setContentsMargins(0, 0, 0, 0);
-	cb->setSpacing(6);
-	cb->addStretch();
+	new FlowLayout(catBar_, 6, 6);
 	catGroup_ = new QButtonGroup(this);
 	v->addWidget(catBar_);
 	chart_ = new TimeChart(h, this);
@@ -602,9 +603,7 @@ ChartPanel::ChartPanel(const History *h, const QString &title, QWidget *p) : Pan
 	chart_->setMinimumHeight(250);
 	v->addWidget(chart_, 1);
 	legend_ = new QWidget(this);
-	auto *lg = new QHBoxLayout(legend_);
-	lg->setContentsMargins(0, 0, 0, 0);
-	lg->setSpacing(16);
+	new FlowLayout(legend_, 16, 4);
 	v->addWidget(legend_);
 	note_ = new QLabel(this);
 	note_->setObjectName("faint");
@@ -620,8 +619,7 @@ void ChartPanel::addCategory(const Category &c)
 		b->setIcon(icons::icon(c.icon, theme::dim, theme::accent, 16));
 	const int idx = (int)cats_.size() - 1;
 	catGroup_->addButton(b, idx);
-	auto *l = static_cast<QHBoxLayout *>(catBar_->layout());
-	l->insertWidget(l->count() - 1, b);
+	catBar_->layout()->addWidget(b);
 	QObject::connect(b, &QPushButton::clicked, this, [this, idx] { select(idx); });
 	if (cats_.size() == 1) {
 		b->setChecked(true);
@@ -671,7 +669,7 @@ void ChartPanel::refresh(uint64_t now)
 
 void ChartPanel::updateLegend(uint64_t)
 {
-	auto *l = static_cast<QHBoxLayout *>(legend_->layout());
+	auto *l = legend_->layout();
 	const auto &s = chart_->series();
 	// reconstruye las etiquetas solo si cambió el número de series
 	while (l->count() > (int)s.size()) {
@@ -828,6 +826,46 @@ void SensorCard::setFooter(const QString &html)
 {
 	footer_->setVisible(!html.isEmpty());
 	footer_->setText(html);
+}
+
+// =================================================================== FlowLayout
+FlowLayout::FlowLayout(QWidget *p, int hspace, int vspace) : QLayout(p), hs_(hspace), vs_(vspace)
+{
+	setContentsMargins(0, 0, 0, 0);
+}
+FlowLayout::~FlowLayout()
+{
+	while (QLayoutItem *it = takeAt(0))
+		delete it;
+}
+QSize FlowLayout::minimumSize() const
+{
+	QSize s;
+	for (auto *it : items_)
+		s = s.expandedTo(it->minimumSize());
+	const QMargins m = contentsMargins();
+	return s + QSize(m.left() + m.right(), m.top() + m.bottom());
+}
+int FlowLayout::arrange(const QRect &rect, bool test) const
+{
+	const QMargins m = contentsMargins();
+	const QRect r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom());
+	int x = r.x(), y = r.y(), line = 0;
+	for (auto *it : items_) {
+		if (it->widget() && !it->widget()->isVisibleTo(parentWidget()))
+			continue;
+		const QSize sh = it->sizeHint();
+		if (x + sh.width() > r.right() + 1 && line > 0) {
+			x = r.x();
+			y += line + vs_;
+			line = 0;
+		}
+		if (!test)
+			it->setGeometry(QRect(QPoint(x, y), sh));
+		x += sh.width() + hs_;
+		line = std::max(line, sh.height());
+	}
+	return y + line - rect.y() + m.bottom();
 }
 
 // =================================================================== CardGrid
